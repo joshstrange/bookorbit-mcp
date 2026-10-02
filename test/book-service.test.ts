@@ -1,6 +1,6 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
@@ -20,85 +20,332 @@ const chapterXhtml = readFileSync(
   fileURLToPath(new URL("./fixtures/chapter-bundle.xhtml", import.meta.url)),
   "utf8",
 );
+const epub = (id = 901, role = "PRIMARY") => ({
+  id,
+  format: "EPUB",
+  role,
+  sizeBytes: 123,
+  filename: `${id}.epub`,
+  absolutePath: null,
+  durationSeconds: null,
+});
 
-/** A stub client that serves the fixture info and returns XHTML per file. */
-function stubClient(): { client: BookOrbitClient; fileFetches: string[] } {
-  const fileFetches: string[] = [];
+async function freshService(t: TestContext, dir?: string) {
+  dir ??= await mkdtemp(join(tmpdir(), "bookorbit-test-"));
+  t.after(() => rm(dir!, { recursive: true, force: true }));
+  const state = {
+    files: [epub()],
+    updatedAt: "2026-10-02T00:00:00Z",
+    namespace: "server-a-user-a",
+    bookCalls: 0,
+    denied: false,
+    now: 0,
+    info,
+    active: 0,
+    peak: 0,
+    delay: 0,
+  };
+  const fileFetches: Array<{ bookId: number; fileId: number | undefined; path: string }> =
+    [];
+  const infoRequests: Array<{ bookId: number; fileId: number | undefined }> = [];
+  const infoFetches: number[] = [];
   const client = {
-    async getEpubInfo() {
-      return info;
+    async getBook(id: number) {
+      state.bookCalls++;
+      if (state.denied) throw new Error("403 forbidden");
+      return { id, files: state.files, updatedAt: state.updatedAt };
     },
-    async getEpubFile(_bookId: number, path: string) {
-      fileFetches.push(path);
-      // Serve the bundled chapter for its file; a stub for the rest.
-      if (path.endsWith("bundle.xhtml")) return chapterXhtml;
-      return `<html><body><p>Content of ${path}</p></body></html>`;
+    async getCacheNamespace() {
+      return state.namespace;
+    },
+    async getEpubInfo(bookId: number, fileId?: number) {
+      infoRequests.push({ bookId, fileId });
+      infoFetches.push(fileId!);
+      return state.info;
+    },
+    async getEpubFile(bookId: number, path: string, fileId?: number) {
+      fileFetches.push({ bookId, fileId, path });
+      state.active++;
+      state.peak = Math.max(state.peak, state.active);
+      try {
+        if (state.delay) await new Promise((resolve) => setTimeout(resolve, state.delay));
+        return path.endsWith("bundle.xhtml")
+          ? chapterXhtml
+          : `<html><body><p>Content of ${path} from file ${fileId}</p></body></html>`;
+      } finally {
+        state.active--;
+      }
     },
   } as unknown as BookOrbitClient;
-  return { client, fileFetches };
+  const cache = new BookCache(dir, () => state.now);
+  return {
+    dir,
+    cache,
+    service: new BookService(client, cache),
+    state,
+    fileFetches,
+    infoFetches,
+    infoRequests,
+  };
 }
 
-async function freshService() {
-  const dir = await mkdtemp(join(tmpdir(), "bookorbit-test-"));
-  const cache = new BookCache(dir);
-  const { client, fileFetches } = stubClient();
-  return { dir, cache, service: new BookService(client, cache), fileFetches };
+async function diskFiles(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true });
+  return (
+    await Promise.all(
+      entries.map((entry) =>
+        entry.isDirectory() ? diskFiles(join(dir, entry.name)) : [join(dir, entry.name)],
+      ),
+    )
+  ).flat();
 }
 
-test("parses, measures, and caches a book on first access", async () => {
-  const { dir, service } = await freshService();
+test("parses, measures, and preserves bundled section extraction", async (t) => {
+  const { service } = await freshService(t);
   const parsed = await service.getParsedBook(327);
-
   assert.equal(parsed.title, "Sample Book");
   assert.equal(parsed.author, "Test Author");
+  assert.equal(parsed.fileId, 901);
   assert.ok(parsed.sections.length >= 10);
   assert.ok(parsed.totalChars > 0);
-  // Sizes are populated.
-  assert.ok(parsed.sections.every((s) => s.charCount >= 0));
-  assert.ok(parsed.sections.some((s) => /Arrival/i.test(s.label)));
-
-  // Cache files were written.
-  const meta = JSON.parse(await readFile(join(dir, "327", "book.json"), "utf8"));
-  assert.equal(meta.bookId, 327);
-  const section0 = await readFile(join(dir, "327", "text", "section-000.txt"), "utf8");
-  assert.ok(section0.length >= 0);
-});
-
-test("second access reads from cache without refetching files", async () => {
-  const { service, fileFetches } = await freshService();
-  await service.getParsedBook(327);
-  const countAfterBuild = fileFetches.length;
-  assert.ok(countAfterBuild > 0);
-  await service.getParsedBook(327);
-  assert.equal(fileFetches.length, countAfterBuild, "no additional fetches on cache hit");
-});
-
-test("fetches each spine file only once even when bundled", async () => {
-  const { service, fileFetches } = await freshService();
-  await service.getParsedBook(327);
-  const unique = new Set(fileFetches);
-  assert.equal(unique.size, fileFetches.length, "no duplicate file fetches");
-});
-
-test("getSectionText returns distinct text for bundled chapters", async () => {
-  const { service } = await freshService();
-  const parsed = await service.getParsedBook(327);
   const bundled = parsed.sections.filter((s) => s.spineHref.endsWith("bundle.xhtml"));
   const first = await service.getSectionText(327, bundled[0].index);
   const second = await service.getSectionText(327, bundled[1].index);
   assert.ok(first.length > 100);
-  assert.ok(second.length > 100);
   assert.notEqual(first.slice(0, 100), second.slice(0, 100));
 });
 
-test("searchInBook returns hits with locations and percentages", async () => {
-  const { service } = await freshService();
+test("cached operations reauthorize without refetching XHTML", async (t) => {
+  const { service, state, fileFetches } = await freshService(t);
+  await service.getParsedBook(327);
+  const count = fileFetches.length;
+  await service.getParsedBook(327);
+  await service.getSectionText(327, 0);
+  await service.searchInBook(327, "the", 5);
+  assert.equal(state.bookCalls, 4);
+  assert.equal(fileFetches.length, count);
+});
+
+test("selects the sole EPUB attachment when primary is PDF", async (t) => {
+  const { service, state, infoFetches, fileFetches } = await freshService(t);
+  state.files = [{ ...epub(800), format: "PDF" }, epub(902, "ALTERNATIVE")];
+  assert.equal((await service.getParsedBook(327)).fileId, 902);
+  assert.deepEqual(infoFetches, [902]);
+  assert.ok(fileFetches.every((call) => call.fileId === 902));
+});
+
+test("prefers the primary EPUB over other EPUB files", async (t) => {
+  const { service, state } = await freshService(t);
+  state.files = [epub(902, "ALTERNATIVE"), epub(903)];
+  assert.equal((await service.getParsedBook(327)).fileId, 903);
+});
+
+test("explicit file selection is forwarded by every content operation", async (t) => {
+  const { service, state, infoFetches, fileFetches } = await freshService(t);
+  state.files = [epub(), epub(902, "ALTERNATIVE")];
+  assert.equal((await service.getParsedBook(327, 902)).fileId, 902);
+  await service.getSectionText(327, 0, 902);
+  await service.searchInBook(327, "the", 2, true, 902);
+  assert.deepEqual(infoFetches, [902]);
+  assert.ok(fileFetches.every((call) => call.fileId === 902));
+});
+
+for (const [label, files, selection, error] of [
+  ["foreign file", [epub()], 999, /belong/i],
+  ["non-EPUB file", [{ ...epub(), format: "PDF" }], 901, /EPUB/i],
+  ["no EPUB", [{ ...epub(), format: "PDF" }], undefined, /no EPUB/i],
+  [
+    "ambiguous alternatives",
+    [epub(901, "ALTERNATIVE"), epub(902, "ALTERNATIVE")],
+    undefined,
+    /fileId/i,
+  ],
+] as const) {
+  test(`rejects ${label} before fetching content`, async (t) => {
+    const { service, state, fileFetches } = await freshService(t);
+    state.files = [...files];
+    await assert.rejects(service.getParsedBook(327, selection), error);
+    assert.equal(fileFetches.length, 0);
+  });
+}
+
+for (const field of ["updatedAt", "sizeBytes", "filename", "role"] as const) {
+  test(`rebuilds when ${field} metadata changes`, async (t) => {
+    const { service, state, infoFetches } = await freshService(t);
+    await service.getParsedBook(327);
+    if (field === "updatedAt") state.updatedAt = "2026-10-03T00:00:00Z";
+    else if (field === "sizeBytes") state.files[0].sizeBytes++;
+    else state.files[0][field] += "-changed";
+    await service.getParsedBook(327);
+    assert.equal(infoFetches.length, 2);
+  });
+}
+
+test("expires cached content after 24 hours", async (t) => {
+  const { service, state, infoFetches } = await freshService(t);
+  await service.getParsedBook(327);
+  state.now = 24 * 60 * 60 * 1000;
+  await service.getParsedBook(327);
+  assert.equal(infoFetches.length, 1);
+  state.now++;
+  await service.getParsedBook(327);
+  assert.equal(infoFetches.length, 2);
+});
+
+for (const damage of [
+  "missing section",
+  "corrupt section",
+  "bad metadata JSON",
+  "bad metadata schema",
+] as const) {
+  test(`rebuilds ${damage} even when a metadata file exists`, async (t) => {
+    const { service, dir, infoFetches } = await freshService(t);
+    const original = await service.getSectionText(327, 0);
+    const paths = await diskFiles(dir);
+    const section = paths.find((path) => /section-000\./.test(path))!;
+    const meta = paths.find((path) => path.endsWith("book.json"))!;
+    if (damage === "missing section") await rm(section);
+    else if (damage === "corrupt section")
+      await writeFile(section, '{"text":"tampered"}');
+    else await writeFile(meta, damage === "bad metadata JSON" ? "{" : "{}");
+    assert.equal(await service.getSectionText(327, 0), original);
+    assert.equal(infoFetches.length, 2);
+  });
+}
+
+test("server and user namespaces cannot share cached content", async (t) => {
+  const { service, state, infoFetches } = await freshService(t);
+  await service.getParsedBook(327);
+  state.namespace = "server-a-user-b";
+  await service.getParsedBook(327);
+  state.namespace = "server-b-user-b";
+  await service.getParsedBook(327);
+  state.namespace = "server-a-user-a";
+  await service.getParsedBook(327);
+  assert.equal(infoFetches.length, 3);
+});
+
+test("cached content is never returned after access is denied", async (t) => {
+  const { service, state } = await freshService(t);
+  await service.getParsedBook(327);
+  state.denied = true;
+  await assert.rejects(service.getParsedBook(327), /403/);
+  await assert.rejects(service.getSectionText(327, 0), /403/);
+  await assert.rejects(service.searchInBook(327, "the"), /403/);
+});
+
+test("concurrent requests deduplicate the same identity but authorize each caller", async (t) => {
+  const { service, state, infoFetches } = await freshService(t);
+  state.delay = 10;
+  const books = await Promise.all(
+    Array.from({ length: 5 }, () => service.getParsedBook(327)),
+  );
+  assert.equal(infoFetches.length, 1);
+  assert.equal(state.bookCalls, 5);
+  assert.ok(books.every((book) => book.fileId === 901));
+});
+
+test("concurrent builds of different files do not deduplicate", async (t) => {
+  const { service, state, infoFetches } = await freshService(t);
+  state.files = [epub(), epub(902, "ALTERNATIVE")];
+  state.delay = 10;
+  const books = await Promise.all([
+    service.getParsedBook(327, 901),
+    service.getParsedBook(327, 902),
+  ]);
+  assert.deepEqual(
+    books.map((book) => book.fileId),
+    [901, 902],
+  );
+  assert.deepEqual(infoFetches.sort(), [901, 902]);
+});
+
+test("cold builds fetch no more than four spine files at once", async (t) => {
+  const { service, state, fileFetches } = await freshService(t);
+  state.info = {
+    ...info,
+    toc: null,
+    spine: Array.from({ length: 11 }, (_, i) => ({
+      idref: `part${i}`,
+      href: `part${i}.xhtml`,
+      mediaType: "application/xhtml+xml",
+      linear: true,
+    })),
+  };
+  state.delay = 10;
+  const parsed = await service.getParsedBook(327);
+  assert.equal(parsed.sections.length, 11);
+  assert.equal(fileFetches.length, 11);
+  assert.ok(state.peak <= 4, `peak simultaneous fetches: ${state.peak}`);
+});
+
+test("search results retain text offsets and percentages", async (t) => {
+  const { service } = await freshService(t);
   const hits = await service.searchInBook(327, "the", 5);
   assert.ok(hits.length > 0 && hits.length <= 5);
-  for (const h of hits) {
-    assert.ok(h.snippet.length > 0);
-    assert.ok(h.charOffset >= 0);
-    assert.ok(h.approxBookPercent >= 0 && h.approxBookPercent <= 100);
-    assert.match(h.snippet, /the/i);
+  for (const hit of hits) {
+    const text = await service.getSectionText(327, hit.sectionIndex);
+    assert.equal(text.slice(hit.charOffset, hit.charOffset + 3).toLowerCase(), "the");
+    assert.ok(hit.approxBookPercent >= 0 && hit.approxBookPercent <= 100);
   }
+});
+
+test("reads native lowercase EPUB format and primary role values", async (t) => {
+  const { service, state } = await freshService(t);
+  state.files = [
+    { ...epub(902, "content"), format: "epub" },
+    { ...epub(903, "primary"), format: "epub" },
+  ];
+  assert.equal((await service.getParsedBook(327)).fileId, 903);
+  assert.equal((await service.getParsedBook(327, 902)).fileId, 902);
+});
+
+test("concurrent file builds share the four-fetch limit", async (t) => {
+  const { service, state } = await freshService(t);
+  state.files = [epub(), epub(902, "content")];
+  state.delay = 10;
+  await Promise.all([service.getParsedBook(327, 901), service.getParsedBook(327, 902)]);
+  assert.ok(state.peak <= 4, `peak simultaneous fetches across builds: ${state.peak}`);
+});
+
+test("metadata revisions and namespaces each get their own in-flight build", async (t) => {
+  const { service, state, infoFetches } = await freshService(t);
+  state.delay = 10;
+  const first = service.getParsedBook(327);
+  while (infoFetches.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+  state.updatedAt = "2026-10-03T00:00:00Z";
+  const revised = service.getParsedBook(327);
+  while (infoFetches.length < 2) await new Promise((resolve) => setTimeout(resolve, 1));
+  state.namespace = "server-b-user-b";
+  await Promise.all([first, revised, service.getParsedBook(327)]);
+  assert.equal(infoFetches.length, 3);
+});
+
+test("an in-flight build does not bypass a second caller's authorization", async (t) => {
+  const { service, state, infoFetches } = await freshService(t);
+  state.delay = 10;
+  const authorized = service.getParsedBook(327);
+  while (infoFetches.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+  state.denied = true;
+  await assert.rejects(service.getParsedBook(327), /403/);
+  await authorized;
+});
+
+test("keeps book 327 in EPUB endpoint routes and selects file 69 separately", async (t) => {
+  const { service, state, infoRequests, fileFetches } = await freshService(t);
+  state.files = [epub(), epub(69, "content")];
+  await service.getParsedBook(327, 69);
+  assert.deepEqual(
+    {
+      info: infoRequests,
+      fileIdentities: [
+        ...new Set(fileFetches.map(({ bookId, fileId }) => `${bookId}/${fileId}`)),
+      ],
+    },
+    {
+      info: [{ bookId: 327, fileId: 69 }],
+      fileIdentities: ["327/69"],
+    },
+  );
+  assert.ok(fileFetches.length > 0);
 });

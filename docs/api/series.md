@@ -4,10 +4,10 @@ Endpoints for browsing the library's series and listing the books within one ser
 a named grouping of books with an ordering index (e.g. book 1, 2, 3); BookOrbit tracks read
 progress per series and can flag likely missing volumes.
 
-All endpoints require a Bearer JWT (see [README](README.md#authentication)). Series and their books
+All endpoints require a Bearer JWT (see [README](authentication.md)). Series and their books
 are scoped to the libraries the signed-in user can access.
 
-> **Pagination is zero-based here.** Both endpoints use `page` (default `0`) and `size` (default
+> **Pagination is zero-based here.** The browse endpoints use `page` (default `0`) and `size` (default
 > `50`, max `100`) query params and return the `{ items, total, page, size }` envelope (`Paged<T>`
 > in `src/types.ts`); the per-series books endpoint adds a `seriesInfo` object.
 
@@ -18,18 +18,18 @@ browse view.
 **Auth:** Bearer JWT required.
 **Query params:**
 
-| Param              | Type    | Default | Description                                                        |
-| ------------------ | ------- | ------- | ------------------------------------------------------------------ |
-| `q`                | string  | —       | Case-insensitive series-name search (max 500 chars).               |
-| `page`             | integer | `0`     | Zero-based page index.                                             |
-| `size`             | integer | `50`    | Page size, `1`–`100`.                                              |
-| `sort`             | string  | `name`  | One of `name`, `bookCount`, `lastAddedAt`, `readProgress`.         |
-| `order`            | string  | `asc`   | `asc` or `desc`.                                                   |
-| `libraryId`        | integer | —       | Restrict to a single accessible library.                           |
-| `completionStatus` | string  | —       | Filter by read state: `not_started`, `in_progress`, or `complete`. |
-| `author`           | string  | —       | Filter to series by a given author name (max 500 chars).           |
+| Param              | Type    | Default | Description                                                                    |
+| ------------------ | ------- | ------- | ------------------------------------------------------------------------------ |
+| `q`                | string  | —       | Case-insensitive series-name search (max 500 chars).                           |
+| `page`             | integer | `0`     | Zero-based page index.                                                         |
+| `size`             | integer | `50`    | Page size, `1`–`100`.                                                          |
+| `sort`             | string  | `name`  | One of `relevance`, `name`, `bookCount`, `lastAddedAt`, `readProgress`.        |
+| `order`            | string  | `asc`   | `asc` or `desc`.                                                               |
+| `libraryId`        | integer | —       | Restrict to a single accessible library.                                       |
+| `completionStatus` | string  | —       | Filter by read state: `not_started`, `in_progress`, `complete`, or `has_gaps`. |
+| `author`           | string  | —       | Filter to series by a given author name (max 500 chars).                       |
 
-**Returns:** `application/json` — `{ items: SeriesSummary[], total, page, size }`.
+**Returns:** `application/json` — `{ items: SeriesSummary[], total, page, size, facets }`. Facets count `all`, `notStarted`, `inProgress`, `complete`, and `hasGaps` across the result set ignoring the current completion filter.
 
 | Field          | Type           | Description                                                     |
 | -------------- | -------------- | --------------------------------------------------------------- |
@@ -109,7 +109,7 @@ The `seriesInfo` object (`SeriesDetail`):
       "authors": ["Author Name"],
       "seriesId": 789,
       "seriesName": "Series Name",
-      "seriesIndex": 1,
+      "seriesIndex": "1",
       "files": [{ "id": 1, "format": "epub", "role": "primary", "sizeBytes": 123456 }],
       "publishedYear": 2024,
       "language": "en",
@@ -132,3 +132,13 @@ The `seriesInfo` object (`SeriesDetail`):
   }
 }
 ```
+
+## MCP paging and next-book navigation
+
+MCP `list_series` and `get_series_books` accept page 1 and translate it to upstream page 0. Series list options include `q`, `sort`, `order`, `libraryId`, `completionStatus`, and `author` (author name, not ID). Per-series books accept `sort`, `order`, and `libraryId`. Series indices are string labels such as `"1"`, `"1.5"`, or `"1.10"`; preserve them rather than coercing them to numbers.
+
+### `GET /api/v1/series/{seriesId}/books/{bookId}/next`
+
+MCP tool: `get_next_series_book(seriesId, bookId)`. Sends `formatGroup=epub` and returns `{ next }`, where `next` is null or `{ bookId, fileId, format, title, seriesIndex }`. The candidate carries its exact file ID and format. MCP output adds the requested `seriesId` and `bookId` beside `next`. The upstream group named `epub` is broader than literal EPUB and includes MOBI/AZW/FB2 ebooks. A returned non-EPUB candidate cannot be opened by this MCP's text tools; retain the returned format and let the caller inspect it.
+
+Verified against [series controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/series/series.controller.ts), [next-book DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/series/dto/find-next-series-book.dto.ts), [series browse DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/series/dto/list-series.dto.ts), [shared series types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/packages/types/src/series.ts), and [reader groups](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/packages/types/src/reader-settings.ts).

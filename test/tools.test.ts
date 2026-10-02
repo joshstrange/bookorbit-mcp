@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,15 +31,17 @@ type Handler = (args: Record<string, unknown>) => Promise<{
 /** Minimal fake McpServer capturing registered tool handlers. */
 function fakeServer() {
   const handlers = new Map<string, Handler>();
+  const schemas = new Map<string, z.ZodRawShape>();
   const server = {
-    registerTool(name: string, _cfg: unknown, handler: Handler) {
+    registerTool(name: string, cfg: { inputSchema: z.ZodRawShape }, handler: Handler) {
       handlers.set(name, handler);
+      schemas.set(name, cfg.inputSchema);
     },
   };
   const call = async (name: string, args: Record<string, unknown>) => {
     const h = handlers.get(name);
     assert.ok(h, `tool ${name} not registered`);
-    const res = await h(args);
+    const res = await h(z.object(schemas.get(name)!).parse(args));
     const first = res.content[0];
     const data =
       res.isError || first?.type !== "text" ? null : JSON.parse(first.text as string);
@@ -49,6 +52,27 @@ function fakeServer() {
 
 function stubClient() {
   const client = {
+    async getCacheNamespace() {
+      return "test-server-user";
+    },
+    async getBook(id: number) {
+      return {
+        id,
+        title: "Sample Book",
+        authors: [{ id: 1, name: "Test Author", sortName: null }],
+        libraryId: 1,
+        updatedAt: "2026-07-10",
+        files: [
+          {
+            id: 69,
+            format: "epub",
+            role: "primary",
+            sizeBytes: 1000,
+            filename: "sample.epub",
+          },
+        ],
+      };
+    },
     async searchBooks(_q: string) {
       return [
         {
@@ -76,10 +100,20 @@ function stubClient() {
         { bookId: 400, bookTitle: "Other Book", author: "Someone Else", count: 1 },
       ];
     },
-    async getAnnotations(bookId: number) {
-      if (bookId === 999) return [];
-      // Intentionally out of chapter order to exercise sorting.
-      return [
+    async getAnnotations(
+      bookId: number,
+      opts: { page?: number; pageSize?: number } = {},
+    ) {
+      if (bookId === 999)
+        return {
+          items: [],
+          total: 0,
+          page: opts.page ?? 1,
+          pageSize: opts.pageSize ?? 25,
+          stats: {},
+        };
+      // The server applies position sorting before paging.
+      const items = [
         {
           id: 2,
           bookId,
@@ -112,7 +146,14 @@ function stubClient() {
           positionStatus: "exact",
           createdAt: "2026-07-01T00:00:00.000Z",
         },
-      ];
+      ].reverse();
+      return {
+        items,
+        total: items.length,
+        page: opts.page ?? 1,
+        pageSize: opts.pageSize ?? 25,
+        stats: {},
+      };
     },
     async listAnnotations(opts?: { page?: number; pageSize?: number; bookId?: number }) {
       const all = [
@@ -176,7 +217,7 @@ function stubClient() {
           id: kind === "same_author" ? 500 : 116,
           title: "Related Book",
           authors: ["Test Author"],
-          seriesIndex: kind === "same_series" ? 2 : undefined,
+          seriesIndex: kind === "same_series" ? "2" : undefined,
           hasCover: true,
           isAudiobook: false,
           isComic: false,
@@ -374,7 +415,7 @@ function stubClient() {
       return { echoedKind: kind, currentStreak: 5 };
     },
     async getBookShelf(_type: string, _opts?: { limit?: number; smartScopeId?: number }) {
-      return [sampleBookItem()];
+      return { books: [sampleBookItem()], total: null };
     },
     async getCollection(id: number) {
       return { id, name: "Favorites", description: "d", icon: "star", bookCount: 4 };
@@ -407,12 +448,12 @@ function sampleBookItem() {
     title: "Black Sun",
     seriesId: 387,
     seriesName: "Between Earth and Sky",
-    seriesIndex: 1,
+    seriesIndex: "1",
     seriesMemberships: [
       {
         seriesId: 387,
         seriesName: "Between Earth and Sky",
-        seriesIndex: 1,
+        seriesIndex: "1",
         displayOrder: 0,
       },
     ],
@@ -503,11 +544,11 @@ test("list_annotated_books returns books with counts", async () => {
   assert.equal(data.books[0].count, 2);
 });
 
-test("get_annotations orders by chapter and trims fields", async () => {
+test("get_annotations preserves server position order and canonical locators", async () => {
   const { call } = await setup();
   const { data } = await call("get_annotations", { bookId: 327 });
   assert.equal(data.annotationCount, 2);
-  // Sorted by chapterIndex ascending despite stub order.
+  // Server position order is retained.
   assert.deepEqual(
     data.annotations.map((a: { chapterIndex: number }) => a.chapterIndex),
     [1, 2],
@@ -515,10 +556,10 @@ test("get_annotations orders by chapter and trims fields", async () => {
   const first = data.annotations[0];
   assert.equal(first.text, "first chapter highlight");
   assert.equal(first.note, null);
-  // Trimmed shape: no cfi / jumpFileId / bookId / positionStatus.
-  assert.ok(!("cfi" in first));
-  assert.ok(!("jumpFileId" in first));
-  assert.ok(!("positionStatus" in first));
+  // Canonical locators are retained instead of fuzzy chapter matching.
+  assert.equal(first.cfi, "epubcfi(/6/4!/4/2)");
+  assert.equal(first.jumpFileId, 3);
+  assert.equal(first.positionStatus, "exact");
 });
 
 test("get_annotations returns an empty list for an un-annotated book", async () => {
@@ -548,7 +589,7 @@ test("get_related_books trims to bookId and carries series index", async () => {
   assert.equal(data.count, 1);
   const b = data.books[0];
   assert.equal(b.bookId, 116);
-  assert.equal(b.seriesIndex, 2);
+  assert.equal(b.seriesIndex, "2");
   assert.equal(b.isAudiobook, false);
   assert.ok(!("id" in b));
   assert.ok(!("hasCover" in b));
@@ -570,7 +611,7 @@ test("get_series_books shapes rich items and flags EPUB", async () => {
   const { data } = await call("get_series_books", { seriesId: 387 });
   const b = data.books[0];
   assert.equal(b.bookId, 245);
-  assert.equal(b.seriesIndex, 1);
+  assert.equal(b.seriesIndex, "1");
   assert.equal(b.hasEpub, true);
   // Noise fields dropped.
   assert.ok(!("status" in b));
@@ -634,7 +675,7 @@ test("list_currently_reading returns trimmed books with progress", async () => {
   assert.equal(data.books[0].bookId, 115);
   assert.equal(data.books[0].progress, 0.1);
   assert.ok(!("hasCover" in data.books[0]));
-  assert.ok(!("fileId" in data.books[0]));
+  assert.equal(data.books[0].fileId, 69);
 });
 
 test("get_reading_sessions surfaces stats and pagination", async () => {

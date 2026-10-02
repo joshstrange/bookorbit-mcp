@@ -2,6 +2,24 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BookOrbitClient, BookOrbitError } from "../src/bookorbit-client.js";
 
+const searchResult = {
+  id: 1,
+  title: "Book",
+  seriesName: null,
+  authors: [],
+  libraryId: 1,
+  libraryName: "Synthetic",
+  updatedAt: null,
+  formats: ["epub"],
+};
+const credentials = (accessToken: string) => ({
+  accessToken,
+  refreshToken: "REFRESH",
+  accessTokenExpiresAt: "2099-01-01T00:00:00.000Z",
+  refreshTokenExpiresAt: "2099-02-01T00:00:00.000Z",
+  sessionId: 1,
+  user: { id: 12 },
+});
 type Handler = (url: string, init: RequestInit) => Response | Promise<Response>;
 
 function json(body: unknown, init: ResponseInit = {}): Response {
@@ -37,7 +55,7 @@ test("sends Bearer token and uses q param", async () => {
   let authHeader: string | null = null;
   const { fetch } = mockFetch((_url, init) => {
     authHeader = new Headers(init.headers).get("authorization");
-    return json([{ id: 1, title: "Book" }]);
+    return json([searchResult]);
   });
   const client = new BookOrbitClient({
     baseUrl: "https://ex.com",
@@ -49,29 +67,28 @@ test("sends Bearer token and uses q param", async () => {
   assert.equal(res[0].title, "Book");
 });
 
-test("logs in with credentials, captures refresh cookie, retries on 401", async () => {
+test("logs in with native credentials and retries once on 401", async () => {
   let loggedIn = false;
   let refreshed = false;
   const { fetch, calls } = mockFetch((url) => {
     if (url.endsWith("/auth/login")) {
       loggedIn = true;
-      return json(
-        { accessToken: "access-1" },
-        {
-          headers: {
-            "content-type": "application/json",
-            "set-cookie": "refresh_token=REFRESH; Path=/api/v1/auth; HttpOnly",
-          },
+      return json(credentials("access-1"), {
+        headers: {
+          "content-type": "application/json",
+          "set-cookie": "refresh_token=REFRESH; Path=/api/v1/auth; HttpOnly",
         },
-      );
+      });
     }
     if (url.endsWith("/auth/refresh")) {
       refreshed = true;
-      return json({ accessToken: "access-2" });
+      return json(credentials("access-2"));
     }
     if (url.includes("/books/search")) {
       // First data call (with access-1) fails; second (access-2) succeeds.
-      return refreshed ? json([{ id: 9 }]) : new Response("nope", { status: 401 });
+      return refreshed
+        ? json([{ ...searchResult, id: 9 }])
+        : new Response("nope", { status: 401 });
     }
     return new Response("not found", { status: 404 });
   });
@@ -117,9 +134,33 @@ test("annotation endpoints hit the right paths with Bearer auth", async () => {
   let authHeader: string | null = null;
   const { fetch, calls } = mockFetch((url, init) => {
     authHeader = new Headers(init.headers).get("authorization");
-    if (url.includes("/annotations/books")) return json([{ bookId: 116, count: 15 }]);
-    if (url.includes("/books/116/annotations")) return json([{ id: 1, bookId: 116 }]);
-    return json({ items: [], total: 0, page: 1, pageSize: 25, stats: {} });
+    if (url.includes("/annotations/books"))
+      return json([{ bookId: 116, bookTitle: "Synthetic", author: null, count: 15 }]);
+    if (url.includes("/books/116/annotations"))
+      return json({
+        items: [],
+        total: 0,
+        page: 1,
+        pageSize: 25,
+        stats: {
+          totalHighlights: 0,
+          colorBreakdown: [],
+          originBreakdown: [],
+          chaptersWithHighlights: 0,
+          highlightsWithNotes: 0,
+          highlightsNeedingReview: 0,
+          chapters: [],
+          chapterBreakdown: [],
+          activity: [],
+        },
+      });
+    return json({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 25,
+      stats: { books: 0, withNotes: 0, originBreakdown: [] },
+    });
   });
   const client = new BookOrbitClient({
     baseUrl: "https://ex.com",
@@ -130,10 +171,13 @@ test("annotation endpoints hit the right paths with Bearer auth", async () => {
   const books = await client.listAnnotatedBooks();
   assert.equal(books[0].bookId, 116);
   assert.equal(authHeader, "Bearer abc");
-  assert.equal(calls.at(-1), "GET https://ex.com/api/v1/annotations/books");
+  assert.equal(calls.at(-1), "GET https://ex.com/api/v1/annotations/books?limit=20");
 
   await client.getAnnotations(116);
-  assert.equal(calls.at(-1), "GET https://ex.com/api/v1/books/116/annotations");
+  assert.equal(
+    calls.at(-1),
+    "GET https://ex.com/api/v1/books/116/annotations?page=1&pageSize=25",
+  );
 
   await client.listAnnotations({ page: 2, pageSize: 5, bookId: 116 });
   assert.equal(
@@ -142,7 +186,7 @@ test("annotation endpoints hit the right paths with Bearer auth", async () => {
   );
 
   await client.listAnnotations();
-  assert.equal(calls.at(-1), "GET https://ex.com/api/v1/annotations");
+  assert.equal(calls.at(-1), "GET https://ex.com/api/v1/annotations?page=1&pageSize=25");
 });
 
 test("suggestMetadata maps kind to path and sends q", async () => {
@@ -226,7 +270,9 @@ test("getUserStatistic forwards days and per-kind extras", async () => {
 });
 
 test("dashboard, shelf, collection and author-metadata build the right paths", async () => {
-  const { fetch, calls } = mockFetch(() => json([]));
+  const { fetch, calls } = mockFetch((url) =>
+    url.includes("/scrollers/") ? json({ books: [], total: 0 }) : json([]),
+  );
   const client = new BookOrbitClient({
     baseUrl: "https://ex.com",
     token: "t",

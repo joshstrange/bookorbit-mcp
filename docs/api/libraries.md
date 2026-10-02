@@ -6,7 +6,7 @@ per-user (viewer/editor). These endpoints let a client list the libraries the si
 see, inspect one, and read per-library statistics. A couple of admin-only management reads
 (access lists, bulk-rename preview/status) are documented here for completeness.
 
-All endpoints require a **Bearer JWT** (see [README](README.md#authentication)) and are
+All endpoints require a **Bearer JWT** (see [README](authentication.md)) and are
 read-only. The write/streaming routes on this controller (create/update/delete, reorder,
 prescan, access grants, metadata-write and bulk-rename _execute_ SSE streams) are out of scope.
 

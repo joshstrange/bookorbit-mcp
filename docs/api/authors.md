@@ -5,7 +5,7 @@ images. Also covers the read-only slices of the **metadata / enrichment** subsys
 metadata-provider lookups and enrichment status) — the write operations that drive enrichment
 (`POST`/`PUT`/`PATCH`/`DELETE` under `/authors/...`) are out of scope for this read-only reference.
 
-All endpoints require a Bearer JWT (see [README](README.md#authentication)). Author visibility is
+All endpoints require a Bearer JWT (see [README](authentication.md)). Author visibility is
 scoped to the libraries the signed-in user can access; the two `enrichment/*` routes documented
 here additionally require the `ManageMetadataConfig` permission.
 
@@ -22,16 +22,16 @@ authors browse view.
 **Auth:** Bearer JWT required.
 **Query params:**
 
-| Param          | Type    | Default | Description                                                              |
-| -------------- | ------- | ------- | ------------------------------------------------------------------------ |
-| `q`            | string  | —       | Case-insensitive name search (max 500 chars).                            |
-| `page`         | integer | `0`     | Zero-based page index.                                                   |
-| `size`         | integer | `50`    | Page size, `1`–`100`.                                                    |
-| `sort`         | string  | `name`  | One of `name`, `sortName`, `bookCount`, `lastAddedAt`, `lastEnrichedAt`. |
-| `order`        | string  | `asc`   | `asc` or `desc`.                                                         |
-| `libraryId`    | integer | —       | Restrict to a single library the user can access.                        |
-| `hasPhoto`     | boolean | —       | Only authors that have (`true`) / lack (`false`) an image.               |
-| `minBookCount` | integer | —       | Only authors with at least this many books.                              |
+| Param          | Type    | Default | Description                                                                           |
+| -------------- | ------- | ------- | ------------------------------------------------------------------------------------- |
+| `q`            | string  | —       | Case-insensitive name search (max 500 chars).                                         |
+| `page`         | integer | `0`     | Zero-based page index.                                                                |
+| `size`         | integer | `50`    | Page size, `1`–`100`.                                                                 |
+| `sort`         | string  | `name`  | One of `relevance`, `name`, `sortName`, `bookCount`, `lastAddedAt`, `lastEnrichedAt`. |
+| `order`        | string  | `asc`   | `asc` or `desc`.                                                                      |
+| `libraryId`    | integer | —       | Restrict to a single library the user can access.                                     |
+| `hasPhoto`     | boolean | —       | Only authors that have (`true`) / lack (`false`) an image.                            |
+| `minBookCount` | integer | —       | Only authors with at least this many books.                                           |
 
 **Returns:** `application/json` — `{ items: AuthorSummary[], total, page, size }`.
 
@@ -118,7 +118,7 @@ author is not found. Each `BookCard` carries (selected fields):
 | `authors`         | string[]       | Author display names.                         |
 | `seriesId`        | number \| null | Series id, if in a series.                    |
 | `seriesName`      | string \| null | Series name.                                  |
-| `seriesIndex`     | number \| null | Position within the series.                   |
+| `seriesIndex`     | string \| null | Position within the series.                   |
 | `files`           | array          | File refs: `{ id, format, role, sizeBytes }`. |
 | `publishedYear`   | number \| null | Publication year.                             |
 | `language`        | string \| null | Language code.                                |
@@ -143,7 +143,7 @@ author is not found. Each `BookCard` carries (selected fields):
       "authors": ["Author Name"],
       "seriesId": 789,
       "seriesName": "Series Name",
-      "seriesIndex": 1,
+      "seriesIndex": "1",
       "files": [{ "id": 1, "format": "epub", "role": "primary", "sizeBytes": 123456 }],
       "publishedYear": 2024,
       "language": "en",
@@ -329,3 +329,9 @@ routes require the `ManageMetadataConfig` permission.
 **Path params:** `id` (integer) — the author id.
 **Returns:** `image/jpeg`, with `ETag` and `Cache-Control: no-cache`. Responds `404` if the author
 has no thumbnail.
+
+## v3.2.0 MCP browse options
+
+MCP `list_authors` and `get_author_books` accept one-based pages and translate to the zero-based HTTP pages above. Author list options include `q`, `sort`, `order`, `libraryId`, `hasPhoto`, `hasSortName`, `addedWithinDays` (integer 1–365), and positive `minBookCount`. Author book options include `sort`, `order`, `libraryId`, and boolean `collapseSeries`. Series indices in book cards are nullable string labels.
+
+Verified against [author list DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/authors/dto/list-authors.dto.ts), [author books DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/authors/dto/list-author-books.dto.ts), and [book types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/packages/types/src/book.ts).

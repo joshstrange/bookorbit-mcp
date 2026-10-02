@@ -14,9 +14,7 @@ into navigable sections, and `html-to-text.ts` pulls one internal XHTML file at 
 > download or unzip the EPUB themselves.
 
 Both endpoints require a **Bearer JWT** and enforce library access on the book. Both accept an
-optional `fileId` query param to target a **specific** EPUB file of the book (e.g. a book with
-multiple EPUB files); omit it to use the book's **primary** EPUB file. A non-EPUB or missing
-file yields `404`.
+optional `fileId` query param to target a **specific** EPUB file of the book. The MCP's three text tools expose this option and validate file ownership/format before sending it. When omitted at the MCP layer, choose a primary EPUB, then a sole alternative EPUB; several alternatives require explicit selection. Only literal EPUB is accepted for text, regardless of the server's broader ebook reader group.
 
 ---
 
@@ -38,7 +36,7 @@ the primary EPUB file.
 | `spine`         | array          | Reading order: `{ idref, href, mediaType, linear }` per document                                          |
 | `manifest`      | array          | Every internal file: `{ id, href, mediaType, size }`                                                      |
 | `optionalFiles` | array?         | Present optional META-INF files (encryption, display-options, calibre bookmarks)                          |
-| `toc`           | object         | Nested table of contents (see below); may be `null` if none was parseable                                 |
+| `toc`           | object \| null | Nested table of contents (see below); may be `null` if none was parseable                                 |
 | `metadata`      | object         | Dublin Core: `title`, `creator`, `language`, `publisher`, `description`, `identifier` (only present keys) |
 | `coverPath`     | string \| null | Internal path of the cover image, if identified                                                           |
 
@@ -117,3 +115,11 @@ manifest's declared media type (falling back to an extension guess), e.g.
 `Cache-Control: public, max-age=3600`. This is a binary/passthrough endpoint — there is no JSON
 body.
 </content>
+
+## MCP sections and cache
+
+A null or absent TOC falls back to whole readable spine sections. Flattened TOC anchor ranges remain the chapter model; BookOrbit TTS spine/block coordinates and annotation indices are separate.
+
+Every text call authorizes current book access before using disk content. Cache isolation includes server, authenticated user, book, file, parser version, and metadata fingerprint. A 24-hour expiry or invalid/missing sections triggers a rebuild; complete generations are published atomically, with at most four concurrent XHTML requests across builds. Legacy per-book caches are ignored. Only extracted EPUB content is cached.
+
+The MCP resolves explicit file IDs from [book detail](books.md#single-book). The upstream reader request contract is defined by the [EPUB controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/reader/epub/epub.controller.ts).

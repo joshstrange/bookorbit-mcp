@@ -1,223 +1,71 @@
-# Annotations hub
+# Annotations: highlights and notes
 
-The **annotations hub** is the _cross-library_ view of the user's highlights and notes: one
-paginated, filterable list spanning every book, plus per-book counts, an export, and per-item
-sync diagnostics. It lives under `/api/v1/annotations`.
+These v3.2.0 endpoints read the configured user's annotations. All MCP annotation calls remain live and uncached; pages start at 1, page size defaults to 25 with maximum 100.
 
-This is distinct from the **per-book** annotations endpoint (`GET /books/{bookId}/annotations`,
-documented in [books.md](books.md)), which returns one book's raw annotation rows. The hub adds
-book title/author, deletion state, aggregate stats, and rich filtering across the whole library.
-
-> **Chapter numbers are the reader's, not the MCP's.** Each annotation carries BookOrbit's own
-> `chapterTitle`/`chapterIndex` from its reader model. These are **not** the section indices the
-> MCP's `list_chapters`/`get_chapter` tools use — don't conflate them; match on `chapterTitle`
-> if you need surrounding text.
-
-All endpoints require a **Bearer JWT** and are read-only. (The controller also hosts write
-routes — bulk trash/restyle, restore, purge, position retry — which are out of scope here.)
-
-**Pagination shape.** The hub list uses `page`/`pageSize` (not `page`/`size`) and returns a
-`stats` block alongside `items`/`total` — the [`AnnotationHubPage`](../../src/types.ts) envelope.
-
----
+## Hub list
 
 ### `GET /api/v1/annotations`
 
-**Purpose:** Paginated, filterable list of the user's annotations across all books. The primary
-"show me my highlights/notes" call.
-**Auth:** Bearer JWT required.
-**Query params:**
+MCP tool: `list_annotations(page?, pageSize?, …)`. The HTTP endpoint returns `{ items, total, page, pageSize, stats }`; the MCP uses `{ annotations, total, page, pageSize, stats }`. Hub stats include book count, notes count, and origin breakdown.
 
-| Param      | Type                  | Default     | Description                                         |
-| ---------- | --------------------- | ----------- | --------------------------------------------------- |
-| `page`     | int ≥ 1               | `1`         | Page number                                         |
-| `pageSize` | int 1–100             | `25`        | Items per page                                      |
-| `bookId`   | int ≥ 1               | —           | Restrict to one book                                |
-| `search`   | string (≤200)         | —           | Full-text over highlight text / note                |
-| `chapter`  | string (≤500)         | —           | Filter by chapter title                             |
-| `colors`   | string (≤300)         | —           | Comma-separated hex colors                          |
-| `styles`   | string (≤100)         | —           | Comma-separated styles (e.g. `highlight`)           |
-| `origins`  | string (≤60)          | —           | Comma-separated origins (`web`, `koreader`, `kobo`) |
-| `dateFrom` | ISO-8601              | —           | Only annotations created on/after                   |
-| `dateTo`   | ISO-8601              | —           | Only annotations created on/before                  |
-| `hasNote`  | boolean               | —           | When `true`, only annotations that carry a note     |
-| `status`   | `active` \| `trashed` | `active`    | Live vs trashed annotations                         |
-| `sortBy`   | `createdAt` \| `book` | `createdAt` | Sort key                                            |
-| `sortDir`  | `asc` \| `desc`       | `desc`      | Sort direction                                      |
+| Parameter                     | Accepted value                                                     |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `page`, `pageSize`            | One-based page and bounded size.                                   |
+| `bookId`                      | Positive book ID.                                                  |
+| `search`, `chapter`           | Text/note search (maximum 200 chars), chapter title (maximum 500). |
+| `colors`, `styles`, `origins` | Comma-separated values; origins are web/koreader/kobo.             |
+| `dateFrom`, `dateTo`          | ISO date/time bounds.                                              |
+| `hasNote`, `needsReview`      | Boolean note/review filters.                                       |
+| `status`                      | `active` or `trashed`.                                             |
+| `sortBy`, `sortDir`           | `createdAt`, `book`, `color`, or `origin`; `asc` or `desc`.        |
 
-**Returns:** `application/json` — an [`AnnotationHubPage`](../../src/types.ts).
+MCP `colors`, `styles`, and `origins` inputs are arrays of nonempty strings; the client serializes them as the comma-separated HTTP values listed above. Per-book `colors` uses the same array input convention.
 
-| Field      | Type   | Description                                                                                                                       |
-| ---------- | ------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `items`    | array  | Hub annotations (see below)                                                                                                       |
-| `total`    | number | Total matching the filters                                                                                                        |
-| `page`     | number | Echoed page                                                                                                                       |
-| `pageSize` | number | Echoed page size                                                                                                                  |
-| `stats`    | object | `{ books, withNotes, originBreakdown: [{ origin, count }] }` — aggregates over the filtered set; origins with 0 count are omitted |
+Hub items extend the shared annotation fields with nullable `bookTitle`, `author`, `deletedAt`, and `jumpFileFormat`.
 
-Each **item** (a [`HubAnnotation`](../../src/types.ts)):
-
-| Field            | Type           | Description                                      |
-| ---------------- | -------------- | ------------------------------------------------ |
-| `id`             | number         | Annotation id                                    |
-| `bookId`         | number         | Book id                                          |
-| `bookTitle`      | string \| null | Book title                                       |
-| `author`         | string \| null | Book author                                      |
-| `text`           | string         | The highlighted passage                          |
-| `note`           | string \| null | The user's comment; `null` for a plain highlight |
-| `color`          | string \| null | Highlight color                                  |
-| `style`          | string \| null | e.g. `highlight`                                 |
-| `cfi`            | string \| null | EPUB CFI location                                |
-| `chapterTitle`   | string \| null | Reader's chapter name (not an MCP section)       |
-| `chapterIndex`   | number \| null | Reader's chapter index (not an MCP section)      |
-| `positionStatus` | string \| null | Position resolution status (e.g. `exact`)        |
-| `origin`         | string \| null | Source: `web` / `koreader` / `kobo`              |
-| `jumpFileId`     | number \| null | File the annotation points into                  |
-| `jumpFileFormat` | string \| null | That file's format                               |
-| `pageno`         | number \| null | Page number, when known                          |
-| `createdAt`      | string         | ISO-8601 creation time                           |
-| `deletedAt`      | string \| null | ISO-8601 trash time; `null` when active          |
-
-**Example:**
-
-```json
-{
-  "items": [
-    {
-      "id": 123,
-      "bookId": 456,
-      "bookTitle": "Book Title",
-      "author": "Author Name",
-      "text": "A highlighted passage.",
-      "note": "My note about it.",
-      "color": "#ffd54f",
-      "style": "highlight",
-      "cfi": "epubcfi(/6/4!/4/2)",
-      "chapterTitle": "Chapter One",
-      "chapterIndex": 1,
-      "positionStatus": "exact",
-      "origin": "web",
-      "jumpFileId": 789,
-      "jumpFileFormat": "epub",
-      "pageno": null,
-      "createdAt": "2024-01-01T00:00:00Z",
-      "deletedAt": null
-    }
-  ],
-  "total": 1,
-  "page": 1,
-  "pageSize": 25,
-  "stats": {
-    "books": 1,
-    "withNotes": 1,
-    "originBreakdown": [{ "origin": "web", "count": 1 }]
-  }
-}
-```
+## Annotated book facets
 
 ### `GET /api/v1/annotations/books`
 
-**Purpose:** Which books have annotations, and how many each — for a book-filter facet.
-**Auth:** Bearer JWT required.
-**Query params:**
+MCP tool: `list_annotated_books(q?, limit?, status?, selectedId?)`. Returns a **bounded facet/typeahead array**, not every annotated book. `q` searches title and author (trimmed, maximum 200 characters); `limit` defaults to 20 and has maximum 50. `status` is `active` or `trashed`. `selectedId` ensures the selected book's facet is included if it exists, even outside the search/limit, so the response can include one extra item.
 
-| Param        | Type                  | Default  | Description                                                            |
-| ------------ | --------------------- | -------- | ---------------------------------------------------------------------- |
-| `status`     | `active` \| `trashed` | `active` | Which annotation set to count                                          |
-| `q`          | string (≤200)         | —        | Typeahead over book title / author                                     |
-| `limit`      | int 1–50              | `20`     | Max facets returned                                                    |
-| `selectedId` | int ≥ 1               | —        | A book id always included in the result, even outside the limit/search |
+The MCP wraps the HTTP array as `{ bookCount, limit, books }`. `bookCount` is the returned facet count, not an exhaustive total. Each facet is `{ bookId, bookTitle, author, count }`, with nullable title/author and annotation count for that book/status.
 
-**Returns:** `application/json` — an array of book facets (close to
-[`AnnotatedBookSummary`](../../src/types.ts), but `bookTitle`/`author` may be `null`).
+## Overview
 
-| Field       | Type           | Description                        |
-| ----------- | -------------- | ---------------------------------- |
-| `bookId`    | number         | Book id                            |
-| `bookTitle` | string \| null | Book title                         |
-| `author`    | string \| null | Book author                        |
-| `count`     | number         | Number of annotations on this book |
+### `GET /api/v1/annotations/overview`
 
-**Example:**
+MCP tool: `get_annotation_overview()`, without filters. Upstream also accepts the hub query DTO; this MCP tool requests the default overview.
 
-```json
-[{ "bookId": 456, "bookTitle": "Book Title", "author": "Author Name", "count": 12 }]
-```
+The response includes `total`, `books`, `withNotes`, `needsReview`, `trashed`, origin/color breakdowns, the ranked book `shelf`, weekly marking activity, nullable `busiestWeek`, `longestQuietWeeks`, and device summaries. Weekly activity uses UTC Monday dates. `trashed` counts the whole trash independently of the status filter. Device summaries describe annotation sync state; this tool performs no sync mutation.
 
-### `GET /api/v1/annotations/export`
+## One book
 
-**Purpose:** Export the user's annotations as a downloadable file. Accepts **all** the filter
-params of `GET /annotations` (so the same subset can be exported), plus a `format`.
-**Auth:** Bearer JWT required.
-**Query params:** every param from `GET /annotations` above, **plus** `format` — one of `md`
-(default), `csv`, `json`. (`bookId` also names the file, e.g. `book-456-…`.)
-**Returns:** a **file download**, not a JSON API body. `Content-Type` depends on `format`:
+### `GET /api/v1/books/{bookId}/annotations`
 
-| `format`       | `Content-Type`                    | Filename                               |
-| -------------- | --------------------------------- | -------------------------------------- |
-| `md` (default) | `text/markdown; charset=utf-8`    | `<scope>-annotations-<timestamp>.md`   |
-| `csv`          | `text/csv; charset=utf-8`         | `<scope>-annotations-<timestamp>.csv`  |
-| `json`         | `application/json; charset=utf-8` | `<scope>-annotations-<timestamp>.json` |
+MCP tool: `get_annotations(bookId, page?, pageSize?, …)`. The MCP **always sends `page`**, default 1, and receives `{ items, total, page, pageSize, stats }`. It returns `{ bookId, annotations, annotationCount, page, pageSize, stats }`, where `annotationCount` is the upstream matching total, not the length of the current page. Page size defaults to 25, maximum 100. Direct HTTP calls without `page` can return an array; the MCP does not use that unbounded mode.
 
-The response carries `Content-Disposition: attachment; filename="…"`. `<scope>` is `library` for
-a whole-library export or `book-<bookId>` when `bookId` is set.
+Per-book filters differ from the hub:
 
-### `GET /api/v1/annotations/{annotationId}/sync-detail`
+| Parameter                | Accepted value                                                     |
+| ------------------------ | ------------------------------------------------------------------ |
+| `bookFileId`             | Positive file ID.                                                  |
+| `sortBy`, `sortDir`      | `position` or `createdAt`; `asc` or `desc`.                        |
+| `colors`                 | Comma-separated colors.                                            |
+| `search`, `chapter`      | Text/note search (maximum 200 chars), chapter title (maximum 500). |
+| `dateFrom`, `dateTo`     | Date/time bounds.                                                  |
+| `hasNote`, `needsReview` | Boolean note/review filters.                                       |
 
-**Purpose:** Diagnostics for how one annotation's position has been resolved across formats and
-synced to devices. Useful for debugging KOReader/Kobo sync.
-**Auth:** Bearer JWT required.
-**Path params:** `annotationId` (integer).
-**Returns:** `application/json` — a sync-detail object. `404` if the annotation isn't the user's.
+`styles`, `origins`, and `status` are hub filters; they are not per-book parameters. `bookFileId` is per-book, not a hub parameter.
 
-| Field          | Type   | Description                                                                      |
-| -------------- | ------ | -------------------------------------------------------------------------------- |
-| `annotationId` | number | The annotation id                                                                |
-| `origin`       | string | Where the annotation originated (`web` / `koreader` / `kobo`)                    |
-| `version`      | number | Current annotation version                                                       |
-| `positions`    | array  | Per-format resolution: `{ format, status, reason, converterVersion, updatedAt }` |
-| `devices`      | array  | Per-device sync state (see below)                                                |
+Per-book stats retain total/color/origin counts, notes/review counts, chapter titles and breakdowns, and marking activity. Review counts deliberately remove the review filter when computing the review chip's total.
 
-Each **device**:
+## Annotation locations and timestamps
 
-| Field                | Type           | Description                                        |
-| -------------------- | -------------- | -------------------------------------------------- |
-| `source`             | string         | Device source (e.g. `koreader`, `kobo`)            |
-| `deviceId`           | string         | Device identifier                                  |
-| `deviceName`         | string \| null | Friendly name (Kobo devices only)                  |
-| `lastAppliedVersion` | number         | Annotation version the device last applied         |
-| `upToDate`           | boolean        | Whether the device is current with this annotation |
-| `deleteAckedAt`      | string \| null | ISO-8601 when the device acknowledged a deletion   |
-| `lastSyncedAt`       | string         | ISO-8601 of the device's last sync                 |
+Shared annotation items preserve IDs, `cfi`, nullable `jumpFileId` and `pageno`, text, color, style, note, chapter title/index, origin, `positionStatus`, `highlightedAt`, `createdAt`, nullable/optional `updatedAt`, and PDF position data where supplied. Position status is `exact`, `repaired`, `failed`, `pending`, or null. `highlightedAt` records the source highlight time, which can differ from local creation time.
 
-**Example:**
+BookOrbit annotation chapter indices/CFIs describe its reader model. They are not MCP `list_chapters`/`get_chapter` TOC-section indices. Use locators and titles for context rather than substituting an annotation index as an MCP chapter number. Preserving PDF location metadata does not add PDF text extraction.
 
-```json
-{
-  "annotationId": 123,
-  "origin": "web",
-  "version": 3,
-  "positions": [
-    {
-      "format": "cfi",
-      "status": "exact",
-      "reason": null,
-      "converterVersion": 1,
-      "updatedAt": "2024-01-01T00:00:00Z"
-    }
-  ],
-  "devices": [
-    {
-      "source": "koreader",
-      "deviceId": "device-1",
-      "deviceName": null,
-      "lastAppliedVersion": 3,
-      "upToDate": true,
-      "deleteAckedAt": null,
-      "lastSyncedAt": "2024-01-01T00:00:00Z"
-    }
-  ]
-}
-```
+Verified against [annotation types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/packages/types/src/annotation.ts), [response DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/annotation/dto/annotation-response.dto.ts), [hub DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/annotation/dto/annotation-hub.dto.ts), [per-book DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/annotation/dto/annotation-query.dto.ts), [hub service](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/annotation/annotation-hub.service.ts), and [per-book controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/annotation/annotation.controller.ts).
 
-</content>
+Annotation writes, export, retry, restore, and sync operations are outside this MCP's scope.

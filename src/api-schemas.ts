@@ -1,0 +1,453 @@
+import { z } from "zod";
+
+const id = z.number().int().positive();
+const nullableString = z.string().nullable();
+const nullableNumber = z.number().nullable();
+const status = z
+  .object({
+    status: z.string(),
+    source: z.string(),
+    startedAt: nullableString,
+    finishedAt: nullableString,
+    updatedAt: z.string(),
+  })
+  .passthrough();
+const membership = z
+  .object({
+    seriesId: id,
+    seriesName: z.string(),
+    seriesIndex: nullableString,
+    displayOrder: z.number().optional(),
+    expectedBookCount: nullableNumber.optional(),
+  })
+  .passthrough();
+const customValue = z
+  .object({
+    fieldId: id,
+    key: z.string(),
+    label: z.string(),
+    type: z.string(),
+    displayOrder: z.number(),
+    value: z.union([z.string(), z.number(), z.boolean(), z.null()]),
+  })
+  .passthrough();
+const collection = z.object({ id, name: z.string() }).passthrough();
+export const bookFileSchema = z
+  .object({
+    id,
+    format: nullableString,
+    role: z.string(),
+    sizeBytes: nullableNumber,
+    filename: nullableString.optional(),
+    absolutePath: z.string().optional(),
+    durationSeconds: nullableNumber.optional(),
+    createdAt: z.string().optional(),
+    mediaOverlay: z.unknown().optional(),
+  })
+  .passthrough();
+export const bookDetailFileSchema = bookFileSchema.extend({
+  filename: nullableString,
+  absolutePath: z.string(),
+  durationSeconds: nullableNumber,
+  createdAt: z.string(),
+});
+const metadata = {
+  libraryId: id.optional(),
+  libraryName: z.string().optional(),
+  updatedAt: nullableString.optional(),
+  seriesId: id.nullable().optional(),
+  seriesName: nullableString.optional(),
+  seriesIndex: nullableString.optional(),
+  seriesMemberships: z.array(membership).optional(),
+  readStatus: status.nullable().optional(),
+  rating: nullableNumber.optional(),
+  pageCount: nullableNumber.optional(),
+  personalNote: nullableString.optional(),
+  personalNoteUpdatedAt: nullableString.optional(),
+  isbn10: nullableString.optional(),
+  isbn13: nullableString.optional(),
+  collections: z.array(collection).optional(),
+  customMetadata: z.array(customValue).optional(),
+  publishedYear: nullableNumber.optional(),
+  language: nullableString.optional(),
+  genres: z.array(z.string()).optional(),
+};
+export const bookCardSchema = z
+  .object({
+    id,
+    title: nullableString,
+    authors: z.array(z.string()),
+    files: z.array(bookFileSchema),
+    collapsedSeries: z
+      .object({
+        bookCount: z.number().int().nonnegative(),
+        readCount: z.number().int().nonnegative(),
+        firstVolumeBookId: id.nullable().optional(),
+        latestVolumeBookId: id.nullable().optional(),
+        firstUnreadBookId: id.nullable().optional(),
+      })
+      .passthrough()
+      .optional(),
+    ...metadata,
+  })
+  .passthrough();
+export const bookDetailSchema = z
+  .object({
+    id,
+    title: nullableString,
+    authors: z.array(
+      z.object({ id, name: z.string(), sortName: nullableString }).passthrough(),
+    ),
+    files: z.array(bookDetailFileSchema),
+    ...metadata,
+    libraryId: id,
+    updatedAt: nullableString,
+    publishedYear: nullableNumber,
+    language: nullableString,
+    seriesName: nullableString,
+    seriesIndex: nullableString,
+    subtitle: nullableString,
+    publisher: nullableString,
+    description: nullableString,
+    genres: z.array(z.string()),
+    tags: z.array(z.string()),
+  })
+  .passthrough();
+export const bookSearchSchema = z
+  .object({
+    id,
+    title: nullableString,
+    authors: z.array(z.string()),
+    seriesName: nullableString,
+    libraryId: id,
+    libraryName: z.string(),
+    updatedAt: nullableString,
+    formats: z.array(z.string()),
+  })
+  .passthrough();
+export const userSchema = z.object({ id }).passthrough();
+export const nativeCredentialsSchema = z
+  .object({
+    accessToken: z.string().min(1),
+    refreshToken: z.string().min(1),
+    accessTokenExpiresAt: z.string().datetime(),
+    refreshTokenExpiresAt: z.string().datetime(),
+    sessionId: id,
+    user: userSchema.optional(),
+  })
+  .passthrough();
+const tocSchema: z.ZodType<unknown> = z.lazy(() =>
+  z
+    .object({
+      label: z.string(),
+      href: z.string().optional(),
+      children: z.array(tocSchema).optional(),
+    })
+    .passthrough(),
+);
+export const epubInfoSchema = z
+  .object({
+    containerPath: z.string(),
+    rootPath: z.string(),
+    spine: z.array(
+      z
+        .object({
+          idref: z.string(),
+          href: z.string(),
+          mediaType: z.string(),
+          linear: z.boolean(),
+        })
+        .passthrough(),
+    ),
+    manifest: z.array(
+      z
+        .object({
+          id: z.string(),
+          href: z.string(),
+          mediaType: z.string(),
+          size: z.number().optional(),
+        })
+        .passthrough(),
+    ),
+    toc: tocSchema.nullable().optional(),
+    metadata: z
+      .object({ title: z.string().optional(), creator: z.string().optional() })
+      .passthrough(),
+    coverPath: nullableString.optional(),
+  })
+  .passthrough();
+export const seriesSchema = z
+  .object({
+    id,
+    name: z.string(),
+    bookCount: z.number(),
+    readCount: z.number(),
+    authors: z.array(z.string()),
+    coverBookIds: z.array(id),
+    lastAddedAt: nullableString,
+    readingCount: z.number().optional(),
+    libraryNames: z.array(z.string()).optional(),
+    expectedBookCount: nullableNumber.optional(),
+    volumes: z
+      .array(
+        z
+          .object({
+            index: nullableNumber,
+            bookId: id.nullable(),
+            title: nullableString,
+            status: z.string(),
+          })
+          .passthrough(),
+      )
+      .optional(),
+    volumesTruncated: z.boolean().optional(),
+    gaps: z.array(z.number()).optional(),
+    gapCount: z.number().optional(),
+    nextBookId: id.nullable().optional(),
+    nextIndex: nullableString.optional(),
+    nextTitle: nullableString.optional(),
+  })
+  .passthrough();
+export const authorSchema = z
+  .object({
+    id,
+    name: z.string(),
+    sortName: nullableString,
+    description: nullableString.optional(),
+    bookCount: z.number(),
+    lastAddedAt: nullableString,
+  })
+  .passthrough();
+export function pagedSchema(item: z.ZodTypeAny) {
+  return z
+    .object({
+      items: z.array(item),
+      total: z.number().nonnegative(),
+      bookTotal: z.number().int().nonnegative().optional(),
+      page: z.number().int().nonnegative(),
+      size: z.number().int().positive(),
+    })
+    .passthrough();
+}
+export const shelfSchema = z
+  .object({ books: z.array(bookCardSchema), total: z.number().nonnegative().nullable() })
+  .passthrough();
+export const annotationSchema = z
+  .object({
+    id,
+    bookId: id,
+    cfi: nullableString,
+    jumpFileId: id.nullable(),
+    pageno: nullableNumber,
+    text: z.string(),
+    color: nullableString,
+    style: nullableString,
+    note: nullableString,
+    chapterTitle: nullableString,
+    chapterIndex: nullableNumber,
+    origin: nullableString,
+    positionStatus: nullableString,
+    highlightedAt: z.string(),
+    createdAt: z.string(),
+    updatedAt: nullableString.optional(),
+    pdf: z.unknown().optional(),
+  })
+  .passthrough();
+const hubAnnotation = annotationSchema.extend({
+  bookTitle: nullableString,
+  author: nullableString,
+  deletedAt: nullableString,
+  jumpFileFormat: nullableString,
+});
+const breakdown = z.array(
+  z.object({ origin: z.string(), count: z.number() }).passthrough(),
+);
+const hubStats = z
+  .object({ books: z.number(), withNotes: z.number(), originBreakdown: breakdown })
+  .passthrough();
+const bookStats = z
+  .object({
+    totalHighlights: z.number(),
+    colorBreakdown: z.array(
+      z.object({ color: z.string(), count: z.number() }).passthrough(),
+    ),
+    originBreakdown: breakdown,
+    chaptersWithHighlights: z.number(),
+    highlightsWithNotes: z.number(),
+    highlightsNeedingReview: z.number(),
+    chapters: z.array(z.string()),
+    chapterBreakdown: z.array(z.record(z.unknown())),
+    activity: z.array(z.record(z.unknown())),
+  })
+  .passthrough();
+export function annotationPageSchema(hub: boolean) {
+  return z
+    .object({
+      items: z.array(hub ? hubAnnotation : annotationSchema),
+      total: z.number().nonnegative(),
+      bookTotal: z.number().int().nonnegative().optional(),
+      page: id,
+      pageSize: id,
+      stats: hub ? hubStats : bookStats,
+    })
+    .passthrough();
+}
+export const annotatedBookSchema = z
+  .object({
+    bookId: id,
+    bookTitle: nullableString,
+    author: nullableString,
+    count: z.number(),
+  })
+  .passthrough();
+export const customFieldSchema = z
+  .object({
+    id,
+    label: z.string(),
+    type: z.enum(["text", "url", "number", "date", "boolean"]),
+    displayOrder: z.number(),
+    archivedAt: nullableString,
+    enabledLibraryIds: z.array(id),
+  })
+  .passthrough();
+export const bookmarkSchema = z
+  .object({
+    id,
+    bookId: id,
+    cfi: nullableString,
+    title: z.string(),
+    positionSeconds: nullableNumber,
+    createdAt: z.string(),
+  })
+  .passthrough();
+export const attemptsPageSchema = z
+  .object({
+    items: z.array(
+      z
+        .object({
+          id,
+          bookId: id,
+          startedOn: nullableString,
+          endedOn: nullableString,
+          outcome: nullableString,
+          origin: z.string(),
+          externalProvider: nullableString,
+          externalId: nullableString,
+          totalSessions: z.number(),
+          totalSeconds: z.number(),
+          createdAt: z.string(),
+          updatedAt: z.string(),
+        })
+        .passthrough(),
+    ),
+    total: z.number(),
+    page: id,
+    pageSize: id,
+  })
+  .passthrough();
+export const sessionsPageSchema = z
+  .object({
+    items: z.array(z.record(z.unknown())),
+    total: z.number(),
+    page: id,
+    pageSize: id,
+    stats: z
+      .object({
+        totalSessions: z.number(),
+        totalSeconds: z.number(),
+        avgDurationSeconds: z.number(),
+        firstSessionAt: nullableString,
+        lastSessionAt: nullableString,
+        paceProgressDelta: z.number(),
+        paceDurationSeconds: z.number(),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+const searchSection = (item: z.ZodTypeAny) =>
+  z
+    .object({
+      items: z.array(
+        z
+          .object({
+            item,
+            matchedField: z.enum(["title", "author", "series", "narrator", "name"]),
+            matchedText: nullableString,
+          })
+          .passthrough(),
+      ),
+      total: z.number(),
+    })
+    .passthrough();
+export const globalSearchSchema = z
+  .object({
+    query: z.string(),
+    books: searchSection(bookCardSchema),
+    authors: searchSection(authorSchema),
+    series: searchSection(seriesSchema),
+  })
+  .passthrough();
+export const nextBookSchema = z
+  .object({
+    next: z
+      .object({
+        bookId: id,
+        fileId: id,
+        format: z.string(),
+        title: nullableString,
+        seriesIndex: nullableString,
+      })
+      .passthrough()
+      .nullable(),
+  })
+  .passthrough();
+
+export const progressSchema = z
+  .object({
+    fileId: id,
+    cfi: nullableString,
+    pageNumber: nullableNumber,
+    percentage: nullableNumber,
+    koreaderProgress: nullableString,
+    updatedAt: nullableString,
+  })
+  .passthrough();
+export const currentlyReadingSchema = z
+  .object({
+    books: z.array(
+      z
+        .object({
+          bookId: id,
+          title: nullableString,
+          authors: z.array(z.string()),
+          progress: nullableNumber,
+          hasCover: z.boolean(),
+          fileId: id.nullable(),
+          fileFormat: nullableString,
+          readFileId: id.nullable(),
+          readFileFormat: nullableString,
+          readAlongFileId: id.nullable(),
+          hasAudio: z.boolean(),
+        })
+        .passthrough(),
+    ),
+  })
+  .passthrough();
+
+export const relatedBookSchema = z
+  .object({
+    id,
+    title: nullableString,
+    authors: z.array(z.string()),
+    seriesIndex: nullableString.optional(),
+    updatedAt: nullableString.optional(),
+    hasCover: z.boolean().optional(),
+    isAudiobook: z.boolean().optional(),
+    isComic: z.boolean().optional(),
+    readStatus: status.nullable().optional(),
+  })
+  .passthrough();
+export const librarySchema = z
+  .object({ id, name: z.string(), displayOrder: z.number() })
+  .passthrough();
+export const namedShelfSchema = z.object({ id, name: z.string() }).passthrough();

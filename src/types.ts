@@ -3,19 +3,21 @@
 /** A book as returned by GET /books/search. */
 export interface BookSearchResult {
   id: number;
-  title: string;
+  title: string | null;
   seriesName: string | null;
   authors: string[];
   libraryId: number;
   libraryName: string;
-  updatedAt: string;
+  updatedAt: string | null;
   formats: string[];
 }
 
 /** One file attached to a book (from GET /books/{id}). */
 export interface BookFile {
   id: number;
-  format: string;
+  createdAt?: string;
+  mediaOverlay?: unknown;
+  format: string | null;
   role: string | null;
   sizeBytes: number | null;
   filename: string | null;
@@ -26,11 +28,26 @@ export interface BookFile {
 /** Full book detail (GET /books/{id}) — only the fields we use are typed. */
 export interface BookDetail {
   id: number;
-  title: string;
+  libraryId: number;
+  libraryName?: string;
+  updatedAt: string | null;
+  addedAt?: string;
+  seriesId?: number | null;
+  seriesMemberships?: SeriesMembership[];
+  readStatus?: ReadStatus | null;
+  rating?: number | null;
+  personalNote?: string | null;
+  personalNoteUpdatedAt?: string | null;
+  pageCount?: number | null;
+  isbn10?: string | null;
+  isbn13?: string | null;
+  collections?: Array<{ id: number; name: string }>;
+  customMetadata?: CustomMetadataValue[];
+  title: string | null;
   subtitle: string | null;
-  authors: string[];
+  authors: Array<{ id: number; name: string; sortName: string | null }>;
   seriesName: string | null;
-  seriesIndex: number | null;
+  seriesIndex: string | null;
   language: string | null;
   publisher: string | null;
   publishedYear: number | null;
@@ -62,7 +79,7 @@ export interface EpubInfo {
   spine: SpineItem[];
   manifest: Array<{ id: string; href: string; mediaType: string; size?: number }>;
   optionalFiles?: unknown;
-  toc: TocNode;
+  toc?: TocNode | null;
   metadata: {
     title?: string;
     creator?: string;
@@ -71,7 +88,7 @@ export interface EpubInfo {
     description?: string;
     [k: string]: unknown;
   };
-  coverPath?: string;
+  coverPath?: string | null;
 }
 
 /**
@@ -81,6 +98,10 @@ export interface EpubInfo {
  */
 export interface Annotation {
   id: number;
+  highlightedAt: string;
+  updatedAt?: string | null;
+  jumpFileFormat?: string | null;
+  pdf?: unknown;
   bookId: number;
   cfi: string | null;
   jumpFileId: number | null;
@@ -104,16 +125,16 @@ export interface Annotation {
 
 /** An annotation as returned by the cross-library hub (GET /annotations). */
 export interface HubAnnotation extends Annotation {
-  bookTitle: string;
-  author: string;
+  bookTitle: string | null;
+  author: string | null;
   deletedAt: string | null;
 }
 
 /** One row of GET /annotations/books — a book with annotations, and its count. */
 export interface AnnotatedBookSummary {
   bookId: number;
-  bookTitle: string;
-  author: string;
+  bookTitle: string | null;
+  author: string | null;
   count: number;
 }
 
@@ -137,10 +158,12 @@ export interface AnnotationHubPage {
  * page/size query params (GET /series, /authors, /{...}/books).
  */
 export interface Paged<T> {
+  bookTotal?: number;
   items: T[];
   total: number;
   page: number;
   size: number;
+  [key: string]: unknown;
 }
 
 /**
@@ -149,13 +172,13 @@ export interface Paged<T> {
  */
 export interface RelatedBook {
   id: number;
-  title: string;
+  title: string | null;
   authors: string[];
-  seriesIndex?: number | null;
+  seriesIndex?: string | null;
   hasCover?: boolean;
   isAudiobook?: boolean;
   isComic?: boolean;
-  updatedAt?: string;
+  updatedAt?: string | null;
 }
 
 /**
@@ -163,16 +186,33 @@ export interface RelatedBook {
  * "/books" endpoints. Only the fields we surface are typed.
  */
 export interface BookListItem {
+  collapsedSeries?: {
+    bookCount: number;
+    readCount: number;
+    firstVolumeBookId?: number | null;
+    latestVolumeBookId?: number | null;
+    firstUnreadBookId?: number | null;
+  };
   id: number;
+  libraryId?: number;
+  libraryName?: string;
+  updatedAt?: string | null;
+  readStatus?: ReadStatus | null;
+  rating?: number | null;
+  readingProgress?: number | null;
+  pageCount?: number | null;
+  seriesMemberships?: SeriesMembership[];
+  collections?: Array<{ id: number; name: string }>;
+  customMetadata?: CustomMetadataValue[];
   status?: string | null;
-  title: string;
+  title: string | null;
   seriesId?: number | null;
   seriesName?: string | null;
-  seriesIndex?: number | null;
+  seriesIndex?: string | null;
   authors: string[];
   files?: Array<{
     id: number;
-    format: string;
+    format: string | null;
     role: string | null;
     sizeBytes: number | null;
   }>;
@@ -184,6 +224,21 @@ export interface BookListItem {
 /** One series from GET /series. */
 export interface SeriesSummary {
   id: number;
+  readingCount?: number;
+  libraryNames?: string[];
+  expectedBookCount?: number | null;
+  volumes?: Array<{
+    index: number | null;
+    bookId: number | null;
+    title: string | null;
+    status: string;
+  }>;
+  volumesTruncated?: boolean;
+  gaps?: number[];
+  gapCount?: number;
+  nextBookId?: number | null;
+  nextIndex?: string | null;
+  nextTitle?: string | null;
   name: string;
   bookCount: number;
   readCount: number;
@@ -197,7 +252,7 @@ export interface AuthorSummary {
   id: number;
   name: string;
   sortName: string | null;
-  description: string | null;
+  description?: string | null;
   bookCount: number;
   lastAddedAt: string | null;
 }
@@ -226,12 +281,16 @@ export interface ReadingProgress {
 export interface CurrentlyReading {
   books: Array<{
     bookId: number;
-    title: string;
+    title: string | null;
     authors: string[];
     progress: number | null;
     fileFormat: string | null;
     hasCover: boolean;
     fileId: number | null;
+    readFileId: number | null;
+    readFileFormat: string | null;
+    readAlongFileId: number | null;
+    hasAudio: boolean;
   }>;
 }
 
@@ -364,6 +423,7 @@ export const DASHBOARD_WIDGET_KINDS = [
   "year-projection",
   "library-overview",
   "highlight-of-the-day",
+  "highlights",
   "long-wait",
   "neglected-gems",
 ] as const;
@@ -424,8 +484,99 @@ export interface SectionWithSize extends Section {
 /** Parsed + measured book, as persisted in the cache. */
 export interface ParsedBook {
   bookId: number;
+  fileId: number;
   title: string;
   author: string;
   sections: SectionWithSize[];
   totalChars: number;
 }
+
+/** Read-only metadata shapes carried by current BookOrbit responses. */
+export interface ReadStatus {
+  status: string;
+  source: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  updatedAt: string;
+}
+export interface SeriesMembership {
+  seriesId: number;
+  seriesName: string;
+  seriesIndex: string | null;
+  [key: string]: unknown;
+}
+export interface CustomMetadataValue {
+  fieldId: number;
+  key: string;
+  label: string;
+  type: string;
+  displayOrder: number;
+  value: string | number | boolean | null;
+}
+export interface BookAnnotationsPage {
+  items: Annotation[];
+  total: number;
+  page: number;
+  pageSize: number;
+  stats: Record<string, unknown>;
+}
+export interface BookShelf {
+  books: BookListItem[];
+  total: number | null;
+}
+export interface GlobalSearchHit<T> {
+  item: T;
+  matchedField: "title" | "author" | "series" | "narrator" | "name";
+  matchedText: string | null;
+}
+export interface GlobalSearchResponse {
+  query: string;
+  books: { items: GlobalSearchHit<BookListItem>[]; total: number };
+  authors: { items: GlobalSearchHit<AuthorSummary>[]; total: number };
+  series: { items: GlobalSearchHit<SeriesSummary>[]; total: number };
+}
+export interface CustomMetadataField {
+  id: number;
+  label: string;
+  type: "text" | "url" | "number" | "date" | "boolean";
+  displayOrder: number;
+  archivedAt: string | null;
+  enabledLibraryIds: number[];
+}
+export interface Bookmark {
+  id: number;
+  bookId: number;
+  cfi: string | null;
+  title: string;
+  positionSeconds: number | null;
+  createdAt: string;
+}
+export interface ReadingAttemptsPage {
+  items: Array<{
+    id: number;
+    bookId: number;
+    startedOn: string | null;
+    endedOn: string | null;
+    outcome: string | null;
+    origin: string;
+    externalProvider: string | null;
+    externalId: string | null;
+    totalSessions: number;
+    totalSeconds: number;
+    createdAt: string;
+    updatedAt: string;
+  }>;
+  total: number;
+  page: number;
+  pageSize: number;
+}
+export const READING_ACTIVITY_KINDS = [
+  "overview",
+  "calendar",
+  "day",
+  "session-patterns",
+  "completion-speed",
+  "genre-time",
+  "pace",
+] as const;
+export type ReadingActivityKind = (typeof READING_ACTIVITY_KINDS)[number];

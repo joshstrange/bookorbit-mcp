@@ -35,7 +35,7 @@ still use only generic placeholder values.
 | `books[].authors`    | string[]       | Author display names                        |
 | `books[].progress`   | number         | Reading progress, `0`–`1`                   |
 | `books[].hasCover`   | boolean        | Whether a cover image is available          |
-| `books[].fileId`     | number \| null | The file being read (for deep links)        |
+| `books[].fileId`     | number \| null | The book's primary file (any format)        |
 | `books[].fileFormat` | string \| null | That file's format, e.g. `"epub"`           |
 
 **Example:**
@@ -459,8 +459,7 @@ by the `{type}` path segment.
 - `smartScopeId` (integer, optional, default `0`) — **required and must be positive** when
   `type` is `smart-scope`; ignored otherwise. Omitting it for `smart-scope` returns `400`.
 
-**Returns:** `application/json` — a bare array of book cards (the same rich "book card" shape used
-by the browse endpoints). Key fields per card:
+**Returns:** `application/json` — `{ books: BookCard[], total: number | null }`. MCP `get_book_shelf` preserves `type`, `books`, returned `count`, and nullable `total`. The total describes each shelf's set, not the current result length: for example recently-added counts the current calendar month. Random and up-next-in-series can have null totals. Do not substitute `books.length` for null. Key fields per card:
 
 | Field             | Type           | Description                                  |
 | ----------------- | -------------- | -------------------------------------------- |
@@ -469,7 +468,7 @@ by the browse endpoints). Key fields per card:
 | `title`           | string \| null | Book title                                   |
 | `authors`         | string[]       | Author display names                         |
 | `seriesName`      | string \| null | Series name, if any                          |
-| `seriesIndex`     | number \| null | Position within the series                   |
+| `seriesIndex`     | string \| null | Position within the series                   |
 | `files`           | array          | File refs: `{ id, format, role, sizeBytes }` |
 | `publishedYear`   | number \| null | Publication year                             |
 | `language`        | string \| null | Language code                                |
@@ -490,27 +489,40 @@ custom metadata — omitted here; see the browse-endpoint docs for the full card
 **Example:** `GET /api/v1/dashboard/scrollers/recently-added?limit=2`
 
 ```json
-[
-  {
-    "id": 123,
-    "status": "active",
-    "title": "Book Title",
-    "authors": ["Author Name"],
-    "seriesName": "Series Name",
-    "seriesIndex": 1,
-    "files": [{ "id": 456, "format": "epub", "role": "primary", "sizeBytes": 1048576 }],
-    "publishedYear": 2020,
-    "language": "en",
-    "genres": ["Genre"],
-    "rating": null,
-    "readingProgress": null,
-    "readStatus": null,
-    "pageCount": 320,
-    "narrators": [],
-    "tags": ["tag"],
-    "hasCover": true,
-    "addedAt": "2024-01-01T00:00:00Z",
-    "updatedAt": "2024-01-01T00:00:00Z"
-  }
-]
+{
+  "books": [
+    {
+      "id": 123,
+      "status": "active",
+      "title": "Book Title",
+      "authors": ["Author Name"],
+      "seriesName": "Series Name",
+      "seriesIndex": "1",
+      "files": [{ "id": 456, "format": "epub", "role": "primary", "sizeBytes": 1048576 }],
+      "publishedYear": 2020,
+      "language": "en",
+      "genres": ["Genre"],
+      "rating": null,
+      "readingProgress": null,
+      "readStatus": null,
+      "pageCount": 320,
+      "narrators": [],
+      "tags": ["tag"],
+      "hasCover": true,
+      "addedAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2024-01-01T00:00:00Z"
+    }
+  ],
+  "total": 1
+}
 ```
+
+## v3.2.0 resume and highlight additions
+
+Currently-reading entries retain `readFileId`, `readFileFormat`, nullable `readAlongFileId`, and `hasAudio`, alongside primary `fileId`/`fileFormat`. The primary file can have any format; the read-mode IDs identify available resume options without another detail request. These IDs do not imply new audiobook content support in the MCP.
+
+### `GET /api/v1/dashboard/widgets/highlights`
+
+MCP `get_dashboard_widget(kind: "highlights")` returns a bounded array of highlight cards with text, nullable note/title/chapter title, book ID, cover availability, and creation timestamp. It is distinct from the nullable single `highlight-of-the-day` card.
+
+Selected shelf, currently-reading, and highlights contracts are verified against [dashboard types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/packages/types/src/dashboard.ts). Other widget examples above are retained reference examples rather than fully re-audited response schemas.

@@ -5,7 +5,7 @@ books) — distinct from series, which are metadata-driven. Each collection belo
 these read-only endpoints only ever return the signed-in user's own collections (a superuser may
 also read others').
 
-All endpoints require a Bearer JWT (see [README](README.md#authentication)). Creating, editing, and
+All endpoints require a Bearer JWT (see [README](authentication.md)). Creating, editing, and
 adding/removing books (`POST`/`PATCH`/`DELETE`) are write operations and out of scope here.
 
 ### `GET /api/v1/collections`
@@ -106,7 +106,7 @@ a subset is typed as `BookListItem` in `src/types.ts`).
       "authors": ["Author Name"],
       "seriesId": 789,
       "seriesName": "Series Name",
-      "seriesIndex": 1,
+      "seriesIndex": "1",
       "files": [{ "id": 1, "format": "epub", "role": "primary", "sizeBytes": 123456 }],
       "publishedYear": 2024,
       "language": "en",

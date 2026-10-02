@@ -45,7 +45,7 @@ function labelFromIdref(idref: string): string {
  */
 export function resolveSections(info: EpubInfo): Section[] {
   const flat: FlatTocEntry[] = [];
-  flattenToc(info.toc, flat);
+  if (info.toc) flattenToc(info.toc, flat);
 
   // Group TOC entries by the spine file they reference, preserving order.
   const byFile = new Map<string, FlatTocEntry[]>();

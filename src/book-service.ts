@@ -1,8 +1,9 @@
 import type { BookOrbitClient } from "./bookorbit-client.js";
-import type { BookCache } from "./cache.js";
+import { createHash } from "node:crypto";
+import type { BookCache, CacheIdentity, CachedBook } from "./cache.js";
 import { resolveSections } from "./epub-structure.js";
 import { htmlToText } from "./html-to-text.js";
-import type { ParsedBook, SectionWithSize } from "./types.js";
+import type { BookDetail, BookFile, ParsedBook, SectionWithSize } from "./types.js";
 
 export interface SearchHit {
   sectionIndex: number;
@@ -17,36 +18,70 @@ const MAX_HITS_PER_SECTION = 5;
 
 /** Orchestrates the client, EPUB structure resolution, extraction, and cache. */
 export class BookService {
-  private inflight = new Map<number, Promise<ParsedBook>>();
+  private inflight = new Map<string, Promise<CachedBook>>();
+  private activeFetches = 0;
+  private waitingFetches: Array<() => void> = [];
 
   constructor(
     private readonly client: BookOrbitClient,
     private readonly cache: BookCache,
   ) {}
 
-  /** Get a parsed+measured book, building and caching it on first access. */
-  async getParsedBook(bookId: number): Promise<ParsedBook> {
-    const cached = await this.cache.readParsed(bookId);
-    if (cached) return cached;
-
-    // De-duplicate concurrent builds of the same book.
-    const existing = this.inflight.get(bookId);
+  /** Resolve the live book before using cached content or an in-flight build. */
+  private async getContent(bookId: number, fileId?: number): Promise<CachedBook> {
+    const book = await this.client.getBook(bookId);
+    const file = selectEpub(book, fileId);
+    const namespace = await this.client.getCacheNamespace();
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify({
+          updatedAt: book.updatedAt,
+          id: file.id,
+          format: file.format,
+          role: file.role,
+          sizeBytes: file.sizeBytes,
+          filename: file.filename,
+        }),
+      )
+      .digest("hex");
+    const identity: CacheIdentity = {
+      namespace,
+      bookId,
+      fileId: file.id,
+      fingerprint,
+      parserVersion: "toc-v2",
+    };
+    const key = JSON.stringify(identity);
+    const existing = this.inflight.get(key);
     if (existing) return existing;
-
-    const build = this.buildParsedBook(bookId).finally(() =>
-      this.inflight.delete(bookId),
-    );
-    this.inflight.set(bookId, build);
-    return build;
+    const content = (async () => {
+      const cached = await this.cache.read(identity);
+      return cached ?? this.buildParsedBook(identity);
+    })().finally(() => this.inflight.delete(key));
+    this.inflight.set(key, content);
+    return content;
   }
 
-  /** Extracted text of one section (rebuilds the book if the cache is cold). */
-  async getSectionText(bookId: number, index: number): Promise<string> {
-    const cached = await this.cache.readSectionText(bookId, index);
-    if (cached != null) return cached;
-    await this.getParsedBook(bookId);
-    const text = await this.cache.readSectionText(bookId, index);
-    return text ?? "";
+  async getParsedBook(bookId: number, fileId?: number): Promise<ParsedBook> {
+    return (await this.getContent(bookId, fileId)).parsed;
+  }
+
+  /** Return metadata and text from one authorized immutable snapshot. */
+  async getSection(
+    bookId: number,
+    index: number,
+    fileId?: number,
+  ): Promise<{
+    parsed: ParsedBook;
+    section: SectionWithSize | undefined;
+    text: string;
+  }> {
+    const { parsed, texts } = await this.getContent(bookId, fileId);
+    return { parsed, section: parsed.sections[index], text: texts[index] ?? "" };
+  }
+
+  async getSectionText(bookId: number, index: number, fileId?: number): Promise<string> {
+    return (await this.getContent(bookId, fileId)).texts[index] ?? "";
   }
 
   /** Case-insensitive keyword search across one book's cached section text. */
@@ -55,15 +90,16 @@ export class BookService {
     query: string,
     maxResults = 20,
     caseSensitive = false,
+    fileId?: number,
   ): Promise<SearchHit[]> {
-    const parsed = await this.getParsedBook(bookId);
+    const { parsed, texts } = await this.getContent(bookId, fileId);
     const needle = caseSensitive ? query : query.toLowerCase();
     const hits: SearchHit[] = [];
     let charsBefore = 0;
 
     for (const section of parsed.sections) {
       if (hits.length >= maxResults) break;
-      const text = await this.getSectionText(bookId, section.index);
+      const text = texts[section.index];
       const haystack = caseSensitive ? text : text.toLowerCase();
 
       let from = 0;
@@ -88,16 +124,34 @@ export class BookService {
 
   // --- build ---------------------------------------------------------------
 
-  private async buildParsedBook(bookId: number): Promise<ParsedBook> {
-    const info = await this.client.getEpubInfo(bookId);
+  /** Reserve a slot before waking the next waiter, so different builds share the bound. */
+  private async fetchFile(bookId: number, fileId: number, href: string): Promise<string> {
+    if (this.activeFetches < 4) this.activeFetches++;
+    else await new Promise<void>((resolve) => this.waitingFetches.push(resolve));
+    try {
+      return await this.client.getEpubFile(bookId, href, fileId);
+    } finally {
+      const next = this.waitingFetches.shift();
+      if (next) next();
+      else this.activeFetches--;
+    }
+  }
+
+  private async buildParsedBook(identity: CacheIdentity): Promise<CachedBook> {
+    const { bookId, fileId } = identity;
+    const info = await this.client.getEpubInfo(bookId, fileId);
     const sections = resolveSections(info);
 
     // Fetch each referenced spine file exactly once.
     const uniqueHrefs = [...new Set(sections.map((s) => s.spineHref))];
     const files = new Map<string, string>();
+    let next = 0;
     await Promise.all(
-      uniqueHrefs.map(async (href) => {
-        files.set(href, await this.client.getEpubFile(bookId, href));
+      Array.from({ length: Math.min(4, uniqueHrefs.length) }, async () => {
+        while (next < uniqueHrefs.length) {
+          const href = uniqueHrefs[next++];
+          files.set(href, await this.fetchFile(bookId, fileId, href));
+        }
       }),
     );
 
@@ -119,13 +173,15 @@ export class BookService {
 
     const parsed: ParsedBook = {
       bookId,
+      fileId,
       title: info.metadata.title ?? "Unknown title",
       author: info.metadata.creator ?? "Unknown author",
       sections: measured,
       totalChars,
     };
-    await this.cache.writeParsed(parsed, sectionTexts);
-    return parsed;
+    const book = { parsed, texts: sectionTexts };
+    await this.cache.write(identity, book);
+    return book;
   }
 }
 
@@ -145,4 +201,25 @@ function makeSnippet(text: string, at: number, matchLen: number): string {
   const prefix = start > 0 ? "…" : "";
   const suffix = end < text.length ? "…" : "";
   return `${prefix}${text.slice(start, end).replace(/\s+/g, " ").trim()}${suffix}`;
+}
+
+function selectEpub(book: BookDetail, fileId?: number): BookFile {
+  if (fileId !== undefined) {
+    const file = book.files.find((file) => file.id === fileId);
+    if (!file) throw new Error(`File ${fileId} does not belong to book ${book.id}.`);
+    if (file.format?.toLowerCase() !== "epub")
+      throw new Error(
+        `File ${fileId} is not an EPUB file (format: ${file.format ?? "unknown"}).`,
+      );
+    return file;
+  }
+  const epubs = book.files.filter((file) => file.format?.toLowerCase() === "epub");
+  const primary = epubs.find((file) => file.role?.toLowerCase() === "primary");
+  if (primary) return primary;
+  if (epubs.length === 1) return epubs[0];
+  if (epubs.length === 0)
+    throw new Error(`Book ${book.id} has no EPUB file available for text reading.`);
+  throw new Error(
+    `Book ${book.id} has multiple EPUB files. Choose a fileId from: ${epubs.map((file) => file.id).join(", ")}.`,
+  );
 }

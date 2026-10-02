@@ -1,126 +1,118 @@
 # bookorbit-mcp
 
-An [MCP](https://modelcontextprotocol.io) server that exposes the **text of your
-ebooks** — managed by [BookOrbit](https://github.com/bookorbit/bookorbit) — to
-LLMs, so an assistant can answer questions about _what happens inside a book_
-without you copy-pasting chapters.
+An [MCP](https://modelcontextprotocol.io) server for finding books, reading EPUB text, and inspecting your library and reading history in a self-hosted [BookOrbit](https://github.com/bookorbit/bookorbit) instance.
 
-It is deliberately **navigation-first**: instead of dumping a whole 100k-word
-book into the model's context (which would overwhelm it), the server lets the
-model find a book, look at its chapter list, and pull only the pieces it needs.
+MCP **v0.2.0** targets **BookOrbit v3.2.0**. It exposes **41 read-only tools**: the existing 33 plus eight additions. Read-only describes the operation: `query_books` uses a safe `POST /books/query` to search without changing your library.
 
 ## How it works
 
-BookOrbit stores raw EPUB files and exposes a reader backend
-(`/epub/{bookId}/info` + `/epub/{bookId}/file/{path}`). This server uses that
-backend to read a book's structure, fetch only the needed chapters, strip the
-XHTML to plain text, and cache the result on disk. Nothing is re-downloaded
-after the first read.
+Find a book, inspect its chapter list, and fetch the sections you need. BookOrbit supplies EPUB structure and internal XHTML through `/epub/{bookId}/info` and `/epub/{bookId}/file/{path}`; this server extracts and caches text locally.
 
-Three guardrails keep the model from drowning:
+Three controls keep results bounded:
 
-1. **Structure before text** — `list_chapters` returns chapter labels and sizes,
-   never the body.
-2. **Bounded, paginated text** — `get_chapter` caps output (~24k chars) and pages
-   through long chapters with `offset` / `nextOffset`.
-3. **Snippet-only search** — `search_in_book` returns short snippets plus a
-   chapter index + offset the model can re-fetch precisely.
+1. `list_chapters` returns labels and character/word counts, without body text.
+2. `get_chapter` caps output at about 24,000 characters by default and provides `offset` / `nextOffset` for long chapters.
+3. `search_in_book` returns snippets with a chapter index and offset for a follow-up fetch.
+
+The three text tools accept `fileId`. When omitted, the server selects a primary EPUB, then a sole alternative EPUB. If several alternatives remain, select an EPUB file ID from `get_book`. Only literal EPUB files are supported for text extraction.
 
 ## Tools
 
-All tools are **read-only**.
+All tool parameters marked `?` are optional. MCP page numbers start at **1**. Browse requests translate this to BookOrbit's zero-based pages; annotations, sessions, and reading attempts keep their upstream one-based pages. New paginated tools default to 25 results with a maximum of 100.
 
-**Find & read book text**
+### Find and read
 
-| Tool                                                         | What it does                                                                             |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| `search_books(query, limit?)`                                | Find books by title/author/series; returns `bookId` + formats + `hasEpub`.               |
-| `get_book(bookId)`                                           | Full metadata (description, series, genres, files).                                      |
-| `list_chapters(bookId)`                                      | Chapter list with per-chapter char/word counts (no text). Parses + caches on first call. |
-| `get_chapter(bookId, chapter, offset?, maxChars?)`           | Plain text of one chapter, paginated.                                                    |
-| `search_in_book(bookId, query, maxResults?, caseSensitive?)` | Keyword search within a book → snippets + locations.                                     |
+| Tool                                                                          | What it does                                                                                                                              |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `search_books(query, limit?)`                                                 | Title/author/series search, maximum 20 results; returns book IDs, formats, and EPUB availability.                                         |
+| `search_library(query, limit?, libraryId?)`                                   | Search books, authors, and series together with matched fields and per-group totals. Limit defaults to 5, maximum 10; query length 2–200. |
+| `query_books(q?, filter?, sort?, page?, size?, randomSeed?, collapseSeries?)` | Structured library queries with nested AND/OR rules, custom fields, and stable seeded sorting.                                            |
+| `get_book(bookId)`                                                            | Metadata plus library, author, series, and file IDs, memberships, read status, rating, and custom metadata.                               |
+| `list_chapters(bookId, fileId?)`                                              | Chapter labels and sizes; builds the text cache on first use.                                                                             |
+| `get_chapter(bookId, chapter, offset?, maxChars?, fileId?)`                   | One EPUB section as paginated plain text.                                                                                                 |
+| `search_in_book(bookId, query, maxResults?, caseSensitive?, fileId?)`         | Keyword search within one EPUB, returning snippets and locations.                                                                         |
+| `list_custom_metadata_fields()`                                               | Active field IDs, labels, types, and library enablement for `custom:<id>` query rules and sorts.                                          |
 
-**Discovery & browse**
+[Query examples and wire contract](docs/api/query.md) explain filters, sorts, and pagination.
 
-| Tool                                                                    | What it does                                                                                                       |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `get_related_books(bookId, kind)`                                       | `similar` / `same_series` / `same_author` books for a book.                                                        |
-| `list_series(page?, size?)`                                             | Library's series with book/read counts.                                                                            |
-| `get_series_books(seriesId, page?, size?)`                              | Books in a series, in order.                                                                                       |
-| `list_authors(page?, size?)`                                            | Library's authors with book counts.                                                                                |
-| `get_author(authorId)`                                                  | One author, including their bio.                                                                                   |
-| `get_author_books(authorId, page?, size?)`                              | Books by an author.                                                                                                |
-| `list_collections()` / `get_collection(id)` / `get_collection_books(…)` | User collections, one collection's detail, and its books.                                                          |
-| `list_smart_scopes()` / `get_smart_scope_books(…)`                      | Saved dynamic filters and the books they match.                                                                    |
-| `list_libraries()`                                                      | Libraries with per-library book/size/format stats.                                                                 |
-| `suggest_metadata(kind, q)`                                             | Typeahead over authors/series/genres/tags/publishers/languages/narrators/collections — resolve an exact name.      |
-| `get_book_shelf(type, limit?)`                                          | A curated shelf: recently-added, want-to-read, up-next-in-series, continue-reading/listening, random, smart-scope. |
-| `search_author_metadata(q, …)`                                          | External provider author-bio candidates (enrichment, not your library).                                            |
+### Discovery and browse
 
-**Reading state & stats**
+| Tool                                                                                                     | What it does                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_related_books(bookId, kind)`                                                                        | `similar`, `same_series`, or `same_author` recommendations.                                                                                                                   |
+| `list_series(page?, size?, …)` / `get_series_books(seriesId, page?, size?, …)`                           | Browse series and their books with search, ordering, library, and series-completion filters where supported. Series indices are string labels.                                |
+| `get_next_series_book(seriesId, bookId)`                                                                 | Next series candidate with exact file ID and format, or null. The server's `epub` reader group can also return MOBI/AZW/FB2; inspect the format before using EPUB text tools. |
+| `list_authors(page?, size?, …)` / `get_author(authorId)` / `get_author_books(authorId, page?, size?, …)` | Author discovery, biography, and paginated books with supported filters and sorts.                                                                                            |
+| `list_collections()` / `get_collection(collectionId)` / `get_collection_books(…)`                        | Collections, detail, and member books.                                                                                                                                        |
+| `list_smart_scopes()` / `get_smart_scope_books(…)`                                                       | Saved dynamic filters and matching books.                                                                                                                                     |
+| `list_libraries()`                                                                                       | Accessible libraries with book, storage, and format stats.                                                                                                                    |
+| `suggest_metadata(kind, q)`                                                                              | Typeahead over metadata facets; resolve a name for filtering.                                                                                                                 |
+| `get_book_shelf(type, limit?, smartScopeId?)`                                                            | Curated shelf with returned `count`, `books`, and upstream nullable `total`; smart-scope shelves require an ID.                                                               |
+| `search_author_metadata(q, …)`                                                                           | External provider biography candidates.                                                                                                                                       |
 
-| Tool                                       | What it does                                                                                            |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `get_reading_progress(bookId)`             | Per-file progress (+ audiobook progress) for a book.                                                    |
-| `list_currently_reading()`                 | Books you're reading now, with progress.                                                                |
-| `get_reading_sessions(bookId, page?, …)`   | Reading-session history + aggregate stats for a book.                                                   |
-| `get_library_stats()`                      | Library-wide totals (books/authors/series/storage/…).                                                   |
-| `get_reading_stats()`                      | Your personal reading totals (started/completed/…).                                                     |
-| `get_library_statistic(kind, libraryIds?)` | One library-wide chart: distributions, top-authors/series, timelines, metadata-health gauges.           |
-| `get_reading_statistic(kind, days?, …)`    | One personal reading chart: peak-hours, favorite-days, heatmap, completion-latency, goal-trajectory, …  |
-| `get_dashboard_widget(kind)`               | One "headline card": reading-streak, reading-goal, year-projection, neglected-gems, library-overview, … |
+### Reading state and statistics
 
-**Annotations** (your own highlights & notes)
+| Tool                                                                    | What it does                                                                                                                                              |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_reading_progress(bookId)`                                          | Per-file reading and available audiobook progress.                                                                                                        |
+| `list_currently_reading()`                                              | Current books with file IDs/formats and resume modes.                                                                                                     |
+| `get_reading_sessions(bookId, page?, pageSize?, …)`                     | Session history and stats with date, format, and sort options.                                                                                            |
+| `get_bookmarks(bookId, page?, pageSize?)`                               | Saved locations; locally paginates the upstream bookmark array.                                                                                           |
+| `get_reading_attempts(bookId, page?, pageSize?)`                        | Server-paginated reading/rereading attempts and outcomes.                                                                                                 |
+| `get_library_stats()` / `get_reading_stats()`                           | Library and personal reading totals.                                                                                                                      |
+| `get_library_statistic(kind, libraryIds?)`                              | A library distribution, timeline, top-N chart, or metadata gauge.                                                                                         |
+| `get_reading_statistic(kind, days?, …)`                                 | Personal reading charts with per-kind options.                                                                                                            |
+| `get_reading_activity(kind, year?, day?, libraryIds?, format?, media?)` | Overview, calendar, day detail, session patterns, completion speed, genre time, or pace. Options depend on kind; server timezone and units are preserved. |
+| `get_dashboard_widget(kind)`                                            | Headline widgets, including `highlights`.                                                                                                                 |
 
-| Tool                                          | What it does                                        |
-| --------------------------------------------- | --------------------------------------------------- |
-| `list_annotations(page?, pageSize?, bookId?)` | All highlights/notes across the library, paginated. |
-| `list_annotated_books()`                      | Which books have annotations, with counts.          |
-| `get_annotations(bookId)`                     | One book's highlights/notes, in chapter order.      |
+See [reading activity](docs/api/reading-activity.md) and [attempts](docs/api/reading-attempts.md) for exact contracts. The new activity endpoints choose their own time windows; they do not accept `days`.
 
-**Images** (returned as image content, not text)
+### Highlights and notes
 
-| Tool                                | What it does                                  |
-| ----------------------------------- | --------------------------------------------- |
-| `get_book_cover(bookId, size?)`     | A book's cover image (`full` or `thumbnail`). |
-| `get_author_image(authorId, size?)` | An author's photo (`full` or `thumbnail`).    |
+| Tool                                                     | What it does                                                                                                                            |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_annotations(page?, pageSize?, …)`                  | Live, paginated annotation hub with text, chapter, colors, styles, origins, dates, note/review/status, and sort filters.                |
+| `list_annotated_books(q?, limit?, status?, selectedId?)` | Book facet/typeahead, default 20 and maximum 50; not an exhaustive library list.                                                        |
+| `get_annotations(bookId, page?, pageSize?, …)`           | Always a bounded page, default 1/25; `annotationCount` is the matching total, alongside `annotations`, `page`, `pageSize`, and `stats`. |
+| `get_annotation_overview()`                              | Library annotation totals, facets, weekly activity, and device summaries.                                                               |
 
-**Typical flow:** `search_books` → `list_chapters` → `get_chapter` /
-`search_in_book`.
+Annotations retain CFI/file locators, position status, and highlight timestamps. Their reader chapter indices differ from MCP TOC-section indices. See [annotations](docs/api/annotations.md).
 
-## Requirements & scope
+### Images
 
-- **EPUB only** (v1). Books without an EPUB file return a clear error from the
-  text tools.
-- **Auth:** BookOrbit access tokens expire after ~15 minutes and there is no
-  long-lived API key, so the server logs in with your **username + password** and
-  refreshes / re-logs in automatically. A static `BOOKORBIT_TOKEN` is supported
-  for quick tests but will not auto-refresh.
-- Single-user / local: it acts as the account you configure.
+| Tool                                | What it does                             |
+| ----------------------------------- | ---------------------------------------- |
+| `get_book_cover(bookId, size?)`     | Cover image content, full or thumbnail.  |
+| `get_author_image(authorId, size?)` | Author image content, full or thumbnail. |
 
-## Configuration
+**Typical flow:** `search_library` → `get_book` → `list_chapters` → `get_chapter` / `search_in_book`.
 
-Set these as environment variables (or in a local `.env` — see `.env.example`):
+When series are collapsed, book cards retain `seriesId` and a compact `collapsedSeries` summary with book/read counts and available navigation IDs. `total` counts returned cards; author results also retain `bookTotal`, the underlying book count. Standalone cards have no grouping summary.
 
-| Variable             | Required    | Notes                                                               |
-| -------------------- | ----------- | ------------------------------------------------------------------- |
-| `BOOKORBIT_URL`      | yes         | Base URL, e.g. `https://bookorbit.example.com` (trailing slash ok). |
-| `BOOKORBIT_USERNAME` | recommended | Enables automatic token refresh.                                    |
-| `BOOKORBIT_PASSWORD` | recommended |                                                                     |
-| `BOOKORBIT_TOKEN`    | alternative | Static Bearer token; dev/testing only (expires ~15 min).            |
-| `CACHE_DIR`          | optional    | Where extracted text is cached (default `~/.cache/bookorbit-mcp`).  |
+## Requirements and configuration
 
-## Install & build
+Use BookOrbit **v3.2.0** with an account that can access the desired libraries. The server runs locally for one configured user. Older-server compatibility is outside this release's scope.
+
+Set environment variables, or use a gitignored local `.env` (see `.env.example`):
+
+| Variable             | Required    | Notes                                                                                   |
+| -------------------- | ----------- | --------------------------------------------------------------------------------------- |
+| `BOOKORBIT_URL`      | yes         | Base URL, for example `https://bookorbit.example.com`; trailing slash is accepted.      |
+| `BOOKORBIT_USERNAME` | recommended | Use with password for automatic login and refresh.                                      |
+| `BOOKORBIT_PASSWORD` | recommended | Account password.                                                                       |
+| `BOOKORBIT_TOKEN`    | alternative | Static active-session JWT bearer token with a session ID (`sid`); no automatic refresh. |
+| `CACHE_DIR`          | optional    | Extracted text cache; default `~/.cache/bookorbit-mcp`.                                 |
+
+Password authentication uses BookOrbit's **native-client** login with device label `bookorbit-mcp`. Access and rotating refresh tokens, including expiries, remain in memory. Concurrent refreshes share one request; authenticated HTTP requests time out after 30 seconds. A static bearer token must still belong to an active session; it is not a long-lived API key. See [authentication](docs/api/authentication.md).
+
+## Install and use
 
 ```bash
 npm install
 npm run build
 ```
 
-## Use with a Claude client
-
-Add to your MCP client config (e.g. Claude Desktop's `claude_desktop_config.json`,
-or `claude mcp add`). Point at the built entry and pass your credentials:
+Configure your MCP client to run the built entry point:
 
 ```json
 {
@@ -141,25 +133,24 @@ or `claude mcp add`). Point at the built entry and pass your credentials:
 ## Development
 
 ```bash
-npm test          # unit tests (offline; run against captured fixtures)
-npm run typecheck # type-check only
-npm run dev       # run the server from source over stdio
+npm test          # offline tests against synthetic fixtures
+npm run typecheck
+npm run lint
+npm run format:check
+npm run build
+npm run dev       # server from source over stdio
 
-# Live checks against a real server (need .env with credentials):
-node --import tsx scripts/smoke.mts      # exercises search → parse → chapter → search
-node --import tsx scripts/mcp-check.mts   # drives the built server over the MCP stdio protocol
+# Live checks require credentials in .env:
+node --import tsx scripts/smoke.mts
+node --import tsx scripts/mcp-check.mts
 ```
 
-## Design notes
+## Text and cache behavior
 
-- **Chapters follow the TOC, not raw files.** A single EPUB spine file can bundle
-  many chapters separated by `#fragment` anchors; the server resolves the table
-  of contents into meaningful sections and slices each one by its anchor range.
-- **Cache layout:** `~/.cache/bookorbit-mcp/<bookId>/book.json` (chapter list +
-  sizes) and `text/section-NNN.txt` (extracted text per chapter).
-- **Discovery, reading-state, stats, and annotation tools are live passthroughs**
-  to BookOrbit and are **not cached** (that data is mutable); only extracted EPUB
-  text is cached.
-- **Not included (v1):** semantic/RAG search, cross-library content search,
-  PDF/MOBI, and any write operations. The cache layout leaves room to add a
-  cross-book index later.
+Chapters follow flattened TOC entries and fragment ranges. A missing/null TOC falls back to readable spine sections; MCP chapter indices remain TOC-section indices, separate from BookOrbit annotation/TTS spine or block coordinates.
+
+Text caches are separated by server, authenticated user, book, EPUB file, and parser version. Each text call verifies current book access before returning cached content. Metadata changes, a 24-hour expiry, missing sections, or corrupt cache data trigger rebuilding. Builds fetch at most four spine files concurrently and publish atomically; old unscoped caches are ignored. Discovery, annotations, bookmarks, reading state, and statistics remain live and uncached.
+
+Text extraction is EPUB-only. This release adds no conversion, local parsing of other formats, audiobook content tools, PDF/comic content tools, request workflows, podcast tools (disabled upstream in v3.2), exports, RAG/embeddings, admin tools, integration mutations, or library writes. Existing metadata and progress inspection remains available for other formats.
+
+The [API audit](docs/api/README.md) records upstream versions, sources, and the difference between HTTP responses and MCP shaping.

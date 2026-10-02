@@ -52,3 +52,19 @@ test("spine files absent from the TOC get a fallback label", () => {
   assert.ok(appendix, "appendix spine item should produce a section");
   assert.match(appendix!.label, /appendix/i);
 });
+
+test("null or absent TOC falls back to every spine item in reading order", () => {
+  for (const toc of [null, undefined]) {
+    const sections = resolveSections({ ...info, toc });
+    assert.equal(sections.length, info.spine.length);
+    assert.deepEqual(
+      sections.map((section) => section.spineHref),
+      info.spine.map((item) => item.href),
+    );
+    assert.ok(
+      sections.every(
+        (section) => section.startAnchor === null && section.endAnchor === null,
+      ),
+    );
+  }
+});

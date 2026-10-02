@@ -15,7 +15,7 @@ you cannot access returns `404`.
 ### `GET /api/v1/books/search`
 
 **Purpose:** Keyword search across every library the caller can see, matching book title,
-series name, and author name. This is the entry point the MCP uses to resolve a title to a
+series name, and author name. This is the book-only MCP search used to resolve a title to a
 `bookId`.
 **Auth:** Bearer JWT required.
 **Query params:**
@@ -66,6 +66,8 @@ bibliographic fields, authors, genres/tags, series memberships, ratings, attache
 per-user read status.
 **Auth:** Bearer JWT required.
 **Path params:** `id` (integer) — the book id.
+MCP `get_book` preserves library/author/series/file IDs, series memberships, collections, read status, rating, and custom metadata values for navigation and queries. Detail authors are objects; search and card authors are display-name arrays. Series indices are nullable string labels, including non-integer labels.
+
 **Returns:** `application/json` — a single `BookDetailDto` object. Selected fields (the record
 is large; only the commonly used fields are listed):
 
@@ -86,7 +88,7 @@ is large; only the commonly used fields are listed):
 | `publishedYear`                           | number \| null                      | Publication year.                                                 |
 | `language`                                | string \| null                      | BCP-47 / ISO language code.                                       |
 | `pageCount`                               | number \| null                      | Page count.                                                       |
-| `seriesId` / `seriesName` / `seriesIndex` | number/string/number \| null        | Primary series membership.                                        |
+| `seriesId` / `seriesName` / `seriesIndex` | number/string/string \| null        | Primary series membership.                                        |
 | `seriesMemberships`                       | object[]                            | All series this book belongs to.                                  |
 | `rating`                                  | number \| null                      | The user's own rating.                                            |
 | `personalNote`                            | string \| null                      | The user's private note.                                          |
@@ -129,7 +131,7 @@ Each entry of `files` (`BookFileDto`):
   "subtitle": "Book Subtitle",
   "authors": [{ "id": 456, "name": "Author Name", "sortName": "Name, Author" }],
   "seriesName": "Series Name",
-  "seriesIndex": 1,
+  "seriesIndex": "1",
   "publisher": "Publisher Name",
   "publishedYear": 2024,
   "language": "en",
@@ -231,72 +233,7 @@ book's audio files).
 
 ### `GET /api/v1/books/{bookId}/annotations`
 
-**Purpose:** The caller's highlights and notes on a book. Two response modes: pass no `page`
-param to get a plain array; pass `page` to get a paginated, filterable envelope with aggregate
-stats (the shape the annotations UI uses).
-**Auth:** Bearer JWT required.
-**Path params:** `bookId` (integer) — the book id.
-**Query params (paginated mode only — supplying any of these without `page` still returns the
-array unless `page` is present):**
-
-| Param                 | Type     | Description                                                             |
-| --------------------- | -------- | ----------------------------------------------------------------------- |
-| `page`                | integer  | Page number, ≥1. **Presence of this param switches to paginated mode.** |
-| `pageSize`            | integer  | Page size, 1–100. Default `25`.                                         |
-| `sortBy`              | enum     | `position` or `createdAt`.                                              |
-| `sortDir`             | enum     | `asc` or `desc`.                                                        |
-| `colors`              | string   | Filter by highlight color(s).                                           |
-| `search`              | string   | Free-text filter over highlighted text / note (≤200 chars).             |
-| `chapter`             | string   | Filter to a chapter title (≤500 chars).                                 |
-| `dateFrom` / `dateTo` | ISO date | Restrict to a creation-date range.                                      |
-
-**Returns:** `application/json`.
-
-Without `page` — a bare array of `AnnotationResponseDto`:
-
-| Field            | Type           | Description                                                                                           |
-| ---------------- | -------------- | ----------------------------------------------------------------------------------------------------- |
-| `id`             | number         | Annotation id.                                                                                        |
-| `bookId`         | number         | The book.                                                                                             |
-| `cfi`            | string \| null | EPUB CFI locator for the highlight, or null.                                                          |
-| `jumpFileId`     | number \| null | File the annotation points into, if resolved.                                                         |
-| `pageno`         | number \| null | Page number, when known.                                                                              |
-| `text`           | string         | The highlighted passage.                                                                              |
-| `color`          | string         | Highlight color.                                                                                      |
-| `style`          | string         | Highlight style (e.g. `"highlight"`).                                                                 |
-| `note`           | string \| null | The user's comment; null for a plain highlight.                                                       |
-| `chapterTitle`   | string \| null | BookOrbit's own chapter title (its reader model's numbering — **not** the EPUB-reader section index). |
-| `chapterIndex`   | number \| null | BookOrbit's own chapter index (same caveat).                                                          |
-| `origin`         | string         | Where it came from (e.g. `"web"`, `"koreader"`, `"kobo"`).                                            |
-| `positionStatus` | string \| null | Locator resolution status (e.g. `"exact"`), or null.                                                  |
-| `createdAt`      | string         | ISO 8601 timestamp.                                                                                   |
-
-With `page` — an envelope: `{ items, total, page, pageSize, stats }`, where `items` are the
-same annotation objects (timestamps as ISO strings) and `stats` carries aggregate counts plus a
-`chapters` list of the book's distinct annotated chapters.
-
-**Example (array mode):**
-
-```json
-[
-  {
-    "id": 123,
-    "bookId": 456,
-    "cfi": "epubcfi(/6/4!/4/2)",
-    "jumpFileId": 789,
-    "pageno": 42,
-    "text": "A highlighted passage.",
-    "color": "yellow",
-    "style": "highlight",
-    "note": "A reader note.",
-    "chapterTitle": "Chapter One",
-    "chapterIndex": 0,
-    "origin": "web",
-    "positionStatus": "exact",
-    "createdAt": "2024-01-01T00:00:00Z"
-  }
-]
-```
+The upstream response depends on whether `page` is present. MCP `get_annotations` always uses the bounded page mode (default page 1, size 25; maximum 100) and returns the total as `annotationCount`. See the [per-book annotation contract](annotations.md#one-book) for exact filters, response fields, locators, and the distinction from hub filters.
 
 ---
 
@@ -306,6 +243,8 @@ same annotation objects (timestamps as ISO strings) and `stats` carries aggregat
 **Auth:** Bearer JWT required.
 **Path params:** `bookId` (integer) — the book id.
 **Returns:** `application/json` — a bare array of `BookmarkResponseDto`.
+
+MCP `get_bookmarks(bookId, page?, pageSize?)` slices this array locally and returns `{ bookId, page, pageSize, total, bookmarks }`. Defaults are page 1, page size 25; maximum 100. The HTTP endpoint itself is not server-paginated. Results remain live and uncached.
 
 | Field             | Type           | Description                                                  |
 | ----------------- | -------------- | ------------------------------------------------------------ |
@@ -470,7 +409,7 @@ external provider ids (`googleBooksId`, `goodreadsId`, `amazonId`, `hardcoverId`
   "publishedYear": 2024,
   "language": "en",
   "seriesName": "Series Name",
-  "seriesIndex": 1,
+  "seriesIndex": "1",
   "authors": ["Author Name"],
   "genres": ["Genre"]
 }
@@ -618,7 +557,7 @@ authors/genres/tags, series membership, and rating proximity (top 25).
 | `id`          | number         | Book id.                               |
 | `title`       | string \| null | Title.                                 |
 | `updatedAt`   | string \| null | ISO 8601 timestamp, or null.           |
-| `seriesIndex` | number \| null | Position within the series.            |
+| `seriesIndex` | string \| null | Position within the series.            |
 | `hasCover`    | boolean        | Whether the book has a cover.          |
 | `authors`     | string[]       | Author display names.                  |
 | `isAudiobook` | boolean        | Present when the book is an audiobook. |
@@ -632,7 +571,7 @@ authors/genres/tags, series membership, and rating proximity (top 25).
     "id": 123,
     "title": "Book Title",
     "updatedAt": "2024-01-01T00:00:00Z",
-    "seriesIndex": 2,
+    "seriesIndex": "2",
     "hasCover": true,
     "authors": ["Author Name"],
     "isAudiobook": false,
@@ -781,3 +720,7 @@ candidates from `cover/search` without the browser hitting the third-party host 
 
 **Returns:** the fetched image bytes, with the upstream image's content type. Responds `400` if
 the URL is invalid or the image cannot be fetched.
+
+## v3.2.0 source verification
+
+Selected search/detail, annotation, bookmark, and session contracts were checked against pinned sources: [detail DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/book/dto/book-detail.dto.ts), [book types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/packages/types/src/book.ts), [bookmark DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/bookmark/dto/bookmark-response.dto.ts), and [session request DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/reading-session/dto/list-book-reading-sessions.dto.ts). See [structured query](query.md) and [reading attempts](reading-attempts.md) for additions. Other HTTP routes on this page are broader reference material, not additional MCP tools.

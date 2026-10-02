@@ -1,5 +1,19 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import * as schemas from "./api-schemas.js";
+import {
+  isDateKey,
+  queryBooksInputSchema,
+  type QueryBooksInput,
+} from "./query-schema.js";
 import type {
-  Annotation,
+  BookAnnotationsPage,
+  BookShelf,
+  Bookmark,
+  ReadingAttemptsPage,
+  ReadingActivityKind,
+  GlobalSearchResponse,
+  CustomMetadataField,
   AnnotatedBookSummary,
   AnnotationHubPage,
   AuthorSummary,
@@ -34,6 +48,82 @@ export interface PageOpts {
   size?: number;
 }
 
+export interface SeriesOpts extends PageOpts {
+  q?: string;
+  sort?: "relevance" | "name" | "bookCount" | "lastAddedAt" | "readProgress";
+  order?: "asc" | "desc";
+  libraryId?: number;
+  completionStatus?: "not_started" | "in_progress" | "complete" | "has_gaps";
+  author?: string;
+}
+export interface SeriesBooksOpts extends PageOpts {
+  sort?: "seriesIndex" | "title" | "addedAt";
+  order?: "asc" | "desc";
+  libraryId?: number;
+}
+export interface AuthorOpts extends PageOpts {
+  q?: string;
+  sort?:
+    "relevance" | "name" | "sortName" | "bookCount" | "lastAddedAt" | "lastEnrichedAt";
+  order?: "asc" | "desc";
+  libraryId?: number;
+  hasPhoto?: boolean;
+  hasSortName?: boolean;
+  addedWithinDays?: number;
+  minBookCount?: number;
+}
+export interface AuthorBooksOpts extends PageOpts {
+  sort?: "title" | "publishedYear" | "addedAt";
+  order?: "asc" | "desc";
+  libraryId?: number;
+  collapseSeries?: boolean;
+}
+interface AnnotationFilters {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  chapter?: string;
+  colors?: string | string[];
+  dateFrom?: string;
+  dateTo?: string;
+  hasNote?: boolean;
+  needsReview?: boolean;
+  sortDir?: "asc" | "desc";
+}
+export interface AnnotationHubOpts extends AnnotationFilters {
+  bookId?: number;
+  styles?: string | string[];
+  origins?: string | string[];
+  status?: "active" | "trashed";
+  sortBy?: "createdAt" | "book" | "color" | "origin";
+}
+export interface BookAnnotationOpts extends AnnotationFilters {
+  bookFileId?: number;
+  sortBy?: "position" | "createdAt";
+}
+export interface AnnotatedBooksOpts {
+  q?: string;
+  limit?: number;
+  status?: "active" | "trashed";
+  selectedId?: number;
+}
+export interface ReadingSessionOpts {
+  page?: number;
+  pageSize?: number;
+  sortBy?: "startedAt" | "durationSeconds" | "progressDelta" | "endProgress";
+  sortDir?: "asc" | "desc";
+  dateFrom?: string;
+  dateTo?: string;
+  format?: string;
+}
+export interface ReadingActivityOpts {
+  libraryIds?: number[];
+  year?: number;
+  day?: string;
+  format?: string;
+  media?: "reading" | "listening";
+}
+
 export interface ClientConfig {
   baseUrl: string;
   username?: string;
@@ -49,6 +139,8 @@ export class BookOrbitError extends Error {
     message: string,
     readonly status: number,
     readonly path: string,
+    readonly errorCode?: string,
+    readonly retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = "BookOrbitError";
@@ -64,10 +156,23 @@ export class BookOrbitClient {
   private readonly apiBase: string;
   private readonly fetchImpl: typeof fetch;
   private accessToken: string | null;
-  private refreshCookie: string | null = null;
+  private refreshToken: string | null = null;
+  private accessTokenExpiresAt = 0;
+  private refreshTokenExpiresAt = 0;
+  private sessionId: number | null = null;
+  private sessionUser: { id: number } | null = null;
+  private authInFlight: Promise<void> | null = null;
+  private identityInFlight: Promise<string> | null = null;
+  private readonly normalizedBaseUrl: string;
 
   constructor(private readonly config: ClientConfig) {
-    this.apiBase = `${config.baseUrl.replace(/\/+$/, "")}/api/v1`;
+    const url = new URL(config.baseUrl);
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+    this.normalizedBaseUrl = url.toString().replace(/\/+$/, "");
+    this.apiBase = `${this.normalizedBaseUrl}/api/v1`;
     this.fetchImpl = config.fetchImpl ?? fetch;
     this.accessToken = config.token ?? null;
   }
@@ -78,46 +183,186 @@ export class BookOrbitClient {
 
   async searchBooks(query: string, limit?: number): Promise<BookSearchResult[]> {
     const params = new URLSearchParams({ q: query });
-    if (limit != null) params.set("limit", String(limit));
-    return this.getJson<BookSearchResult[]>(`/books/search?${params}`);
+    if (limit != null) {
+      assertRange(limit, 1, 20, "limit");
+      params.set("limit", String(limit));
+    }
+    return this.getJson<BookSearchResult[]>(
+      `/books/search?${params}`,
+      z.array(schemas.bookSearchSchema),
+    );
   }
 
   async getBook(id: number): Promise<BookDetail> {
-    return this.getJson<BookDetail>(`/books/${id}`);
+    return this.getJson<BookDetail>(`/books/${id}`, schemas.bookDetailSchema);
   }
 
-  async getEpubInfo(bookId: number): Promise<EpubInfo> {
-    return this.getJson<EpubInfo>(`/epub/${bookId}/info`);
+  async getEpubInfo(bookId: number, fileId?: number): Promise<EpubInfo> {
+    return this.getJson<EpubInfo>(
+      `/epub/${bookId}/info${fileQuery(fileId)}`,
+      schemas.epubInfoSchema,
+    );
   }
 
   /** Fetch one internal EPUB file (e.g. a chapter's XHTML) as text. */
-  async getEpubFile(bookId: number, internalPath: string): Promise<string> {
-    const res = await this.authFetch(`/epub/${bookId}/file/${encodePath(internalPath)}`);
+  async getEpubFile(
+    bookId: number,
+    internalPath: string,
+    fileId?: number,
+  ): Promise<string> {
+    const res = await this.authFetch(
+      `/epub/${bookId}/file/${encodePath(internalPath)}${fileQuery(fileId)}`,
+    );
     return res.text();
   }
 
-  /** The books that have annotations (highlights/notes), with counts. */
-  async listAnnotatedBooks(): Promise<AnnotatedBookSummary[]> {
-    return this.getJson<AnnotatedBookSummary[]>(`/annotations/books`);
+  async listAnnotatedBooks(opts?: AnnotatedBooksOpts): Promise<AnnotatedBookSummary[]> {
+    const limit = opts?.limit ?? 20;
+    assertRange(limit, 1, 50, "limit");
+    return this.getJson(
+      `/annotations/books${optionsQuery({ ...opts, limit })}`,
+      z.array(schemas.annotatedBookSchema),
+    );
   }
 
-  /** All of one book's annotations (highlights/notes). */
-  async getAnnotations(bookId: number): Promise<Annotation[]> {
-    return this.getJson<Annotation[]>(`/books/${bookId}/annotations`);
+  async getAnnotations(
+    bookId: number,
+    opts?: BookAnnotationOpts,
+  ): Promise<BookAnnotationsPage> {
+    return this.getJson(
+      `/books/${bookId}/annotations${annotationQuery(opts)}`,
+      schemas.annotationPageSchema(false),
+    );
   }
 
-  /** A page of the cross-library annotation hub. */
-  async listAnnotations(opts?: {
-    page?: number;
-    pageSize?: number;
-    bookId?: number;
-  }): Promise<AnnotationHubPage> {
-    const params = new URLSearchParams();
-    if (opts?.page != null) params.set("page", String(opts.page));
-    if (opts?.pageSize != null) params.set("pageSize", String(opts.pageSize));
-    if (opts?.bookId != null) params.set("bookId", String(opts.bookId));
+  async listAnnotations(opts?: AnnotationHubOpts): Promise<AnnotationHubPage> {
+    return this.getJson(
+      `/annotations${annotationQuery(opts)}`,
+      schemas.annotationPageSchema(true),
+    );
+  }
+
+  async getAnnotationOverview(opts?: AnnotationHubOpts): Promise<unknown> {
+    return this.getJson(`/annotations/overview${optionsQuery(opts)}`);
+  }
+
+  async getCacheNamespace(): Promise<string> {
+    if (!this.identityInFlight) {
+      this.identityInFlight = (async () => {
+        await this.ensureAuthentication();
+        const user =
+          this.sessionUser ??
+          (await this.getJson<{ id: number }>("/auth/me", schemas.userSchema));
+        this.sessionUser = user;
+        return createHash("sha256")
+          .update(JSON.stringify([this.normalizedBaseUrl, user.id]))
+          .digest("hex");
+      })().catch((error: unknown) => {
+        this.identityInFlight = null;
+        throw error;
+      });
+    }
+    return this.identityInFlight;
+  }
+
+  async searchLibrary(
+    q: string,
+    opts?: { limit?: number; libraryId?: number },
+  ): Promise<GlobalSearchResponse> {
+    q = q.trim();
+    if (q.length < 2 || q.length > 200)
+      throw new Error("q must contain 2 to 200 characters");
+    const limit = opts?.limit ?? 5;
+    assertRange(limit, 1, 10, "limit");
+    return this.getJson(
+      `/search${optionsQuery({ q, limit, libraryId: opts?.libraryId })}`,
+      schemas.globalSearchSchema,
+    );
+  }
+
+  async queryBooks(input: QueryBooksInput): Promise<Paged<BookListItem>> {
+    const opts = queryBooksInputSchema.parse(input);
+    const { page = 1, size = 25, ...query } = opts;
+    const res = await this.authFetch("/books/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...query, pagination: { page: page - 1, size } }),
+    });
+    const body = this.validate<Paged<BookListItem>>(
+      await res.json(),
+      schemas.pagedSchema(schemas.bookCardSchema),
+      "/books/query",
+    );
+    return { ...body, page: body.page + 1 };
+  }
+
+  async listCustomMetadataFields(): Promise<CustomMetadataField[]> {
+    return this.getJson(
+      "/custom-metadata/fields/active",
+      z.array(schemas.customFieldSchema),
+    );
+  }
+
+  async getNextSeriesBook(
+    seriesId: number,
+    bookId: number,
+  ): Promise<{
+    next: {
+      bookId: number;
+      fileId: number;
+      format: string;
+      title: string | null;
+      seriesIndex: string | null;
+    } | null;
+  }> {
+    return this.getJson(
+      `/series/${seriesId}/books/${bookId}/next?formatGroup=epub`,
+      schemas.nextBookSchema,
+    );
+  }
+
+  async getBookmarks(bookId: number): Promise<Bookmark[]> {
+    return this.getJson(`/books/${bookId}/bookmarks`, z.array(schemas.bookmarkSchema));
+  }
+
+  async getReadingAttempts(
+    bookId: number,
+    opts?: { page?: number; pageSize?: number },
+  ): Promise<ReadingAttemptsPage> {
+    return this.getJson(
+      `/books/${bookId}/reading-attempts${annotationQuery(opts)}`,
+      schemas.attemptsPageSchema,
+    );
+  }
+
+  async getReadingActivity(
+    kind: ReadingActivityKind,
+    opts?: ReadingActivityOpts,
+  ): Promise<unknown> {
+    const params = statsParams(opts?.libraryIds);
+    let suffix: string;
+    switch (kind) {
+      case "overview":
+        suffix = "activity-overview";
+        break;
+      case "calendar":
+        if (!Number.isInteger(opts?.year) || opts!.year! < 1 || opts!.year! > 9999)
+          throw new Error("calendar requires year between 1 and 9999");
+        suffix = `activity-calendar/${opts!.year}`;
+        break;
+      case "day":
+        if (!opts?.day || !isDateKey(opts.day))
+          throw new Error("day requires a valid YYYY-MM-DD date");
+        suffix = `activity-days/${opts.day}`;
+        break;
+      default:
+        suffix = `activity-details/${kind}`;
+    }
+    if ((kind === "completion-speed" || kind === "pace") && opts?.format != null)
+      params.set("format", opts.format);
+    if (kind === "pace" && opts?.media != null) params.set("media", opts.media);
     const qs = params.toString();
-    return this.getJson<AnnotationHubPage>(`/annotations${qs ? `?${qs}` : ""}`);
+    return this.getJson(`/user-statistics/${suffix}${qs ? `?${qs}` : ""}`);
   }
 
   // --- discovery / browse (live, uncached) ---------------------------------
@@ -130,41 +375,58 @@ export class BookOrbitClient {
         : kind === "same_author"
           ? "author-books"
           : "recommendations";
-    return this.getJson<RelatedBook[]>(`/books/${bookId}/${suffix}`);
+    return this.getJson<RelatedBook[]>(
+      `/books/${bookId}/${suffix}`,
+      z.array(schemas.relatedBookSchema),
+    );
   }
 
   /** A page of the library's series. */
-  async listSeries(opts?: PageOpts): Promise<Paged<SeriesSummary>> {
-    return this.getJson<Paged<SeriesSummary>>(`/series${pageQuery(opts)}`);
+  async listSeries(opts?: SeriesOpts): Promise<Paged<SeriesSummary>> {
+    return this.getPage<SeriesSummary>(`/series${pageQuery(opts)}`, schemas.seriesSchema);
   }
 
   /** A page of the books in one series. */
-  async getSeriesBooks(seriesId: number, opts?: PageOpts): Promise<Paged<BookListItem>> {
-    return this.getJson<Paged<BookListItem>>(
+  async getSeriesBooks(
+    seriesId: number,
+    opts?: SeriesBooksOpts,
+  ): Promise<Paged<BookListItem>> {
+    return this.getPage<BookListItem>(
       `/series/${seriesId}/books${pageQuery(opts)}`,
+      schemas.bookCardSchema,
     );
   }
 
   /** A page of the library's authors (each with a bio). */
-  async listAuthors(opts?: PageOpts): Promise<Paged<AuthorSummary>> {
-    return this.getJson<Paged<AuthorSummary>>(`/authors${pageQuery(opts)}`);
+  async listAuthors(opts?: AuthorOpts): Promise<Paged<AuthorSummary>> {
+    return this.getPage<AuthorSummary>(
+      `/authors${pageQuery(opts)}`,
+      schemas.authorSchema,
+    );
   }
 
   /** One author, including their bio. */
   async getAuthor(authorId: number): Promise<AuthorSummary> {
-    return this.getJson<AuthorSummary>(`/authors/${authorId}`);
+    return this.getJson<AuthorSummary>(`/authors/${authorId}`, schemas.authorSchema);
   }
 
   /** A page of the books by one author. */
-  async getAuthorBooks(authorId: number, opts?: PageOpts): Promise<Paged<BookListItem>> {
-    return this.getJson<Paged<BookListItem>>(
+  async getAuthorBooks(
+    authorId: number,
+    opts?: AuthorBooksOpts,
+  ): Promise<Paged<BookListItem>> {
+    return this.getPage<BookListItem>(
       `/authors/${authorId}/books${pageQuery(opts)}`,
+      schemas.bookCardSchema,
     );
   }
 
   /** The user's collections (curated shelves). */
   async listCollections(): Promise<NamedShelf[]> {
-    return this.getJson<NamedShelf[]>(`/collections?bookIds=`);
+    return this.getJson<NamedShelf[]>(
+      `/collections?bookIds=`,
+      z.array(schemas.namedShelfSchema),
+    );
   }
 
   /** A page of the books in one collection. */
@@ -176,14 +438,15 @@ export class BookOrbitClient {
     if (opts?.q != null) params.set("q", opts.q);
     if (opts?.collapseSeries != null)
       params.set("collapseSeries", String(opts.collapseSeries));
-    return this.getJson<Paged<BookListItem>>(
+    return this.getPage<BookListItem>(
       `/collections/${collectionId}/books?${params}`,
+      schemas.bookCardSchema,
     );
   }
 
   /** The user's smart scopes (saved dynamic filters). */
   async listSmartScopes(): Promise<NamedShelf[]> {
-    return this.getJson<NamedShelf[]>(`/smart-scopes`);
+    return this.getJson<NamedShelf[]>(`/smart-scopes`, z.array(schemas.namedShelfSchema));
   }
 
   /** A page of the books matched by one smart scope. */
@@ -193,14 +456,20 @@ export class BookOrbitClient {
   ): Promise<Paged<BookListItem>> {
     const params = pageParams(opts);
     if (opts?.q != null) params.set("q", opts.q);
-    return this.getJson<Paged<BookListItem>>(`/smart-scopes/${scopeId}/books?${params}`);
+    return this.getPage<BookListItem>(
+      `/smart-scopes/${scopeId}/books?${params}`,
+      schemas.bookCardSchema,
+    );
   }
 
   // --- reading state (live, uncached) --------------------------------------
 
   /** Per-file reading progress for one book. */
   async getReadingProgress(bookId: number): Promise<ReadingProgress[]> {
-    return this.getJson<ReadingProgress[]>(`/books/${bookId}/progress`);
+    return this.getJson<ReadingProgress[]>(
+      `/books/${bookId}/progress`,
+      z.array(schemas.progressSchema),
+    );
   }
 
   /** Audiobook progress for one book (null when the book has no audio). */
@@ -210,20 +479,20 @@ export class BookOrbitClient {
 
   /** The books the user is currently reading, with progress. */
   async listCurrentlyReading(): Promise<CurrentlyReading> {
-    return this.getJson<CurrentlyReading>(`/dashboard/widgets/currently-reading`);
+    return this.getJson<CurrentlyReading>(
+      `/dashboard/widgets/currently-reading`,
+      schemas.currentlyReadingSchema,
+    );
   }
 
   /** A page of reading sessions for one book, plus aggregate stats. */
   async getReadingSessions(
     bookId: number,
-    opts?: { page?: number; pageSize?: number },
+    opts?: ReadingSessionOpts,
   ): Promise<ReadingSessionsPage> {
-    const params = new URLSearchParams();
-    if (opts?.page != null) params.set("page", String(opts.page));
-    if (opts?.pageSize != null) params.set("pageSize", String(opts.pageSize));
-    const qs = params.toString();
-    return this.getJson<ReadingSessionsPage>(
-      `/books/${bookId}/sessions${qs ? `?${qs}` : ""}`,
+    return this.getJson(
+      `/books/${bookId}/sessions${annotationQuery(opts)}`,
+      schemas.sessionsPageSchema,
     );
   }
 
@@ -309,13 +578,14 @@ export class BookOrbitClient {
   async getBookShelf(
     type: BookShelfType,
     opts?: { limit?: number; smartScopeId?: number },
-  ): Promise<BookListItem[]> {
+  ): Promise<BookShelf> {
     const params = new URLSearchParams();
     if (opts?.limit != null) params.set("limit", String(opts.limit));
     if (opts?.smartScopeId != null) params.set("smartScopeId", String(opts.smartScopeId));
     const qs = params.toString();
-    return this.getJson<BookListItem[]>(
+    return this.getJson<BookShelf>(
       `/dashboard/scrollers/${type}${qs ? `?${qs}` : ""}`,
+      schemas.shelfSchema,
     );
   }
 
@@ -367,7 +637,7 @@ export class BookOrbitClient {
 
   /** All libraries (the raw per-library config blob). */
   async listLibraries(): Promise<Library[]> {
-    return this.getJson<Library[]>(`/libraries`);
+    return this.getJson<Library[]>(`/libraries`, z.array(schemas.librarySchema));
   }
 
   /** Book/size/format stats for one library. */
@@ -377,133 +647,242 @@ export class BookOrbitClient {
 
   // --- internals -----------------------------------------------------------
 
-  private async getJson<T>(path: string): Promise<T> {
-    const res = await this.authFetch(path);
-    return (await res.json()) as T;
+  private validate<T>(body: unknown, schema: z.ZodTypeAny, path: string): T {
+    const result = schema.safeParse(body);
+    if (!result.success) {
+      const issues = result.error.issues
+        .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+        .join("; ");
+      throw new BookOrbitError(
+        `Invalid BookOrbit response from ${path}: ${issues}`,
+        200,
+        path,
+      );
+    }
+    return result.data as T;
   }
 
-  /** Fetch with Bearer auth, refreshing / re-logging in once on a 401. */
-  private async authFetch(path: string, init: RequestInit = {}): Promise<Response> {
-    if (!this.accessToken && this.canReauthenticate) await this.login();
+  private async getJson<T>(path: string, schema?: z.ZodTypeAny): Promise<T> {
+    const res = await this.authFetch(path);
+    const body: unknown = await res.json();
+    return schema ? this.validate<T>(body, schema, path) : (body as T);
+  }
 
-    let res = await this.rawFetch(path, init);
-    if (res.status === 401 && (this.canReauthenticate || this.refreshCookie)) {
-      const recovered = await this.reauthenticate();
-      if (recovered) res = await this.rawFetch(path, init);
+  private async getPage<T>(path: string, item: z.ZodTypeAny): Promise<Paged<T>> {
+    const body = await this.getJson<Paged<T>>(path, schemas.pagedSchema(item));
+    return { ...body, page: body.page + 1 };
+  }
+
+  private async ensureAuthentication(): Promise<void> {
+    if (this.config.token) return;
+    if (!this.canReauthenticate)
+      throw new BookOrbitError(
+        "Configure BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD, or BOOKORBIT_TOKEN.",
+        401,
+        "/auth/login",
+      );
+    if (!this.accessToken || this.accessTokenExpiresAt <= Date.now()) {
+      await this.authenticate();
+      if (this.accessTokenExpiresAt <= Date.now()) await this.authenticate();
     }
+  }
 
+  /** One shared authentication operation protects rotating refresh tokens. */
+  private authenticate(failedToken?: string | null): Promise<void> {
+    if (failedToken && this.accessToken !== failedToken) return Promise.resolve();
+    if (!this.authInFlight) {
+      this.authInFlight = (async () => {
+        if (this.refreshToken) {
+          try {
+            await this.refresh();
+            return;
+          } catch (error) {
+            if (!(error instanceof BookOrbitError) || error.status !== 401) throw error;
+          }
+        }
+        await this.login();
+      })().finally(() => {
+        this.authInFlight = null;
+      });
+    }
+    return this.authInFlight;
+  }
+
+  private async authFetch(path: string, init: RequestInit = {}): Promise<Response> {
+    await this.ensureAuthentication();
+    const token = this.accessToken;
+    let res = await this.rawFetch(path, init);
+    if (res.status === 401 && !this.config.token && this.canReauthenticate) {
+      await this.authenticate(token);
+      res = await this.rawFetch(path, init);
+    }
     if (!res.ok) {
-      const message = await this.extractError(res);
-      throw new BookOrbitError(message, res.status, path);
+      const error = await this.extractError(res, path);
+      if (res.status === 401 && this.config.token)
+        throw new BookOrbitError(
+          `${error.message}. Replace BOOKORBIT_TOKEN or configure BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD for automatic refresh.`,
+          error.status,
+          path,
+          error.errorCode,
+          error.retryAfterSeconds,
+        );
+      throw error;
     }
     return res;
   }
 
-  private async rawFetch(path: string, init: RequestInit): Promise<Response> {
+  private rawFetch(path: string, init: RequestInit): Promise<Response> {
     const headers = new Headers(init.headers);
     if (this.accessToken) headers.set("Authorization", `Bearer ${this.accessToken}`);
-    return this.fetchImpl(`${this.apiBase}${path}`, { ...init, headers });
+    return this.fetchImpl(`${this.apiBase}${path}`, {
+      ...init,
+      headers,
+      signal: AbortSignal.timeout(30_000),
+    });
   }
 
-  /** Try a token refresh, falling back to a full re-login. Returns success. */
-  private async reauthenticate(): Promise<boolean> {
-    if (this.refreshCookie) {
-      try {
-        await this.refresh();
-        return true;
-      } catch {
-        // fall through to full login
-      }
-    }
-    if (this.canReauthenticate) {
-      await this.login();
-      return true;
-    }
-    return false;
-  }
-
-  private async login(): Promise<void> {
-    const res = await this.fetchImpl(`${this.apiBase}/auth/login`, {
+  private async authRequest(path: string, body: unknown): Promise<void> {
+    const res = await this.fetchImpl(`${this.apiBase}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        username: this.config.username,
-        password: this.config.password,
-      }),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
     });
     if (!res.ok) {
+      const error = await this.extractError(res, path);
+      if (path === "/auth/login" && error.errorCode === "password_auth_disabled") {
+        throw this.loginDisabledError(error);
+      }
+      if (path === "/auth/login" && res.status === 403) {
+        const options = await this.fetchImpl(`${this.apiBase}/auth/login-options`, {
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (options.ok) {
+          const parsed = z
+            .object({ passwordLoginEnabled: z.boolean() })
+            .passthrough()
+            .safeParse(await options.json());
+          if (parsed.success && !parsed.data.passwordLoginEnabled)
+            throw this.loginDisabledError(error);
+        }
+      }
+      throw error;
+    }
+    const credentials = this.validate<z.infer<typeof schemas.nativeCredentialsSchema>>(
+      await res.json(),
+      schemas.nativeCredentialsSchema,
+      path,
+    );
+    if (path === "/auth/login" && !credentials.user)
       throw new BookOrbitError(
-        `Login failed: ${await this.extractError(res)}`,
-        res.status,
-        "/auth/login",
+        "Invalid BookOrbit response from /auth/login: user is required",
+        200,
+        path,
       );
-    }
-    const body = (await res.json()) as { accessToken: string };
-    this.accessToken = body.accessToken;
-    this.captureRefreshCookie(res);
+    this.accessToken = credentials.accessToken;
+    this.refreshToken = credentials.refreshToken;
+    this.accessTokenExpiresAt = Date.parse(credentials.accessTokenExpiresAt);
+    this.refreshTokenExpiresAt = Date.parse(credentials.refreshTokenExpiresAt);
+    this.sessionId = credentials.sessionId;
+    if (credentials.user) this.sessionUser = credentials.user;
   }
 
-  private async refresh(): Promise<void> {
-    const headers = new Headers({ "Content-Type": "application/json" });
-    if (this.refreshCookie) headers.set("Cookie", `refresh_token=${this.refreshCookie}`);
-    const res = await this.fetchImpl(`${this.apiBase}/auth/refresh`, {
-      method: "POST",
-      headers,
+  private loginDisabledError(error: BookOrbitError): BookOrbitError {
+    return new BookOrbitError(
+      `${error.message}. Password login is disabled on this server; enable password login or configure an existing native session token with BOOKORBIT_TOKEN.`,
+      error.status,
+      error.path,
+      error.errorCode,
+      error.retryAfterSeconds,
+    );
+  }
+
+  private login(): Promise<void> {
+    return this.authRequest("/auth/login", {
+      username: this.config.username,
+      password: this.config.password,
+      clientKind: "native",
+      deviceLabel: "bookorbit-mcp",
     });
-    if (!res.ok) {
-      throw new BookOrbitError("Token refresh failed", res.status, "/auth/refresh");
-    }
-    const body = (await res.json()) as { accessToken: string };
-    this.accessToken = body.accessToken;
-    this.captureRefreshCookie(res);
   }
 
-  private captureRefreshCookie(res: Response): void {
-    const cookies = getSetCookies(res);
-    for (const cookie of cookies) {
-      const match = /^refresh_token=([^;]+)/.exec(cookie);
-      if (match) this.refreshCookie = match[1];
-    }
+  private refresh(): Promise<void> {
+    return this.authRequest("/auth/refresh", { refreshToken: this.refreshToken });
   }
 
-  private async extractError(res: Response): Promise<string> {
+  private async extractError(res: Response, path: string): Promise<BookOrbitError> {
+    let message = `${res.status} ${res.statusText}`;
+    let errorCode: string | undefined;
+    let retryAfterSeconds: number | undefined;
+    const raw = await res.text();
     try {
-      const body = (await res.json()) as { message?: string | string[] };
-      const msg = body.message;
-      if (Array.isArray(msg)) return msg.join("; ");
-      if (msg) return msg;
+      const parsed = z
+        .object({
+          message: z.union([z.string(), z.array(z.string())]).optional(),
+          errorCode: z.string().optional(),
+          retryAfterSeconds: z.number().optional(),
+        })
+        .passthrough()
+        .parse(JSON.parse(raw));
+      if (parsed.message)
+        message = Array.isArray(parsed.message)
+          ? parsed.message.join("; ")
+          : parsed.message;
+      errorCode = parsed.errorCode;
+      retryAfterSeconds = parsed.retryAfterSeconds;
     } catch {
-      // non-JSON body
+      /* Non-JSON HTTP errors still retain status and path. */
     }
-    return `${res.status} ${res.statusText}`;
+    if (errorCode) message += ` (${errorCode})`;
+    if (retryAfterSeconds != null)
+      message += `; retry after ${retryAfterSeconds} seconds`;
+    return new BookOrbitError(message, res.status, path, errorCode, retryAfterSeconds);
   }
 }
 
-/** Build page/size query params (both optional). */
-function pageParams(opts?: PageOpts): URLSearchParams {
-  const params = new URLSearchParams();
-  if (opts?.page != null) params.set("page", String(opts.page));
-  if (opts?.size != null) params.set("size", String(opts.size));
-  return params;
+function assertRange(value: number, min: number, max: number, name: string): void {
+  if (!Number.isInteger(value) || value < min || value > max)
+    throw new Error(`${name} must be an integer from ${min} to ${max}`);
 }
 
-/** page/size as a leading-"?" query string, or "" when empty. */
-function pageQuery(opts?: PageOpts): string {
-  const qs = pageParams(opts).toString();
+function optionsQuery(opts?: object): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(opts ?? {}))
+    if (value != null) params.set(key, String(value));
+  const qs = params.toString();
   return qs ? `?${qs}` : "";
 }
 
-/** Build a statistics query with a repeatable `libraryIds` key (?libraryIds=1&libraryIds=2). */
+function annotationQuery(opts?: object & { page?: number; pageSize?: number }): string {
+  const page = opts?.page ?? 1;
+  const pageSize = opts?.pageSize ?? 25;
+  assertRange(page, 1, Number.MAX_SAFE_INTEGER, "page");
+  assertRange(pageSize, 1, 100, "pageSize");
+  return optionsQuery(Object.assign({ page, pageSize }, opts, { page, pageSize }));
+}
+
+function fileQuery(fileId?: number): string {
+  if (fileId == null) return "";
+  assertRange(fileId, 1, Number.MAX_SAFE_INTEGER, "fileId");
+  return `?fileId=${fileId}`;
+}
+
+function pageParams(opts?: PageOpts): URLSearchParams {
+  const page = opts?.page ?? 1;
+  assertRange(page, 1, Number.MAX_SAFE_INTEGER, "page");
+  if (opts?.size != null) assertRange(opts.size, 1, 100, "size");
+  const params = new URLSearchParams({ page: String(page - 1) });
+  for (const [key, value] of Object.entries(opts ?? {}))
+    if (key !== "page" && value != null) params.set(key, String(value));
+  return params;
+}
+
+function pageQuery(opts?: PageOpts): string {
+  return `?${pageParams(opts)}`;
+}
+
 function statsParams(libraryIds?: number[]): URLSearchParams {
   const params = new URLSearchParams();
   for (const id of libraryIds ?? []) params.append("libraryIds", String(id));
   return params;
-}
-
-/** Read Set-Cookie headers across runtimes (undici exposes getSetCookie). */
-function getSetCookies(res: Response): string[] {
-  const anyHeaders = res.headers as Headers & { getSetCookie?: () => string[] };
-  if (typeof anyHeaders.getSetCookie === "function") return anyHeaders.getSetCookie();
-  const single = res.headers.get("set-cookie");
-  return single ? [single] : [];
 }
