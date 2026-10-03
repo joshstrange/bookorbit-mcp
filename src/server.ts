@@ -32,7 +32,7 @@ async function main(): Promise<void> {
 
   const server = new McpServer({
     name: "bookorbit-mcp",
-    version: "0.2.0",
+    version: "0.3.0",
   });
   registerTools(server, client, service);
 

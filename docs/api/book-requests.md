@@ -1,0 +1,33 @@
+# Beta ebook request flow
+
+Audited against BookOrbit v3.2.0. This is the MCP's explicit write exception; EPUB text and the existing library tools retain their earlier scope.
+
+## Search and select
+
+`search_requestable_books(query, author?, isbn?, providers?, limit?)` returns `{query, mediaKind, preferredFormats, count, destination, results, warnings, incomplete, limitReached}`. Each choice contains `providerKey`, `providerId`, title/author/edition metadata, and `availability: {ownedBookId, existingRequestId, existingRequestStatus, alreadySubscribed}`. Use the provider identity, not a library book ID, in the second call.
+
+The search performs:
+
+1. `GET /api/v1/book-requests/default-destinations`: verifies request access and reads the ebook destination default.
+2. `GET /api/v1/metadata-fetch/stream?title=...&mediaKind=ebook&author=...&isbn=...&providers=...`: consume SSE candidate and `provider-status` events. Search is bounded to 5 results by default, maximum 20, and 2 MiB of streamed data. Early completion cancels the stream; incomplete searches/provider failures are reported.
+3. Read-only `POST /api/v1/book-requests/availability` with `{items:[{title,author?,isbn13?,providerKey,providerId,mediaKind:"ebook"}]}`. No request is created by this POST.
+
+## Submit the selected record
+
+`request_book(providerKey, providerId, language?, note?, targetLibraryId?, targetFolderId?)` rehydrates the choice with `GET /api/v1/metadata-fetch/lookup?provider=...&id=...`, checks its provider identity, and submits canonical metadata through `POST /api/v1/book-requests`.
+
+Search metadata for up to 100 provider identities is kept in memory for 15 minutes. Fresh detail values take precedence; selected search values fill omitted fields, such as Open Library work lookups omitting authors and ISBNs. Request/ownership state is never cached. After a server restart or expired/evicted selection, a sparse lookup requires another search before submission to retain those fields.
+
+The submission sends `mediaKind:"ebook"` and `preferredFormats:["epub"]`. The authenticated account is the requester. BookOrbit decides approval, deduplication, subscription and automation. No `userId`, `selfServe`, manual approval, release-grab or other administrative override is exposed.
+
+Optional `language` is the requested language; omitted means unrestricted, matching BookOrbit's request form. Note length is at most 2,000 characters. Destination IDs are positive integers; omitted IDs use the configured destination. The server may require a library when an auto-approved account has no configured default. A configured EPUB preference does not guarantee an available release or a successful import.
+
+Response: `{requestId,title,authors,mediaKind,status,preferredFormats,subscribed,targetLibraryId,targetLibraryName,targetFolderId,matchedBookId,statusReason,createdAt,updatedAt}`. `subscribed:true` means BookOrbit folded the submission into an existing request. Subscriber identities and download details are omitted.
+
+The beta request DTO stores integer series indices. Fractional metadata labels are omitted from that field rather than silently truncated; title, ISBN and provider identity preserve the selection. Provider record lookup failures prevent creation. A lost/invalid submission response is reported as uncertain and never retried automatically; inspect BookOrbit Requests before retrying.
+
+## Permissions and verification
+
+Requests require `book_request_access`; server-side library, approval and request limits remain authoritative. Search and lookup can be checked live. Submission is tested against synthetic API fixtures through the actual MCP transport; live smoke scripts never create requests.
+
+Sources: [request controller](https://github.com/bookorbit/bookorbit/blob/v3.2.0/server/src/modules/book-request/book-request.controller.ts), [create DTO](https://github.com/bookorbit/bookorbit/blob/v3.2.0/server/src/modules/book-request/dto/create-book-request.dto.ts), [metadata controller](https://github.com/bookorbit/bookorbit/blob/v3.2.0/server/src/modules/metadata-fetch/metadata-fetch.controller.ts), [request contracts](https://github.com/bookorbit/bookorbit/blob/v3.2.0/packages/types/src/book-request.ts), and [upstream submission flow](https://github.com/bookorbit/bookorbit/blob/v3.2.0/client/src/features/book-requests/composables/useRequestSubmission.ts).

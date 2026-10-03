@@ -1,4 +1,17 @@
 import { createHash } from "node:crypto";
+import { readMetadataStream } from "./metadata-stream.js";
+import {
+  searchRequestInputSchema,
+  requestBookInputSchema,
+  metadataCandidateSchema,
+  availabilitySchema,
+  requestDestinationsSchema,
+  requestResultSchema,
+  candidateTitle,
+  requestPayload,
+  type SearchRequestInput,
+  type RequestBookInput,
+} from "./book-request-schema.js";
 import { z } from "zod";
 import * as schemas from "./api-schemas.js";
 import {
@@ -164,6 +177,11 @@ export class BookOrbitClient {
   private authInFlight: Promise<void> | null = null;
   private identityInFlight: Promise<string> | null = null;
   private readonly normalizedBaseUrl: string;
+  /** Short-lived selection metadata only, never request/ownership state. */
+  private requestChoices = new Map<
+    string,
+    { candidate: z.infer<typeof metadataCandidateSchema>; expiresAt: number }
+  >();
 
   constructor(private readonly config: ClientConfig) {
     const url = new URL(config.baseUrl);
@@ -363,6 +381,150 @@ export class BookOrbitClient {
     if (kind === "pace" && opts?.media != null) params.set("media", opts.media);
     const qs = params.toString();
     return this.getJson(`/user-statistics/${suffix}${qs ? `?${qs}` : ""}`);
+  }
+
+  /** Read-only beta request search; availability uses POST without creating anything. */
+  async searchRequestableBooks(input: SearchRequestInput) {
+    const opts = searchRequestInputSchema.parse(input);
+    const defaults = (await this.getJson(
+      "/book-requests/default-destinations",
+      requestDestinationsSchema,
+    )) as z.infer<typeof requestDestinationsSchema>;
+    const params = new URLSearchParams({ title: opts.query, mediaKind: "ebook" });
+    if (opts.author) params.set("author", opts.author);
+    if (opts.isbn) params.set("isbn", opts.isbn);
+    if (opts.providers) params.set("providers", opts.providers.join(","));
+    const response = await this.authFetch(`/metadata-fetch/stream?${params}`, {
+      headers: { Accept: "text/event-stream" },
+    });
+    const stream = await readMetadataStream(response, opts.limit);
+    const now = Date.now();
+    for (const [key, selection] of this.requestChoices)
+      if (selection.expiresAt <= now) this.requestChoices.delete(key);
+    for (const candidate of stream.candidates) {
+      const key = JSON.stringify([candidate.provider, candidate.providerId]);
+      this.requestChoices.delete(key);
+      this.requestChoices.set(key, { candidate, expiresAt: now + 15 * 60 * 1000 });
+    }
+    while (this.requestChoices.size > 100)
+      this.requestChoices.delete(this.requestChoices.keys().next().value!);
+    const items = stream.candidates.map((candidate) => ({
+      title: candidateTitle(candidate),
+      author: candidate.authors?.[0],
+      isbn13: candidate.isbn13 ?? undefined,
+      providerKey: candidate.provider,
+      providerId: candidate.providerId,
+      mediaKind: "ebook",
+    }));
+    let availability: z.infer<typeof availabilitySchema>[] = [];
+    if (items.length) {
+      const res = await this.authFetch("/book-requests/availability", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items }),
+      });
+      availability = this.validate(
+        await res.json(),
+        z.array(availabilitySchema),
+        "/book-requests/availability",
+      );
+      if (availability.length !== items.length)
+        throw new BookOrbitError(
+          "Invalid availability response: result count does not match the candidate count",
+          200,
+          "/book-requests/availability",
+        );
+    }
+    return {
+      query: opts.query,
+      mediaKind: "ebook",
+      preferredFormats: ["epub"],
+      count: stream.candidates.length,
+      destination: defaults.ebook,
+      warnings: stream.warnings,
+      incomplete: stream.incomplete,
+      limitReached: stream.limitReached,
+      results: stream.candidates.map((candidate, index) => ({
+        providerKey: candidate.provider,
+        providerId: candidate.providerId,
+        title: candidateTitle(candidate),
+        subtitle: candidate.subtitle ?? null,
+        authors: candidate.authors ?? [],
+        publishedYear: candidate.publishedYear ?? null,
+        language: candidate.language ?? null,
+        isbn10: candidate.isbn10 ?? null,
+        isbn13: candidate.isbn13 ?? null,
+        seriesName: candidate.seriesName ?? null,
+        seriesIndex: candidate.seriesIndex ?? null,
+        availability: availability[index],
+      })),
+    };
+  }
+
+  /** Submit only the canonical record selected by its metadata-provider identity. */
+  async requestBook(
+    input: RequestBookInput,
+  ): Promise<z.infer<typeof requestResultSchema>> {
+    const opts = requestBookInputSchema.parse(input);
+    const params = new URLSearchParams({
+      provider: opts.providerKey,
+      id: opts.providerId,
+    });
+    const candidate = (await this.getJson(
+      `/metadata-fetch/lookup?${params}`,
+      metadataCandidateSchema.nullable(),
+    )) as z.infer<typeof metadataCandidateSchema> | null;
+    if (!candidate)
+      throw new Error(
+        "Selected provider record is unavailable. Search again before requesting the book.",
+      );
+    if (
+      candidate.provider !== opts.providerKey ||
+      candidate.providerId !== opts.providerId
+    )
+      throw new Error(
+        "Provider lookup returned a different record. Search again before requesting the book.",
+      );
+    const key = JSON.stringify([opts.providerKey, opts.providerId]);
+    const selection = this.requestChoices.get(key);
+    const selected =
+      selection && selection.expiresAt > Date.now() ? selection.candidate : undefined;
+    if (selection && !selected) this.requestChoices.delete(key);
+    if (!selected && !candidate.authors?.length)
+      throw new Error(
+        "This provider's detail lookup omits author metadata. Search again before requesting to preserve your selection.",
+      );
+    // Work-level lookups (notably Open Library) omit edition/author fields supplied by search.
+    // Fresh lookup values win; selected values only fill omissions on the same verified identity.
+    const freshFields = Object.fromEntries(
+      Object.entries(candidate).filter(
+        ([, value]) => value != null && (!Array.isArray(value) || value.length > 0),
+      ),
+    );
+    const complete = metadataCandidateSchema.parse({ ...selected, ...freshFields });
+    const body = requestPayload(complete, opts);
+    let response: Response;
+    try {
+      response = await this.authFetch("/book-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      if (error instanceof BookOrbitError && error.status < 500) throw error;
+      throw new Error(
+        "Could not confirm book request submission. Check BookOrbit Requests before retrying.",
+        { cause: error },
+      );
+    }
+    const result = requestResultSchema.safeParse(await response.json().catch(() => null));
+    if (!result.success || result.data.request.mediaKind !== "ebook")
+      throw new BookOrbitError(
+        "BookOrbit accepted the submission but returned an unexpected response. Check Requests before retrying.",
+        response.status,
+        "/book-requests",
+      );
+    return result.data;
   }
 
   // --- discovery / browse (live, uncached) ---------------------------------

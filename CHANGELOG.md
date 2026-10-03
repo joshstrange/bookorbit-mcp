@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — 2026-10-02
+
+- Added `search_requestable_books` for bounded external metadata search with provider identities, availability, destination defaults and partial-search warnings.
+- Added the beta `request_book` write tool for the explicitly selected EPUB ebook. Canonical provider lookup precedes creation; server deduplication can subscribe to an existing request.
+- Requests use normal account permissions and configured approval/automation; optional language, note and destination overrides are supported. No automatic self-fulfilment or admin actions.
+- MCP annotations distinguish the single write from 42 read-only tools. Submission failure handling avoids automatic retries after an uncertain outcome.
+
 ## 0.2.0 — 2026-10-02
 
 Targets BookOrbit v3.2.0 stable (`d1b3fae7f701ba5e0e95192804aeec95ad49353b`), audited against the July 15 baseline (`014c0af456194d05e4c169bc87b9b1f7d8658ab9`).

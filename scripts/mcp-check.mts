@@ -28,10 +28,18 @@ async function check(name: string, args: Record<string, unknown> = {}): Promise<
 try {
   await client.connect(transport);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 41);
-  assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint));
+  assert.equal(tools.length, 43);
+  assert.ok(
+    tools
+      .filter((tool) => tool.name !== "request_book")
+      .every((tool) => tool.annotations?.readOnlyHint),
+  );
+  assert.equal(
+    tools.find((tool) => tool.name === "request_book")?.annotations?.readOnlyHint,
+    false,
+  );
   console.log(
-    `MCP ${client.getServerVersion()?.version}: ${tools.length} read-only tools`,
+    `MCP ${client.getServerVersion()?.version}: ${tools.length - 1} read-only tools and one request-write tool`,
   );
   await check("search_library", { query: "book", limit: 1 });
   await check("get_book_shelf", { type: "recently-added", limit: 1 });

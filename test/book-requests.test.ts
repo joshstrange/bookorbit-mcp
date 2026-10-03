@@ -1,0 +1,425 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { BookOrbitClient } from "../src/bookorbit-client.js";
+import type { BookService } from "../src/book-service.js";
+import { registerTools } from "../src/tools.js";
+
+const candidate = {
+  provider: "openLibrary",
+  providerId: "OL123W",
+  title: "Synthetic Orbit",
+  subtitle: "An example",
+  authors: ["Test Author"],
+  isbn13: "9780000000002",
+  seriesName: "Test Series",
+  seriesIndex: "1.5",
+  publishedYear: 2026,
+  language: "fr",
+  coverUrl: "https://covers.invalid/orbit.jpg",
+};
+const owned = {
+  ownedBookId: null,
+  existingRequestId: null,
+  existingRequestStatus: null,
+  alreadySubscribed: false,
+};
+const destination = { libraryId: 7, libraryName: "Test Library", folderId: 8 };
+const result = {
+  request: {
+    id: 101,
+    title: candidate.title,
+    authors: candidate.authors,
+    mediaKind: "ebook",
+    status: "pending",
+    preferredFormats: ["epub"],
+    targetLibraryId: 7,
+    targetLibraryName: "Test Library",
+    targetFolderId: 8,
+    matchedBookId: null,
+    statusReason: null,
+    createdAt: "2026-10-02T00:00:00Z",
+    updatedAt: "2026-10-02T00:00:00Z",
+    subscribers: [{ username: "private", userId: 99 }],
+    download: { url: "private" },
+  },
+  subscribed: false,
+};
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+function stream(events: string, chunkSize = events.length) {
+  const bytes = new TextEncoder().encode(events);
+  let index = 0;
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (index >= bytes.length) return controller.close();
+        controller.enqueue(bytes.slice(index, index + chunkSize));
+        index += chunkSize;
+      },
+    }),
+    { headers: { "Content-Type": "text/event-stream; charset=utf-8" } },
+  );
+}
+async function setup(
+  t: TestContext,
+  override?: (
+    path: string,
+    init: RequestInit,
+  ) => Response | Promise<Response> | undefined,
+) {
+  const calls: Array<{ path: string; method: string; body?: unknown }> = [];
+  const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    const path = url.pathname.replace("/api/v1", "") + url.search;
+    calls.push({
+      path,
+      method: init.method ?? "GET",
+      body: init.body ? JSON.parse(String(init.body)) : undefined,
+    });
+    const response = await override?.(path, init);
+    if (response) return response;
+    if (path === "/book-requests/default-destinations")
+      return json({ ebook: destination, audiobook: destination, comic: destination });
+    if (path.startsWith("/metadata-fetch/stream?"))
+      return stream(
+        `: heartbeat\r\nevent: provider-status\r\ndata: {"provider":"google","outcome":"throttled"}\r\n\r\ndata: ${JSON.stringify(candidate)}\r\n\r\n`,
+        1,
+      );
+    if (path.startsWith("/metadata-fetch/lookup?")) return json(candidate);
+    if (path === "/book-requests/availability") return json([owned]);
+    if (path === "/book-requests" && init.method === "POST") return json(result, 201);
+    throw new Error(`unexpected HTTP ${path}`);
+  }) as typeof fetch;
+  const api = new BookOrbitClient({
+    baseUrl: "https://test.invalid",
+    token: "test-session",
+    fetchImpl,
+  });
+  const server = new McpServer({ name: "requests-test", version: "0.3.0" });
+  registerTools(server, api, {} as BookService);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "requests-client", version: "1" });
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  t.after(async () => {
+    await client.close();
+    await server.close();
+  });
+  return { client, calls };
+}
+function data(result: Awaited<ReturnType<Client["callTool"]>>) {
+  assert.notEqual(result.isError, true, JSON.stringify(result.content));
+  return JSON.parse((result.content as Array<{ text: string }>)[0].text);
+}
+
+test("request search consumes chunked SSE, keeps provider identity and reports availability without a submission", async (t) => {
+  const { client, calls } = await setup(t);
+  const out = data(
+    await client.callTool({
+      name: "search_requestable_books",
+      arguments: { query: "Synthetic Orbit", author: "Test Author" },
+    }),
+  );
+  assert.equal(out.results[0].providerKey, "openLibrary");
+  assert.equal(out.results[0].providerId, "OL123W");
+  assert.equal(out.results[0].availability.ownedBookId, null);
+  assert.equal(out.destination.libraryId, 7);
+  assert.ok(out.warnings.some((warning: string) => /google.*throttled/.test(warning)));
+  const request = calls.find((call) => call.path.startsWith("/metadata-fetch/stream?"))!;
+  assert.equal(
+    new URL("https://test.invalid" + request.path).searchParams.get("mediaKind"),
+    "ebook",
+  );
+  assert.deepEqual(
+    calls.find((call) => call.path === "/book-requests/availability")!.body,
+    {
+      items: [
+        {
+          title: "Synthetic Orbit",
+          author: "Test Author",
+          isbn13: "9780000000002",
+          providerKey: "openLibrary",
+          providerId: "OL123W",
+          mediaKind: "ebook",
+        },
+      ],
+    },
+  );
+  assert.equal(calls.filter((call) => call.path === "/book-requests").length, 0);
+});
+
+test("the selected provider record is rehydrated into one normal EPUB request", async (t) => {
+  const { client, calls } = await setup(t);
+  const out = data(
+    await client.callTool({
+      name: "request_book",
+      arguments: {
+        providerKey: "openLibrary",
+        providerId: "OL123W",
+        language: "en",
+        note: "Please add this book",
+        targetLibraryId: 7,
+        targetFolderId: 8,
+      },
+    }),
+  );
+  assert.equal(out.requestId, 101);
+  assert.equal(out.status, "pending");
+  assert.equal(out.subscribed, false);
+  assert.equal(out.subscribers, undefined);
+  assert.equal(out.download, undefined);
+  const submitted = calls.filter((call) => call.path === "/book-requests");
+  assert.equal(submitted.length, 1);
+  assert.deepEqual(submitted[0].body, {
+    title: "Synthetic Orbit",
+    subtitle: "An example",
+    authors: ["Test Author"],
+    seriesName: "Test Series",
+    isbn13: "9780000000002",
+    publishedYear: 2026,
+    coverUrl: "https://covers.invalid/orbit.jpg",
+    providerKey: "openLibrary",
+    providerId: "OL123W",
+    mediaKind: "ebook",
+    preferredFormats: ["epub"],
+    language: "en",
+    note: "Please add this book",
+    targetLibraryId: 7,
+    targetFolderId: 8,
+  });
+  assert.equal((submitted[0].body as Record<string, unknown>).selfServe, undefined);
+  assert.equal((submitted[0].body as Record<string, unknown>).userId, undefined);
+});
+
+test("request defaults do not silently inherit an edition language and repeated work reports subscription", async (t) => {
+  const { client, calls } = await setup(t, (path) =>
+    path === "/book-requests" ? json({ ...result, subscribed: true }) : undefined,
+  );
+  const out = data(
+    await client.callTool({
+      name: "request_book",
+      arguments: { providerKey: "openLibrary", providerId: "OL123W" },
+    }),
+  );
+  assert.equal(out.subscribed, true);
+  const body = calls.find((call) => call.path === "/book-requests")!.body as Record<
+    string,
+    unknown
+  >;
+  assert.equal(body.language, undefined);
+  assert.equal(body.targetLibraryId, undefined);
+});
+
+test("missing or mismatched provider selections never create a request", async (t) => {
+  for (const metadata of [null, { ...candidate, providerId: "WRONG" }]) {
+    const { client, calls } = await setup(t, (path) =>
+      path.startsWith("/metadata-fetch/lookup?") ? json(metadata) : undefined,
+    );
+    const out = await client.callTool({
+      name: "request_book",
+      arguments: { providerKey: "openLibrary", providerId: "OL123W" },
+    });
+    assert.equal(out.isError, true);
+    assert.equal(calls.filter((call) => call.path === "/book-requests").length, 0);
+  }
+});
+
+test("submission failures are not automatically retried", async (t) => {
+  const { client, calls } = await setup(t, (path) =>
+    path === "/book-requests"
+      ? json(
+          { message: "Choose a destination", errorCode: "SUBMIT_DESTINATION_REQUIRED" },
+          400,
+        )
+      : undefined,
+  );
+  const out = await client.callTool({
+    name: "request_book",
+    arguments: { providerKey: "openLibrary", providerId: "OL123W" },
+  });
+  assert.equal(out.isError, true);
+  assert.match(
+    (out.content as Array<{ text: string }>)[0].text,
+    /SUBMIT_DESTINATION_REQUIRED/,
+  );
+  assert.equal(calls.filter((call) => call.path === "/book-requests").length, 1);
+});
+
+test("request tools distinguish search from mutation and reject unselected records", async (t) => {
+  const { client, calls } = await setup(t);
+  const { tools } = await client.listTools();
+  assert.equal(
+    tools.find((tool) => tool.name === "search_requestable_books")?.annotations
+      ?.readOnlyHint,
+    true,
+  );
+  assert.equal(
+    tools.find((tool) => tool.name === "request_book")?.annotations?.readOnlyHint,
+    false,
+  );
+  const invalid = await client.callTool({
+    name: "request_book",
+    arguments: { providerKey: "openLibrary" },
+  });
+  assert.equal(invalid.isError, true);
+  assert.equal(calls.length, 0);
+});
+
+test("request searches bound streamed output and cancel once enough choices arrive", async (t) => {
+  let cancelled = false;
+  const entries = [
+    candidate,
+    candidate,
+    { ...candidate, providerId: "OL456W", title: "Café 🚀" },
+    { ...candidate, providerId: "OL789W" },
+  ];
+  const body = entries.map((entry) => `data: ${JSON.stringify(entry)}\n\n`).join("");
+  const { client, calls } = await setup(t, (path) => {
+    if (path.startsWith("/metadata-fetch/stream?"))
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(body));
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+    if (path === "/book-requests/availability") return json([owned, owned]);
+  });
+  const out = data(
+    await client.callTool({
+      name: "search_requestable_books",
+      arguments: { query: "Orbit", limit: 2 },
+    }),
+  );
+  assert.equal(out.count, 2);
+  assert.equal(out.results[1].title, "Café 🚀");
+  assert.equal(out.limitReached, true);
+  assert.equal(cancelled, true);
+  assert.equal(
+    (
+      calls.find((call) => call.path === "/book-requests/availability")!.body as {
+        items: unknown[];
+      }
+    ).items.length,
+    2,
+  );
+});
+
+test("provider status messages cannot overwhelm the search output", async (t) => {
+  const huge = "x".repeat(10000);
+  const { client } = await setup(t, (path) =>
+    path.startsWith("/metadata-fetch/stream?")
+      ? stream(
+          `event: provider-status\ndata: ${JSON.stringify({ provider: huge, outcome: "throttled" })}\n\ndata: ${JSON.stringify(candidate)}\n\n`,
+        )
+      : undefined,
+  );
+  const out = data(
+    await client.callTool({
+      name: "search_requestable_books",
+      arguments: { query: "Orbit" },
+    }),
+  );
+  assert.equal(out.count, 1);
+  assert.ok(JSON.stringify(out).length < 6000);
+});
+
+test("request permission failures stop search before querying providers", async (t) => {
+  const { client, calls } = await setup(t, (path) =>
+    path === "/book-requests/default-destinations"
+      ? json({ message: "Missing book_request_access permission" }, 403)
+      : undefined,
+  );
+  const out = await client.callTool({
+    name: "search_requestable_books",
+    arguments: { query: "Orbit" },
+  });
+  assert.equal(out.isError, true);
+  assert.equal(calls.length, 1);
+});
+
+test("a lost submission response reports an uncertain outcome and never repeats the write", async (t) => {
+  const { client, calls } = await setup(t, (path) => {
+    if (path === "/book-requests") throw new TypeError("connection lost");
+  });
+  const out = await client.callTool({
+    name: "request_book",
+    arguments: { providerKey: "openLibrary", providerId: "OL123W" },
+  });
+  assert.equal(out.isError, true);
+  assert.match(
+    (out.content as Array<{ text: string }>)[0].text,
+    /confirm.*submission.*Check BookOrbit Requests/,
+  );
+  assert.equal(calls.filter((call) => call.path === "/book-requests").length, 1);
+});
+
+test("a provider's sparse detail lookup retains the selected search metadata", async (t) => {
+  const { client, calls } = await setup(t, (path) =>
+    path.startsWith("/metadata-fetch/lookup?")
+      ? json({
+          provider: candidate.provider,
+          providerId: candidate.providerId,
+          title: candidate.title,
+        })
+      : undefined,
+  );
+  data(
+    await client.callTool({
+      name: "search_requestable_books",
+      arguments: { query: "Synthetic Orbit" },
+    }),
+  );
+  data(
+    await client.callTool({
+      name: "request_book",
+      arguments: { providerKey: "openLibrary", providerId: "OL123W" },
+    }),
+  );
+  const payload = calls.find((call) => call.path === "/book-requests")!.body as Record<
+    string,
+    unknown
+  >;
+  assert.deepEqual(payload.authors, ["Test Author"]);
+  assert.equal(payload.isbn13, "9780000000002");
+  assert.equal(payload.language, undefined);
+});
+
+test("expired selection metadata requires a new search before submitting a sparse lookup", async (t) => {
+  let now = 1000000;
+  t.mock.method(Date, "now", () => now);
+  const { client, calls } = await setup(t, (path) =>
+    path.startsWith("/metadata-fetch/lookup?")
+      ? json({
+          provider: candidate.provider,
+          providerId: candidate.providerId,
+          title: candidate.title,
+        })
+      : undefined,
+  );
+  data(
+    await client.callTool({
+      name: "search_requestable_books",
+      arguments: { query: "Orbit" },
+    }),
+  );
+  now += 16 * 60 * 1000;
+  const out = await client.callTool({
+    name: "request_book",
+    arguments: { providerKey: "openLibrary", providerId: "OL123W" },
+  });
+  assert.equal(out.isError, true);
+  assert.match((out.content as Array<{ text: string }>)[0].text, /Search again/);
+  assert.equal(calls.filter((call) => call.path === "/book-requests").length, 0);
+});

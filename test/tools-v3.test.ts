@@ -256,10 +256,10 @@ test("optional reads do not hide authorization or server failures", async () => 
   }).call("list_libraries");
   assert.equal(stats.result.isError, true);
 });
-test("all tools declare read-only behavior and search rejects server-invalid limits", async () => {
+test("tool hints identify writes and search rejects server-invalid limits", async () => {
   const { configs, call } = setup();
   for (const [name, cfg] of configs)
-    assert.equal(cfg.annotations?.readOnlyHint, true, name);
+    assert.equal(cfg.annotations?.readOnlyHint, name !== "request_book", name);
   await assert.rejects(() => call("search_books", { query: "Book", limit: 21 }));
 });
 

@@ -155,11 +155,19 @@ function payload(result: Awaited<ReturnType<Client["callTool"]>>) {
   return JSON.parse(first.text!);
 }
 
-test("MCP transport advertises the complete read-only tool surface and validates arguments", async (t) => {
+test("MCP transport advertises the complete tool surface and validates arguments", async (t) => {
   const { client, requests } = await setup(t);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 41);
-  assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint === true));
+  assert.equal(tools.length, 43);
+  assert.ok(
+    tools
+      .filter((tool) => tool.name !== "request_book")
+      .every((tool) => tool.annotations?.readOnlyHint === true),
+  );
+  assert.equal(
+    tools.find((tool) => tool.name === "request_book")?.annotations?.readOnlyHint,
+    false,
+  );
   assert.ok(
     tools.find((tool) => tool.name === "get_chapter")!.inputSchema.properties!.fileId,
   );

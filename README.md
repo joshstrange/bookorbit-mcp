@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server for finding books, reading EPUB text, and inspecting your library and reading history in a self-hosted [BookOrbit](https://github.com/bookorbit/bookorbit) instance.
 
-MCP **v0.2.0** targets **BookOrbit v3.2.0**. It exposes **41 read-only tools**: the existing 33 plus eight additions. Read-only describes the operation: `query_books` uses a safe `POST /books/query` to search without changing your library.
+MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **43 tools**: 42 read-only tools and one beta request-write tool, `request_book`. Read-only describes the operation: `query_books` and request-availability checks use safe POST queries.
 
 ## How it works
 
@@ -78,6 +78,19 @@ See [reading activity](docs/api/reading-activity.md) and [attempts](docs/api/rea
 
 Annotations retain CFI/file locators, position status, and highlight timestamps. Their reader chapter indices differ from MCP TOC-section indices. See [annotations](docs/api/annotations.md).
 
+### Beta book requests
+
+| Tool                                                                                         | What it does                                                                                                                                                                                                                   |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `search_requestable_books(query, author?, isbn?, providers?, limit?)`                        | Search configured external metadata providers for ebook choices. Returns provider IDs, edition metadata, ownership/request status, destination defaults, and incomplete/provider-warning flags. Default 5, maximum 20 results. |
+| `request_book(providerKey, providerId, language?, note?, targetLibraryId?, targetFolderId?)` | **Writes:** request the selected book or subscribe to its existing request. Looks up canonical metadata again and asks for EPUB, using the normal request queue and configured destination.                                    |
+
+Choose a result from `search_requestable_books`, then pass its exact `providerKey` and `providerId` to `request_book`. Search never submits a request. The request tool requires BookOrbit's `book_request_access` permission and follows the account's normal approval/automation rules; configured automation can download/import approved requests. EPUB is a preferred format, not a guarantee of fulfilment.
+
+Language is unrestricted unless you provide `language`; the selected edition's language is not silently imposed. `targetLibraryId`/`targetFolderId` override the configured destination. Submission returns the request ID/status and whether you joined an existing request. If a submission response is lost, check BookOrbit Requests before retrying. The live smoke scripts exercise reads only; creation tests use a synthetic server.
+
+See [beta request API](docs/api/book-requests.md) for routes, permissions, and examples.
+
 ### Images
 
 | Tool                                | What it does                             |
@@ -151,6 +164,6 @@ Chapters follow flattened TOC entries and fragment ranges. A missing/null TOC fa
 
 Text caches are separated by server, authenticated user, book, EPUB file, and parser version. Each text call verifies current book access before returning cached content. Metadata changes, a 24-hour expiry, missing sections, or corrupt cache data trigger rebuilding. Builds fetch at most four spine files concurrently and publish atomically; old unscoped caches are ignored. Discovery, annotations, bookmarks, reading state, and statistics remain live and uncached.
 
-Text extraction is EPUB-only. This release adds no conversion, local parsing of other formats, audiobook content tools, PDF/comic content tools, request workflows, podcast tools (disabled upstream in v3.2), exports, RAG/embeddings, admin tools, integration mutations, or library writes. Existing metadata and progress inspection remains available for other formats.
+Text extraction is EPUB-only. This release adds no conversion, local parsing of other formats, audiobook content tools, PDF/comic content tools, administrative request workflows, podcast tools (disabled upstream in v3.2), exports, RAG/embeddings, admin tools, integration mutations, or library writes. Existing metadata and progress inspection remains available for other formats.
 
 The [API audit](docs/api/README.md) records upstream versions, sources, and the difference between HTTP responses and MCP shaping.

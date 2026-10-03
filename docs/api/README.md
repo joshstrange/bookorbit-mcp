@@ -1,10 +1,10 @@
-# BookOrbit HTTP API — read-only reference
+# BookOrbit HTTP API reference
 
-This reference supports **bookorbit-mcp v0.2.0** against **BookOrbit v3.2.0**, audited **2026-10-02**. The pinned stable commit is `d1b3fae7f701ba5e0e95192804aeec95ad49353b`; the comparison baseline is the July 15 commit `014c0af456194d05e4c169bc87b9b1f7d8658ab9`.
+This reference supports **bookorbit-mcp v0.3.0** against **BookOrbit v3.2.0**, audited **2026-10-02**. The pinned stable commit is `d1b3fae7f701ba5e0e95192804aeec95ad49353b`; the comparison baseline is the July 15 commit `014c0af456194d05e4c169bc87b9b1f7d8658ab9`.
 
 The live `GET /api/docs-json` identified v3.2.0 and **655 paths** during the audit. It establishes routes and request schemas, but many response schemas are opaque. Pinned upstream controllers, DTOs, services, and shared types establish the selected response contracts documented here. A future live spec may describe a different release; it does not replace this versioned audit.
 
-**Read-only is semantic.** `POST /books/query` reads library data; HTTP authentication POSTs establish/refresh the configured account session. This MCP exposes no library/user-content write operations. The broader reference includes historical HTTP reader/image/download routes that are not MCP tools.
+**Read-only is semantic.** `POST /books/query` reads library data; HTTP authentication POSTs establish/refresh the configured account session. `request_book` is the explicit beta write exception; the other tools inspect data. The broader reference includes historical HTTP reader/image/download routes that are not MCP tools.
 
 ## Base URL, authentication, and paging
 
@@ -34,8 +34,12 @@ All examples are synthetic placeholders. Nullable fields stay nullable, series i
 
 [Authors](authors.md), [collections](collections.md), [libraries](libraries.md), [metadata facets](metadata.md), [library statistics](statistics.md), [user statistics](user-statistics.md), [reader preferences](reader.md), [comic reader](cbz.md), and [OPDS](opds.md) retain useful endpoint descriptions. Only selected claims were rechecked in this v3.2.0 audit; detailed legacy examples on these pages are illustrative, not a complete verified response schema. Follow their pinned source links where present and verify any new consumed field against the target release before implementing it.
 
-The [project README](../../README.md) lists the **41 MCP tools**. HTTP routes documented here do not imply additional MCP functionality. EPUB text, local single-user operation, and read-only library access define this release's scope. Conversion, local non-EPUB parsing, new audiobook/PDF/comic content tools, requests, podcasts (disabled upstream in v3.2), exports, RAG, administrative writes, and integration mutations are excluded.
+The [project README](../../README.md) lists the **43 MCP tools**. HTTP routes documented here do not imply additional MCP functionality. EPUB text, local single-user operation, and library inspection plus beta ebook requests define this release's scope. Conversion, local non-EPUB parsing, new audiobook/PDF/comic content tools, administrative request workflows, podcasts (disabled upstream in v3.2), exports, RAG, administrative writes, and integration mutations are excluded.
 
 ## Source discipline
 
 Use the [v3.2.0 source tree](https://github.com/bookorbit/bookorbit/tree/d1b3fae7f701ba5e0e95192804aeec95ad49353b) as the primary contract source. Individual pages link directly to raw shared types and server code at `v3.2.0`. Controller route and DTO validation establish accepted inputs; shared types plus service/DTO response mapping establish payload fields. The sanitized live audit verifies deployment/version and representative responses without storing real book content or credentials.
+
+## Beta request write exception
+
+MCP v0.3.0 adds [book requests](book-requests.md): a bounded metadata search and `POST /book-requests` for the selected record. The search and availability pass are read-only; submission is the single write tool. The historical read-only API audit still describes the other tools.
