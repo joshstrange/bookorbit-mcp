@@ -109,6 +109,8 @@ See [server info](docs/api/server-info.md).
 
 **Typical flow:** `search_library` → `get_book` → `list_chapters` → `get_chapter` / `search_in_book`.
 
+The server also sends this guidance as MCP `instructions` at `initialize`: take IDs from discovery tools (`search_library`, `search_books`, `query_books`), follow the read flow, and call `request_book` or any `WRITE:` tool only on the user's explicit request.
+
 When series are collapsed, book cards retain `seriesId` and a compact `collapsedSeries` summary with book/read counts and available navigation IDs. `total` counts returned cards; author results also retain `bookTotal`, the underlying book count. Standalone cards have no grouping summary.
 
 ## Requirements and configuration

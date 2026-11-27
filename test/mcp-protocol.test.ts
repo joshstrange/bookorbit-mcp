@@ -10,6 +10,7 @@ import { BookOrbitClient } from "../src/bookorbit-client.js";
 import { BookService } from "../src/book-service.js";
 import { BookCache } from "../src/cache.js";
 import { registerTools } from "../src/tools.js";
+import { buildServer } from "../src/build-server.js";
 
 const file = {
   id: 69,
@@ -338,4 +339,35 @@ test("MCP App-Attest replacements use batch widgets and the smart-scope query PO
       body: { sort: [], pagination: { page: 2, size: 10 } },
     },
   ]);
+});
+
+test("initialize returns short server instructions covering IDs, the read flow and writes", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "bookorbit-instructions-"));
+  const api = new BookOrbitClient({
+    baseUrl: "https://synthetic.invalid",
+    token: "synthetic-session",
+    fetchImpl: (async () => {
+      throw new Error("initialize must not call BookOrbit");
+    }) as unknown as typeof fetch,
+  });
+  const server = buildServer(api, new BookService(api, new BookCache(dir)));
+  const client = new Client({ name: "test-client", version: "1" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  t.after(async () => {
+    await client.close();
+    await server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const instructions = client.getInstructions() ?? "";
+  assert.ok(instructions.length > 0 && instructions.length <= 600, instructions);
+  for (const name of ["search_library", "search_books", "query_books"])
+    assert.ok(instructions.includes(name), name);
+  assert.match(instructions, /get_book.*list_chapters.*get_chapter/s);
+  assert.match(instructions, /request_book.*WRITE.*explicit/is);
+  const { tools } = await client.listTools();
+  const names = new Set(tools.map((tool) => tool.name));
+  for (const name of instructions.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [])
+    assert.ok(names.has(name), `instructions name an unknown tool: ${name}`);
 });

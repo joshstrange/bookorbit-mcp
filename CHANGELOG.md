@@ -9,6 +9,7 @@
 - API key auth (BookOrbit v3.8+): `BOOKORBIT_API_KEY` is validated at startup, sent only as `Authorization: Bearer`, and never refreshed or re-authenticated; a 401 reports an invalid, expired or revoked key. Precedence is API key, then `BOOKORBIT_TOKEN`, then username and password, with ignored variable names on stderr. A `bok_` value in `BOOKORBIT_TOKEN` is rejected.
 - Actionable errors: known BookOrbit failures add a `Hint:` line to the tool error (App Attest codes, `API_KEY_READ_ONLY`, `API_KEY_ROUTE_FORBIDDEN`, `API_KEYS_DISABLED`, invalid keys, `Missing permission`, library access, `BOOK_MERGED` with its `targetBookId`, request destination codes, and 404s on an ID pointing to the matching discovery tool). `BookOrbitError` keeps `errorMeta`.
 - Added the read-only `get_server_info` tool: MCP name/version, configured auth mode, BookOrbit health (`/health`), version and features (`/app-info`), and the authenticated user (`/auth/me`), each part with its own error. Only whitelisted fields are returned. 43 tools.
+- Server `instructions` at `initialize` (about 500 characters): IDs come from discovery tools, the `get_book` → `list_chapters` → `get_chapter` read flow, and `request_book`/`WRITE:` tools need explicit user intent.
 - New pass-through fields: author `gender`/`workCount`, book `providerIds`/`providerLinks`, series volume counts and `workCount`, attempt `rating`, session `sessionType`/`device`, annotation `starredAt`.
 
 ## 0.3.0 — 2026-10-02
