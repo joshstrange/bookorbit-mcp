@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-11-27
 
 - Password login cooldown: after BookOrbit rejects the login (401/403/429), the client fails fast for 60 s (or Retry-After) instead of retrying the login on every tool call.
 - HTTP mode: a failure building the per-request server is a JSON-RPC 500 instead of a hung request; oversized uploads are closed after their 413.

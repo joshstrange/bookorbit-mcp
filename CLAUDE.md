@@ -1,6 +1,6 @@
 # Repository guidance
 
-BookOrbit MCP is a local, single-user MCP server for BookOrbit v3.10.0. It exposes EPUB text through navigation and bounded excerpts, plus live library discovery, annotations, reading state, and statistics. MCP v0.3.0 exposes 60 tools: 52 reads and 8 writes (the beta `request_book`, plus read status, rating, and collection writes for the configured user).
+BookOrbit MCP is a local, single-user MCP server for BookOrbit v3.10.0. It exposes EPUB text through navigation and bounded excerpts, plus live library discovery, annotations, reading state, and statistics. MCP v0.4.0 exposes 60 tools: 52 reads and 8 writes (the beta `request_book`, plus read status, rating, and collection writes for the configured user).
 
 ## Development workflow
 

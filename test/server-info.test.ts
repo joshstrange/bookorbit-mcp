@@ -157,3 +157,11 @@ test("get_server_info is advertised as a read-only tool", async (t) => {
   const tool = tools.find((candidate) => candidate.name === "get_server_info");
   assert.equal(tool?.annotations?.readOnlyHint, true);
 });
+
+test("the advertised server version matches package.json", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const pkg = JSON.parse(
+    await readFile(new URL("../package.json", import.meta.url), "utf8"),
+  ) as { version: string };
+  assert.equal(SERVER_VERSION, pkg.version);
+});
