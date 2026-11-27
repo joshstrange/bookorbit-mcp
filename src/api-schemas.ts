@@ -174,6 +174,19 @@ export const bookSearchSchema = z
   })
   .passthrough();
 export const userSchema = z.object({ id }).passthrough();
+/** GET /auth/me fields `get_server_info` exposes (the rest is dropped). */
+export const currentUserSchema = z
+  .object({
+    id,
+    username: z.string(),
+    authenticationMethod: z.string().nullish(),
+    permissions: z.array(z.string()).nullish(),
+  })
+  .passthrough();
+/** GET /app-info; `version` is APP_VERSION and is not guaranteed to be semver. */
+export const appInfoSchema = z
+  .object({ version: z.string(), features: z.array(z.string()).nullish() })
+  .passthrough();
 export const nativeCredentialsSchema = z
   .object({
     accessToken: z.string().min(1),

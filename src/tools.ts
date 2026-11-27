@@ -4,6 +4,7 @@ import type { BookOrbitClient } from "./bookorbit-client.js";
 import { BookOrbitError } from "./bookorbit-client.js";
 import { registerDiscoveryTools } from "./discovery-tools.js";
 import { registerBookRequestTools } from "./book-request-tools.js";
+import { registerServerInfoTools } from "./server-info-tools.js";
 import {
   READ_ONLY_ANNOTATIONS,
   guard,
@@ -1168,4 +1169,5 @@ export function registerTools(
   );
   registerDiscoveryTools(server, client);
   registerBookRequestTools(server, client);
+  registerServerInfoTools(server, client);
 }

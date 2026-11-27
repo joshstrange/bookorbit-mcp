@@ -186,7 +186,7 @@ function payload(result: Awaited<ReturnType<Client["callTool"]>>) {
 test("MCP transport advertises the complete tool surface and validates arguments", async (t) => {
   const { client, requests } = await setup(t);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 42);
+  assert.equal(tools.length, 43);
   assert.equal(
     tools.some((tool) => tool.name === "get_reading_activity"),
     false,

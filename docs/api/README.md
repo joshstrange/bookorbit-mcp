@@ -29,12 +29,13 @@ All examples are synthetic placeholders. Nullable fields stay nullable, series i
 | [Reading attempts](reading-attempts.md) | Server-paginated attempt history and outcomes                                 |
 | [Reading activity](reading-activity.md) | Unavailable since v3.7 (App Attest); no MCP tool                              |
 | [Dashboard](dashboard.md)               | Widget batch, App Attest routing, resume IDs, shelf envelope                  |
+| [Server info](server-info.md)           | `/health`, `/app-info` version and features, `/auth/me` identity              |
 
 ## Additional reference pages
 
 [Authors](authors.md), [collections](collections.md), [libraries](libraries.md), [metadata facets](metadata.md), [library statistics](statistics.md), [user statistics](user-statistics.md), [reader preferences](reader.md), [comic reader](cbz.md), and [OPDS](opds.md) retain useful endpoint descriptions. Only selected claims were rechecked in this v3.2.0 audit; detailed legacy examples on these pages are illustrative, not a complete verified response schema. Follow their pinned source links where present and verify any new consumed field against the target release before implementing it.
 
-The [project README](../../README.md) lists the **42 MCP tools**. HTTP routes documented here do not imply additional MCP functionality. EPUB text, local single-user operation, and library inspection plus beta ebook requests define this release's scope. Conversion, local non-EPUB parsing, new audiobook/PDF/comic content tools, administrative request workflows, podcasts (disabled upstream in v3.2), exports, RAG, administrative writes, and integration mutations are excluded.
+The [project README](../../README.md) lists the **43 MCP tools**. HTTP routes documented here do not imply additional MCP functionality. EPUB text, local single-user operation, and library inspection plus beta ebook requests define this release's scope. Conversion, local non-EPUB parsing, new audiobook/PDF/comic content tools, administrative request workflows, podcasts (disabled upstream in v3.2), exports, RAG, administrative writes, and integration mutations are excluded.
 
 ## Source discipline
 

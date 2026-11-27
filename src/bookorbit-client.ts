@@ -819,6 +819,47 @@ export class BookOrbitClient {
     return this.getJson<LibraryStats>(`/libraries/${libraryId}/stats`);
   }
 
+  // --- server info (live, uncached) ---------------------------------------
+
+  /** BookOrbit version and capability flags (authenticated GET /app-info). */
+  async getAppInfo(): Promise<{ version: string; features: string[] }> {
+    const info = await this.getJson<z.infer<typeof schemas.appInfoSchema>>(
+      "/app-info",
+      schemas.appInfoSchema,
+    );
+    return { version: info.version, features: info.features ?? [] };
+  }
+
+  /** The authenticated user (for a key, its owner and the key's permissions). */
+  async getCurrentUser(): Promise<{
+    id: number;
+    username: string;
+    authenticationMethod: string | null;
+    permissions: string[] | null;
+  }> {
+    const user = await this.getJson<z.infer<typeof schemas.currentUserSchema>>(
+      "/auth/me",
+      schemas.currentUserSchema,
+    );
+    return {
+      id: user.id,
+      username: user.username,
+      authenticationMethod: user.authenticationMethod ?? null,
+      permissions: user.permissions ?? null,
+    };
+  }
+
+  /** Public GET /health, sent without credentials; a network failure throws. */
+  async getHealth(): Promise<{ status: "up" } | { status: "down"; httpStatus: number }> {
+    const res = await this.fetchImpl(`${this.apiBase}/health`, {
+      signal: AbortSignal.timeout(30_000),
+    });
+    const body = (await res.json().catch(() => null)) as { status?: unknown } | null;
+    return res.ok && body?.status === "ok"
+      ? { status: "up" }
+      : { status: "down", httpStatus: res.status };
+  }
+
   // --- internals -----------------------------------------------------------
 
   private validate<T>(body: unknown, schema: z.ZodTypeAny, path: string): T {

@@ -2,9 +2,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { BookOrbitClient } from "./bookorbit-client.js";
 import type { BookService } from "./book-service.js";
 import { registerTools } from "./tools.js";
+import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 
-export const SERVER_NAME = "bookorbit-mcp";
-export const SERVER_VERSION = "0.3.0";
+export { SERVER_NAME, SERVER_VERSION };
 
 /**
  * Build a fully registered MCP server. stdio and HTTP modes both use this, so
