@@ -1,4 +1,5 @@
 import { BookOrbitError } from "./bookorbit-client.js";
+import { remediationHint } from "./error-hints.js";
 import type {
   Annotation,
   BookListItem,
@@ -125,13 +126,20 @@ export function fail(message: string): ToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
 }
 
-/** Run a handler, converting API/errors into readable tool errors. */
+/**
+ * Run a handler, converting API/errors into readable tool errors. Known
+ * BookOrbit failures get a second "Hint: ..." line with the remediation.
+ */
 export async function guard(fn: () => Promise<ToolResult>): Promise<ToolResult> {
   try {
     return await fn();
   } catch (err) {
     if (err instanceof BookOrbitError) {
-      return fail(`BookOrbit error (${err.status}) on ${err.path}: ${err.message}`);
+      const hint = remediationHint(err);
+      return fail(
+        `BookOrbit error (${err.status}) on ${err.path}: ${err.message}` +
+          (hint ? `\nHint: ${hint}` : ""),
+      );
     }
     return fail(`Error: ${(err as Error).message}`);
   }

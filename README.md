@@ -20,6 +20,8 @@ The three text tools accept `fileId`. When omitted, the server selects a primary
 
 All tool parameters marked `?` are optional. MCP page numbers start at **1**. Browse requests translate this to BookOrbit's zero-based pages; annotations, sessions, and reading attempts keep their upstream one-based pages. New paginated tools default to 25 results with a maximum of 100.
 
+Tool errors keep BookOrbit's status, path and message. Known failures add a one-line `Hint:` with the fix: App Attest routes, API key limits (`API_KEY_READ_ONLY`, `API_KEY_ROUTE_FORBIDDEN`, `API_KEYS_DISABLED`, invalid keys), missing permissions and library access, merged books (with the surviving `bookId`), and 404s on an ID (which discovery tool lists valid IDs).
+
 ### Find and read
 
 | Tool                                                                                           | What it does                                                                                                                                                                                  |

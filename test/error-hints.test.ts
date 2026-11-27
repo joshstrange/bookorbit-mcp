@@ -1,0 +1,127 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { BookOrbitClient, BookOrbitError } from "../src/bookorbit-client.js";
+import { guard } from "../src/tool-utils.js";
+
+async function toolText(error: unknown): Promise<string> {
+  const result = await guard(async () => {
+    throw error;
+  });
+  assert.equal(result.isError, true);
+  const first = result.content[0];
+  assert.equal(first.type, "text");
+  return first.type === "text" ? first.text : "";
+}
+
+const hintOf = async (error: unknown) =>
+  (await toolText(error)).split("\n").find((line) => line.startsWith("Hint: "));
+
+test("guard keeps the existing first line and adds no hint for unknown errors", async () => {
+  const text = await toolText(new BookOrbitError("denied", 418, "/books/3/progress"));
+  assert.equal(text, "BookOrbit error (418) on /books/3/progress: denied");
+  assert.equal(await toolText(new Error("boom")), "Error: boom");
+});
+
+test("known BookOrbit error codes get a one-line remediation hint", async () => {
+  const cases: Array<[number, string, RegExp]> = [
+    [403, "APP_ATTEST_REQUIRED", /App Attest.*iOS\/Android/],
+    [403, "APP_ATTEST_INVALID", /App Attest/],
+    [403, "APP_ATTEST_KEY_UNKNOWN", /App Attest/],
+    [403, "API_KEY_ROUTE_FORBIDDEN", /API keys cannot.*BOOKORBIT_USERNAME/],
+    [403, "API_KEY_READ_ONLY", /read-only.*write/],
+    [401, "API_KEYS_DISABLED", /turned off.*admin/],
+    [400, "SUBMIT_DESTINATION_REQUIRED", /targetLibraryId.*list_libraries/],
+  ];
+  for (const [status, code, expected] of cases) {
+    const hint = await hintOf(
+      new BookOrbitError(`synthetic (${code})`, status, "/books/query", code),
+    );
+    assert.match(hint ?? "", expected, code);
+    assert.ok(!hint!.includes("\n"));
+  }
+});
+
+test("permission and library denials name what is missing", async () => {
+  assert.match(
+    (await hintOf(
+      new BookOrbitError(
+        "Missing permission: book_request_access",
+        403,
+        "/book-requests/default-destinations",
+      ),
+    )) ?? "",
+    /book_request_access.*admin/,
+  );
+  assert.match(
+    (await hintOf(new BookOrbitError("No access to this library", 403, "/books/3"))) ??
+      "",
+    /list_libraries/,
+  );
+});
+
+test("an invalid API key gets a hint unless the message already explains it", async () => {
+  assert.match(
+    (await hintOf(new BookOrbitError("Invalid API key", 401, "/books/3"))) ?? "",
+    /BOOKORBIT_API_KEY/,
+  );
+  assert.equal(
+    await hintOf(
+      new BookOrbitError(
+        "Invalid API key. The API key is invalid, expired or revoked; replace BOOKORBIT_API_KEY.",
+        401,
+        "/books/3",
+      ),
+    ),
+    undefined,
+  );
+  assert.match(
+    (await hintOf(
+      new BookOrbitError("Too many invalid API keys from this address", 429, "/books/3"),
+    )) ?? "",
+    /BOOKORBIT_API_KEY.*minute/,
+  );
+});
+
+test("a 404 on an id points to the discovery tool for that resource", async () => {
+  const cases: Array<[string, RegExp]> = [
+    ["/books/3", /search_books.*search_library.*query_books/],
+    ["/books/3/annotations?page=1&pageSize=25", /search_books/],
+    ["/epub/3/info?fileId=9", /get_book.*fileId/],
+    ["/collections/12/books?page=0", /list_collections/],
+    ["/smart-scopes/5/books/query", /list_smart_scopes/],
+    ["/series/2/books/3/next?formatGroup=epub", /list_series/],
+    ["/authors/8", /list_authors/],
+    ["/libraries/1/stats", /list_libraries/],
+  ];
+  for (const [path, expected] of cases)
+    assert.match(
+      (await hintOf(new BookOrbitError("Not Found", 404, path))) ?? "",
+      expected,
+      path,
+    );
+  assert.equal(
+    await hintOf(new BookOrbitError("Not Found", 404, "/books/search?q=x")),
+    undefined,
+  );
+});
+
+test("a merged book points to the surviving book id from errorMeta", async () => {
+  const client = new BookOrbitClient({
+    baseUrl: "https://bookorbit.invalid",
+    token: "synthetic-session",
+    fetchImpl: (async () =>
+      new Response(
+        JSON.stringify({
+          statusCode: 404,
+          message: "This book was merged",
+          errorCode: "BOOK_MERGED",
+          errorMeta: { targetBookId: 44 },
+        }),
+        { status: 404, headers: { "content-type": "application/json" } },
+      )) as unknown as typeof fetch,
+  });
+  const error = await client.getBook(3).catch((e: unknown) => e);
+  assert.ok(error instanceof BookOrbitError);
+  assert.deepEqual(error.errorMeta, { targetBookId: 44 });
+  assert.match((await hintOf(error)) ?? "", /bookId 44/);
+});

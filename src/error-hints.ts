@@ -1,0 +1,79 @@
+import type { BookOrbitError } from "./bookorbit-client.js";
+
+const APP_ATTEST_HINT =
+  "This BookOrbit route requires App Attest, which only the iOS/Android apps can provide; no MCP credential can call it, so use the BookOrbit app for this data.";
+
+/** One-line remediation per BookOrbit `errorCode` (strings checked against v3.10.0). */
+const CODE_HINTS: Record<string, string> = {
+  APP_ATTEST_REQUIRED: APP_ATTEST_HINT,
+  APP_ATTEST_INVALID: APP_ATTEST_HINT,
+  APP_ATTEST_KEY_UNKNOWN: APP_ATTEST_HINT,
+  API_KEY_ROUTE_FORBIDDEN:
+    "API keys cannot call this route (it needs a signed-in session or App Attest); configure BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD instead of BOOKORBIT_API_KEY to use this tool.",
+  API_KEY_READ_ONLY:
+    "BOOKORBIT_API_KEY is a read-only key and this tool uses a POST BookOrbit does not mark read-safe; create a key with write access, or use password login.",
+  SUBMIT_DESTINATION_REQUIRED:
+    "Pass targetLibraryId (a library from list_libraries) because the request has no default destination.",
+  SUBMIT_LIBRARY_FORBIDDEN:
+    "Pass a targetLibraryId you can reach; list_libraries shows the accessible libraries.",
+  SUBMIT_DEFAULT_LIBRARY_UNREACHABLE:
+    "The default destination is not reachable for this account; pass targetLibraryId from list_libraries.",
+};
+
+/** Credential remedies; skipped when the client already appended one to the message. */
+const API_KEYS_DISABLED_HINT =
+  "API keys are turned off on this BookOrbit server; ask an admin to allow them, or configure BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD.";
+const INVALID_KEY_HINT =
+  "The API key is invalid, expired or revoked; create a new key in BookOrbit and replace BOOKORBIT_API_KEY.";
+
+/** 404 on a path whose leading segment and numeric id identify the resource. */
+const NOT_FOUND_HINTS: Array<[RegExp, string]> = [
+  [
+    /^\/epub\/\d+/,
+    "Use get_book to check the bookId and its EPUB fileId values; search_books, search_library or query_books find valid book IDs.",
+  ],
+  [
+    /^\/books\/\d+/,
+    "Use search_books, search_library or query_books to find valid book IDs.",
+  ],
+  [/^\/collections\/\d+/, "Use list_collections to find valid collection IDs."],
+  [/^\/smart-scopes\/\d+/, "Use list_smart_scopes to find valid smart scope IDs."],
+  [/^\/series\/\d+/, "Use list_series or search_library to find valid series IDs."],
+  [/^\/authors\/\d+/, "Use list_authors or search_library to find valid author IDs."],
+  [/^\/libraries\/\d+/, "Use list_libraries to find valid library IDs."],
+];
+
+/** A one-line, actionable hint for a known BookOrbit failure, or undefined. */
+export function remediationHint(error: BookOrbitError): string | undefined {
+  const path = error.path.split("?")[0];
+  const alreadyExplained = error.message.includes("BOOKORBIT_");
+
+  if (error.errorCode === "BOOK_MERGED") {
+    const target = error.errorMeta?.targetBookId;
+    return target != null
+      ? `This book was merged into another; use bookId ${target} instead.`
+      : "This book was merged into another; find the surviving book with search_books.";
+  }
+  if (error.errorCode === "API_KEYS_DISABLED")
+    return alreadyExplained ? undefined : API_KEYS_DISABLED_HINT;
+  if (error.errorCode && CODE_HINTS[error.errorCode]) return CODE_HINTS[error.errorCode];
+
+  if (error.status === 429 && /invalid API keys/i.test(error.message))
+    return "Too many rejected API keys from this address; fix BOOKORBIT_API_KEY and wait a minute before retrying.";
+  if (error.status === 401 && /Invalid API key/i.test(error.message))
+    return alreadyExplained ? undefined : INVALID_KEY_HINT;
+
+  if (error.status === 403) {
+    const permission = /Missing permission: ([a-z_]+(?: or [a-z_]+)*)/.exec(
+      error.message,
+    )?.[1];
+    if (permission)
+      return `The account lacks the BookOrbit permission ${permission}; ask an admin to grant it (an API key must also be granted it).`;
+    if (/No (library access|access to this library)/i.test(error.message))
+      return "This account or API key cannot reach that library; list_libraries shows the accessible ones.";
+  }
+
+  if (error.status === 404)
+    return NOT_FOUND_HINTS.find(([pattern]) => pattern.test(path))?.[1];
+  return undefined;
+}

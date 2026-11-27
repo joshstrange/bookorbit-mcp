@@ -156,6 +156,8 @@ export class BookOrbitError extends Error {
     readonly path: string,
     readonly errorCode?: string,
     readonly retryAfterSeconds?: number,
+    /** BookOrbit's `errorMeta` scalars, e.g. `targetBookId` for `BOOK_MERGED`. */
+    readonly errorMeta?: Record<string, string | number>,
   ) {
     super(message);
     this.name = "BookOrbitError";
@@ -1022,6 +1024,7 @@ export class BookOrbitClient {
     let message = `${res.status} ${res.statusText}`;
     let errorCode: string | undefined;
     let retryAfterSeconds: number | undefined;
+    let errorMeta: Record<string, string | number> | undefined;
     const raw = await res.text();
     try {
       const parsed = z
@@ -1029,6 +1032,10 @@ export class BookOrbitClient {
           message: z.union([z.string(), z.array(z.string())]).optional(),
           errorCode: z.string().optional(),
           retryAfterSeconds: z.number().optional(),
+          errorMeta: z
+            .record(z.union([z.string(), z.number()]))
+            .optional()
+            .catch(undefined),
         })
         .passthrough()
         .parse(JSON.parse(raw));
@@ -1038,13 +1045,21 @@ export class BookOrbitClient {
           : parsed.message;
       errorCode = parsed.errorCode;
       retryAfterSeconds = parsed.retryAfterSeconds;
+      errorMeta = parsed.errorMeta;
     } catch {
       /* Non-JSON HTTP errors still retain status and path. */
     }
     if (errorCode) message += ` (${errorCode})`;
     if (retryAfterSeconds != null)
       message += `; retry after ${retryAfterSeconds} seconds`;
-    return new BookOrbitError(message, res.status, path, errorCode, retryAfterSeconds);
+    return new BookOrbitError(
+      message,
+      res.status,
+      path,
+      errorCode,
+      retryAfterSeconds,
+      errorMeta,
+    );
   }
 }
 
