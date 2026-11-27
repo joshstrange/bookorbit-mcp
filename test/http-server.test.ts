@@ -175,3 +175,63 @@ test("a 5 MiB body is 413", async (t) => {
   const body = await res.json();
   assert.equal(body.jsonrpc, "2.0");
 });
+
+test("a throw while building the per-request server is a 500, and the process keeps serving", async (t) => {
+  let builds = 0;
+  const server = createServer(
+    createMcpHttpHandler(() => {
+      builds++;
+      throw new Error("synthetic build failure");
+    }),
+  );
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    process.off("unhandledRejection", onUnhandled);
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  const { port } = server.address() as AddressInfo;
+  const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    signal: AbortSignal.timeout(2000),
+  });
+  assert.equal(res.status, 500);
+  assert.equal((await res.json()).error.code, -32603);
+  assert.equal(builds, 1);
+  const health = await fetch(`http://127.0.0.1:${port}/health`);
+  assert.equal(health.status, 200);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(unhandled, []);
+});
+
+test("a chunked body over 4 MiB is 413 and the connection is closed", async (t) => {
+  const { base } = await startHttp(t);
+  const chunk = new Uint8Array(1024 * 1024).fill(32);
+  let sent = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (sent++ < 5) controller.enqueue(chunk);
+      else controller.close();
+    },
+  });
+  const res = await fetch(`${base}/mcp`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body,
+    duplex: "half",
+  } as RequestInit);
+  assert.equal(res.status, 413);
+  assert.equal(res.headers.get("connection"), "close");
+  assert.equal((await res.json()).jsonrpc, "2.0");
+});

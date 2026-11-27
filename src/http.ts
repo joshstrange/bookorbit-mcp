@@ -22,7 +22,14 @@ function main(): void {
   const cache = new BookCache(config.cacheDir);
   const service = new BookService(client, cache);
 
-  const server = createServer(createMcpHttpHandler(() => buildServer(client, service)));
+  const handler = createMcpHttpHandler(() => buildServer(client, service));
+  const server = createServer((req, res) => {
+    handler(req, res).catch((err: unknown) => {
+      console.error(`MCP HTTP handler failed: ${(err as Error).message}`);
+      if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" });
+      res.end();
+    });
+  });
   server.on("error", (err) => {
     console.error(`Fatal: ${err.message}`);
     process.exit(1);

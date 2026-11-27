@@ -4,6 +4,8 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 
 /** Largest accepted POST /mcp body. */
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
+/** How long an oversized upload may keep streaming after its 413. */
+const DRAIN_AFTER_413_MS = 5_000;
 
 class BodyTooLargeError extends Error {}
 
@@ -48,6 +50,23 @@ function readBody(req: IncomingMessage, limit: number): Promise<string> {
   });
 }
 
+/** Resolve when `req` has been fully read, or after `ms`, whichever is first. */
+function drainFor(req: IncomingMessage, ms: number): Promise<void> {
+  if (req.readableEnded) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref();
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    req.once("end", done);
+    req.once("error", done);
+    req.once("close", done);
+    req.resume();
+  });
+}
+
 /**
  * Stateless MCP Streamable HTTP handler. Every POST /mcp gets a fresh server
  * from `build()` and its own transport, both closed with the response.
@@ -84,6 +103,12 @@ export function createMcpHttpHandler(
       parsed = JSON.parse(raw);
     } catch (error) {
       if (error instanceof BodyTooLargeError) {
+        // Answer once the upload has drained (so the client can read the 413),
+        // or after a deadline; then close the socket so an endless upload
+        // can't hold it open.
+        await drainFor(req, DRAIN_AFTER_413_MS);
+        res.setHeader("connection", "close");
+        res.on("finish", () => req.destroy());
         rpcError(res, 413, -32600, `Request body exceeds ${MAX_BODY_BYTES} bytes.`);
       } else if (error instanceof SyntaxError) {
         rpcError(res, 400, -32700, "Parse error: invalid JSON.");
@@ -93,16 +118,16 @@ export function createMcpHttpHandler(
       return;
     }
 
-    const server = build();
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-    });
-    res.on("close", () => {
-      void transport.close();
-      void server.close();
-    });
     try {
+      const server = build();
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      });
+      res.on("close", () => {
+        transport.close().catch(() => {});
+        server.close().catch(() => {});
+      });
       await server.connect(transport);
       await transport.handleRequest(req, res, parsed);
     } catch (error) {
