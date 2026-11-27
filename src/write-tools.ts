@@ -36,8 +36,10 @@ async function writeGuard(
   try {
     return await fn();
   } catch (error) {
+    // A failed login/refresh happens before the write is sent: nothing changed.
     const sent =
-      error instanceof BookOrbitError || error instanceof WriteNotConfirmedError;
+      (error instanceof BookOrbitError && !error.path.startsWith("/auth/")) ||
+      error instanceof WriteNotConfirmedError;
     const note = sent ? afterSend(error) : undefined;
     return fail(errorText(error) + (note ? `\n${note}` : ""));
   }

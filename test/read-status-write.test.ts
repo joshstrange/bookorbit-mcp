@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isRetryableRequest } from "../src/bookorbit-client.js";
+import { BookOrbitClient, isRetryableRequest } from "../src/bookorbit-client.js";
 import { json, recordingClient, tools } from "./helpers.js";
 
 const noContent = () => new Response(null, { status: 204 });
@@ -161,4 +161,24 @@ test("set_read_status is annotated as a destructive, idempotent, closed-world wr
   assert.match(description, /sessions/);
   assert.match(description, /not atomic/);
   assert.match(description, /50/);
+});
+
+test("a login failure before set_read_status is sent does not claim books may have changed", async () => {
+  const paths: string[] = [];
+  const client = new BookOrbitClient({
+    baseUrl: "https://bookorbit.invalid",
+    username: "synthetic-user",
+    password: "synthetic-password",
+    retryDelayMs: 0,
+    fetchImpl: (async (input: string | URL | Request) => {
+      paths.push(new URL(String(input)).pathname.replace("/api/v1", ""));
+      return json({ statusCode: 503, message: "Service Unavailable" }, 503);
+    }) as typeof fetch,
+  });
+  const { call } = tools(client);
+  const out = await call("set_read_status", { bookIds: [1], status: "read" });
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /\/auth\/login/);
+  assert.doesNotMatch(out.text, /may already have changed/);
+  assert.ok(!paths.includes(PATH), "the write must not be sent");
 });
