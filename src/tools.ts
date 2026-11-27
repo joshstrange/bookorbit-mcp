@@ -6,6 +6,7 @@ import { registerDiscoveryTools } from "./discovery-tools.js";
 import { registerBookRequestTools } from "./book-request-tools.js";
 import { registerServerInfoTools } from "./server-info-tools.js";
 import {
+  EXTERNAL_READ_ANNOTATIONS,
   READ_ONLY_ANNOTATIONS,
   guard,
   ok,
@@ -1092,7 +1093,7 @@ export function registerTools(
   server.registerTool(
     "search_author_metadata",
     {
-      annotations: READ_ONLY_ANNOTATIONS,
+      annotations: EXTERNAL_READ_ANNOTATIONS,
 
       title: "Search external author metadata",
       description:

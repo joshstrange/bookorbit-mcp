@@ -212,6 +212,25 @@ test("MCP transport advertises the complete tool surface and validates arguments
   assert.equal(requests.length, 0);
 });
 
+test("tools/list marks external-provider tools open-world and request_book non-idempotent", async (t) => {
+  const { client } = await setup(t);
+  const { tools } = await client.listTools();
+  const openWorld = new Set([
+    "search_requestable_books",
+    "search_author_metadata",
+    "request_book",
+  ]);
+  for (const tool of tools)
+    assert.equal(tool.annotations?.openWorldHint, openWorld.has(tool.name), tool.name);
+  const request = tools.find((tool) => tool.name === "request_book")!.annotations!;
+  assert.equal(request.destructiveHint, false);
+  assert.equal(request.idempotentHint, false);
+  for (const tool of tools.filter((candidate) => candidate.name !== "request_book")) {
+    assert.equal(tool.annotations?.readOnlyHint, true, tool.name);
+    assert.equal(tool.annotations?.destructiveHint, false, tool.name);
+  }
+});
+
 test("MCP query calls preserve nested rules and map pages exactly once", async (t) => {
   const { client, requests } = await setup(t);
   const filter = {

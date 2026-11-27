@@ -7,10 +7,18 @@ import type {
   RelatedBook,
 } from "./types.js";
 
+/** Reads that touch only the configured BookOrbit server. */
 export const READ_ONLY_ANNOTATIONS = {
   readOnlyHint: true,
   destructiveHint: false,
   idempotentHint: true,
+  openWorldHint: false,
+} as const;
+
+/** Reads that make BookOrbit query external metadata providers. */
+export const EXTERNAL_READ_ANNOTATIONS = {
+  ...READ_ONLY_ANNOTATIONS,
+  openWorldHint: true,
 } as const;
 
 /** True when any of a book's files is an EPUB. */

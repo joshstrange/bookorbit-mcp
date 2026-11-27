@@ -10,6 +10,7 @@
 - Actionable errors: known BookOrbit failures add a `Hint:` line to the tool error (App Attest codes, `API_KEY_READ_ONLY`, `API_KEY_ROUTE_FORBIDDEN`, `API_KEYS_DISABLED`, invalid keys, `Missing permission`, library access, `BOOK_MERGED` with its `targetBookId`, request destination codes, and 404s on an ID pointing to the matching discovery tool). `BookOrbitError` keeps `errorMeta`.
 - Added the read-only `get_server_info` tool: MCP name/version, configured auth mode, BookOrbit health (`/health`), version and features (`/app-info`), and the authenticated user (`/auth/me`), each part with its own error. Only whitelisted fields are returned. 43 tools.
 - Server `instructions` at `initialize` (about 500 characters): IDs come from discovery tools, the `get_book` → `list_chapters` → `get_chapter` read flow, and `request_book`/`WRITE:` tools need explicit user intent.
+- Tool annotations: `openWorldHint: true` on `search_requestable_books`, `search_author_metadata` and `request_book` (external metadata providers) and `false` on every other tool; `request_book` stays `destructiveHint: false`, `idempotentHint: false`.
 - New pass-through fields: author `gender`/`workCount`, book `providerIds`/`providerLinks`, series volume counts and `workCount`, attempt `rating`, session `sessionType`/`device`, annotation `starredAt`.
 
 ## 0.3.0 — 2026-10-02

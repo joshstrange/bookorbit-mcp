@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server for finding books, reading EPUB text, and inspecting your library and reading history in a self-hosted [BookOrbit](https://github.com/bookorbit/bookorbit) instance.
 
-MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **43 tools**: 42 read-only tools and one beta request-write tool, `request_book`. Read-only describes the operation: `query_books` and request-availability checks use safe POST queries.
+MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **43 tools**: 42 read-only tools and one beta request-write tool, `request_book`. Read-only describes the operation: `query_books` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent.
 
 ## How it works
 

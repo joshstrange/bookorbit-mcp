@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { BookOrbitClient } from "./bookorbit-client.js";
 import { searchRequestInputShape, requestBookInputShape } from "./book-request-schema.js";
-import { READ_ONLY_ANNOTATIONS, guard, ok } from "./tool-utils.js";
+import { EXTERNAL_READ_ANNOTATIONS, guard, ok } from "./tool-utils.js";
 
 /** The beta request flow: discover choices, then submit the explicitly selected provider record. */
 export function registerBookRequestTools(
@@ -12,7 +12,7 @@ export function registerBookRequestTools(
     "search_requestable_books",
     {
       title: "Search books to request",
-      annotations: READ_ONLY_ANNOTATIONS,
+      annotations: EXTERNAL_READ_ANNOTATIONS,
       description:
         "Search external metadata providers for an EPUB ebook request. Returns bounded choices with providerKey/providerId, edition metadata, ownership/request status, provider warnings and configured destination. Use the selected record's IDs with request_book. Search does not submit a request.",
       inputSchema: searchRequestInputShape,
