@@ -70,7 +70,7 @@ export function registerBookRequestTools(
       title: "Search books to request",
       annotations: EXTERNAL_READ_ANNOTATIONS,
       description:
-        "Search external metadata providers for an EPUB ebook request. Returns bounded choices with providerKey/providerId, edition metadata, ownership/request status, provider warnings and configured destination. Use the selected record's IDs with request_book. Search does not submit a request.",
+        "Search external metadata providers for an EPUB ebook request. Returns bounded choices with providerKey/providerId, edition metadata, ownership/request status, provider warnings and configured destination. Each result's cache is set when BookOrbit's metadata cache answered (stale: past its TTL, served because the provider failed) and cacheHits counts them; pass fresh to ask providers live. Use the selected record's IDs with request_book. Search does not submit a request.",
       inputSchema: searchRequestInputShape,
     },
     async (input) => guard(async () => ok(await client.searchRequestableBooks(input))),

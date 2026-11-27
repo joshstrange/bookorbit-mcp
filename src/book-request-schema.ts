@@ -22,6 +22,21 @@ export const searchRequestInputShape = {
     .optional()
     .describe(`Limit the search to these provider keys. ${PROVIDER_KEY_DESCRIPTION}`),
   limit: z.number().int().min(1).max(20).default(5),
+  fresh: z
+    .boolean()
+    .optional()
+    .describe(
+      "Ask every provider live instead of BookOrbit's saved metadata answers (cache=refresh); a failed provider may still fall back to the cache.",
+    ),
+  resultsPerProvider: z
+    .number()
+    .int()
+    .min(1)
+    .max(20)
+    .optional()
+    .describe(
+      "Candidates each provider returns (BookOrbit default 5). limit still caps the total; raise this with a single provider to get more than 5.",
+    ),
 };
 export const searchRequestInputSchema = z.object(searchRequestInputShape);
 export type SearchRequestInput = z.input<typeof searchRequestInputSchema>;
@@ -75,6 +90,12 @@ export const metadataCandidateSchema = z
     publishedYear: z.number().int().min(0).max(9999).nullish(),
     language: z.string().max(100).nullish(),
     coverUrl: z.string().nullish(),
+    /** Present when BookOrbit's metadata cache answered; `stale` means past TTL, served on provider failure. */
+    cache: z
+      .object({ fetchedAt: z.string(), stale: z.boolean() })
+      .passthrough()
+      .nullish()
+      .catch(undefined),
   })
   .refine(
     (candidate) => Boolean((candidate.displayTitle || candidate.title)?.trim()),

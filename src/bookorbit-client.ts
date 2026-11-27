@@ -427,6 +427,9 @@ export class BookOrbitClient {
     if (opts.author) params.set("author", opts.author);
     if (opts.isbn) params.set("isbn", opts.isbn);
     if (opts.providers) params.set("providers", opts.providers.join(","));
+    if (opts.fresh) params.set("cache", "refresh");
+    if (opts.resultsPerProvider != null)
+      params.set("resultsPerProvider", String(opts.resultsPerProvider));
     const response = await this.authFetch(`/metadata-fetch/stream?${params}`, {
       headers: { Accept: "text/event-stream" },
     });
@@ -473,6 +476,8 @@ export class BookOrbitClient {
       mediaKind: "ebook",
       preferredFormats: ["epub"],
       count: stream.candidates.length,
+      fresh: opts.fresh ?? false,
+      cacheHits: stream.candidates.filter((candidate) => candidate.cache).length,
       destination: defaults.ebook,
       warnings: stream.warnings,
       incomplete: stream.incomplete,
@@ -489,6 +494,9 @@ export class BookOrbitClient {
         isbn13: candidate.isbn13 ?? null,
         seriesName: candidate.seriesName ?? null,
         seriesIndex: candidate.seriesIndex ?? null,
+        cache: candidate.cache
+          ? { fetchedAt: candidate.cache.fetchedAt, stale: candidate.cache.stale }
+          : null,
         availability: availability[index],
       })),
     };
@@ -979,12 +987,13 @@ export class BookOrbitClient {
   /** Search external providers for author-metadata candidates (bio enrichment). */
   async searchAuthorMetadata(
     q: string,
-    opts?: { region?: string; limit?: number; providers?: string },
+    opts?: { region?: string; limit?: number; providers?: string; fresh?: boolean },
   ): Promise<unknown> {
     const params = new URLSearchParams({ q });
     if (opts?.region != null) params.set("region", opts.region);
     if (opts?.limit != null) params.set("limit", String(opts.limit));
     if (opts?.providers != null) params.set("providers", opts.providers);
+    if (opts?.fresh) params.set("cache", "refresh");
     return this.getJson<unknown>(`/authors/metadata/search?${params}`);
   }
 

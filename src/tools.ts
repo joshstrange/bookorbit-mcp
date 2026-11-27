@@ -1104,7 +1104,9 @@ export function registerTools(
       description:
         "Search external metadata providers for author-biography candidates by name. This is " +
         "EXTERNAL enrichment data (bios, images, provider ids) — NOT your library's authors " +
-        "(use search_books / list_authors for those). Useful for 'tell me about this author'.",
+        "(use search_books / list_authors for those). Useful for 'tell me about this author'. " +
+        "A candidate with cache came from BookOrbit's metadata cache (stale: past its TTL, " +
+        "served because the provider failed); cacheHits counts them; fresh asks providers live.",
       inputSchema: {
         q: z.string().min(1).describe("Author name to search for."),
         region: z.string().optional().describe("Optional region/locale hint."),
@@ -1119,16 +1121,26 @@ export function registerTools(
           .string()
           .optional()
           .describe("Optional comma-separated provider keys (default: all)."),
+        fresh: z
+          .boolean()
+          .optional()
+          .describe(
+            "Ask providers live instead of BookOrbit's saved metadata answers (cache=refresh).",
+          ),
       },
     },
-    async ({ q, region, limit, providers }) =>
+    async ({ q, region, limit, providers, fresh }) =>
       guard(async () => {
         const candidates = await client.searchAuthorMetadata(q, {
           region,
           limit,
           providers,
+          fresh,
         });
-        return ok({ q, candidates });
+        const cacheHits = Array.isArray(candidates)
+          ? candidates.filter((c) => (c as { cache?: unknown } | null)?.cache).length
+          : undefined;
+        return ok({ q, cacheHits, candidates });
       }),
   );
 

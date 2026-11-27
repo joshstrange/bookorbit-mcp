@@ -4,13 +4,23 @@ Audited against BookOrbit v3.2.0. This is the MCP's explicit write exception; EP
 
 ## Search and select
 
-`search_requestable_books(query, author?, isbn?, providers?, limit?)` returns `{query, mediaKind, preferredFormats, count, destination, results, warnings, incomplete, limitReached}`. Each choice contains `providerKey`, `providerId`, title/author/edition metadata, and `availability: {ownedBookId, existingRequestId, existingRequestStatus, alreadySubscribed}`. Use the provider identity, not a library book ID, in the second call.
+`search_requestable_books(query, author?, isbn?, providers?, limit?, fresh?, resultsPerProvider?)` returns `{query, mediaKind, preferredFormats, count, fresh, cacheHits, destination, results, warnings, incomplete, limitReached}`. Each choice contains `providerKey`, `providerId`, title/author/edition metadata, `cache` (`{fetchedAt, stale}` or null), and `availability: {ownedBookId, existingRequestId, existingRequestStatus, alreadySubscribed}`. Use the provider identity, not a library book ID, in the second call.
 
 The search performs:
 
 1. `GET /api/v1/book-requests/default-destinations`: verifies request access and reads the ebook destination default.
-2. `GET /api/v1/metadata-fetch/stream?title=...&mediaKind=ebook&author=...&isbn=...&providers=...`: consume SSE candidate and `provider-status` events. Search is bounded to 5 results by default, maximum 20, and 2 MiB of streamed data. Early completion cancels the stream; incomplete searches/provider failures are reported.
+2. `GET /api/v1/metadata-fetch/stream?title=...&mediaKind=ebook&author=...&isbn=...&providers=...&cache=refresh&resultsPerProvider=...`: consume SSE candidate and `provider-status` events. Search is bounded to 5 results by default, maximum 20, and 2 MiB of streamed data. Early completion cancels the stream; incomplete searches/provider failures are reported.
 3. Read-only `POST /api/v1/book-requests/availability` with `{items:[{title,author?,isbn13?,providerKey,providerId,mediaKind:"ebook"}]}`. No request is created by this POST.
+
+## Metadata cache
+
+Verified against the v3.10.0 [metadata search DTO](https://github.com/bookorbit/bookorbit/blob/v3.10.0/server/src/modules/metadata-fetch/dto/metadata-search.dto.ts) and [cache types](https://github.com/bookorbit/bookorbit/blob/v3.10.0/packages/types/src/metadata-cache.ts). Since v3.4 BookOrbit saves provider answers (feature flag `metadata-search-cache`).
+
+- `fresh: true` sends `cache=refresh`: every provider is asked live. A provider that fails may still be answered from the cache. `fresh` omitted or false sends nothing (`default`).
+- A candidate the cache answered carries `cache: { fetchedAt, stale }`; `stale: true` means it was past its TTL and served only because the provider failed. The MCP returns it per result (null for live answers) and counts them in `cacheHits`. A malformed marker is ignored rather than dropping the candidate.
+- `resultsPerProvider` (1–20; feature flag `metadata-search-results-per-provider`) sets how many candidates each provider returns; BookOrbit's default is 5. The MCP sends it only when given. `limit` still caps the total and stops reading the stream once reached, so this matters mainly with a single provider, where 5 would otherwise cap the results.
+
+`search_author_metadata(q, region?, limit?, providers?, fresh?)` sends the same `cache=refresh` to `GET /api/v1/authors/metadata/search` (its DTO accepts `cache` but not `resultsPerProvider`). Its candidates pass through with their `cache` markers, and the MCP adds `cacheHits`.
 
 ## Provider keys
 
