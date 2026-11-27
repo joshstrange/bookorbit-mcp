@@ -9,6 +9,12 @@ import {
   requestResultSchema,
   candidateTitle,
   requestPayload,
+  bookRequestItemSchema,
+  bookRequestPageSchema,
+  myBookRequestsInputSchema,
+  bookRequestViewCountsSchema,
+  type BookRequestItem,
+  type MyBookRequestsInput,
   type SearchRequestInput,
   type RequestBookInput,
 } from "./book-request-schema.js";
@@ -552,6 +558,48 @@ export class BookOrbitClient {
         "/book-requests",
       );
     return result.data;
+  }
+
+  /**
+   * A page of the user's own and subscribed requests (GET /book-requests). Pages
+   * are 1-based upstream too; the page size is BookOrbit's `limit`. Filters are
+   * whitelisted, so the admin-only `requesterUserId` is never sent.
+   */
+  async listMyBookRequests(opts: MyBookRequestsInput = {}): Promise<{
+    items: BookRequestItem[];
+    total: number;
+    page: number;
+    pageSize: number;
+  }> {
+    const { page, pageSize, ...filters } = myBookRequestsInputSchema.parse(opts);
+    const body = await this.getJson<z.infer<typeof bookRequestPageSchema>>(
+      `/book-requests${optionsQuery({
+        page,
+        limit: pageSize,
+        view: filters.view,
+        ...requestFilters(filters),
+        sortBy: filters.sortBy,
+        sortDir: filters.sortDir,
+      })}`,
+      bookRequestPageSchema,
+    );
+    return { items: body.items, total: body.total, page, pageSize };
+  }
+
+  /** How many of the user's requests each list view holds under the same filters. */
+  async getBookRequestViewCounts(
+    opts: Pick<MyBookRequestsInput, "q" | "status" | "mediaKind"> = {},
+  ): Promise<Record<string, number>> {
+    return this.getJson(
+      `/book-requests/view-counts${optionsQuery(requestFilters(opts))}`,
+      bookRequestViewCountsSchema,
+    );
+  }
+
+  /** One request the user made, follows, or may manage. */
+  async getBookRequest(id: number): Promise<BookRequestItem> {
+    assertRange(id, 1, Number.MAX_SAFE_INTEGER, "requestId");
+    return this.getJson(`/book-requests/${id}`, bookRequestItemSchema);
   }
 
   // --- discovery / browse (live, uncached) ---------------------------------
@@ -1282,6 +1330,11 @@ export class BookOrbitClient {
       errorMeta,
     );
   }
+}
+
+/** The request filters shared by the list and its view counts. */
+function requestFilters(opts: Pick<MyBookRequestsInput, "q" | "status" | "mediaKind">) {
+  return { q: opts.q, status: opts.status, mediaKind: opts.mediaKind };
 }
 
 function taxonomySegment(kind: TaxonomyKind): "genres" | "tags" {

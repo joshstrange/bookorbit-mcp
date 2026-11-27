@@ -49,6 +49,7 @@ const NOT_FOUND_HINTS: Array<[RegExp, string]> = [
     /^\/tags\/\d+/,
     "Use list_genres (kind tag) or get_book's tagRefs to find valid tag IDs.",
   ],
+  [/^\/book-requests\/\d+/, "Use list_my_book_requests to find your request IDs."],
   [/^\/reading-history\/\d+/, "Use get_reading_history to find valid attemptId values."],
 ];
 

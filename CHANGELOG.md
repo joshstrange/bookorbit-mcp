@@ -15,6 +15,7 @@
 - New pass-through fields: author `gender`/`workCount`, book `providerIds`/`providerLinks`, series volume counts and `workCount`, attempt `rating`, session `sessionType`/`device`, annotation `starredAt`.
 - Reading history (BookOrbit v3.6+): `get_reading_history` (finished reads, completed only by default, with outcome, year/quarter, search, book and sort filters; MCP pages translated to BookOrbit's offset/limit, default 25, maximum 100), `get_reading_history_summary` (totals, records, goal) and `get_reading_history_marks` (a read's highlight and journal preview). They replace the removed `get_reading_activity` where possible; linked editions count as one work. 46 tools.
 - Genres and tags (BookOrbit v3.9+): `list_genres(kind)` pages the `/genres` or `/tags` index (MCP pages translated to zero-based), `get_genre` adds the per-library counts and similar names, and `get_genre_books` uses the read-only `POST /genres|tags/{id}/books/query` with the `query_books` grammar. `get_book` returns `genreRefs`/`tagRefs` (cards carry names only). 49 tools.
+- Your book requests: `list_my_book_requests` (`GET /book-requests`, one-based pages with BookOrbit's `limit`, view/status/media/q filters and sorting, plus per-view counts from `/book-requests/view-counts`) and `get_book_request`. Statuses and reasons are validated as open strings; `requesterUserId` is never sent; the admin-only summary counts are not exposed. 51 tools.
 
 ## 0.3.0 — 2026-10-02
 

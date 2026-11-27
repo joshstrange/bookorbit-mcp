@@ -34,6 +34,23 @@ Response: `{requestId,title,authors,mediaKind,status,preferredFormats,subscribed
 
 The beta request DTO stores integer series indices. Fractional metadata labels are omitted from that field rather than silently truncated; title, ISBN and provider identity preserve the selection. Provider record lookup failures prevent creation. A lost/invalid submission response is reported as uncertain and never retried automatically; inspect BookOrbit Requests before retrying.
 
+## Follow up on your requests
+
+Verified against the v3.10.0 [request controller](https://github.com/bookorbit/bookorbit/blob/v3.10.0/server/src/modules/book-request/book-request.controller.ts), [list DTO](https://github.com/bookorbit/bookorbit/blob/v3.10.0/server/src/modules/book-request/dto/list-book-requests.dto.ts) and [request types](https://github.com/bookorbit/bookorbit/blob/v3.10.0/packages/types/src/book-request.ts). All three routes are GETs under the class-level `book_request_access` permission (403 `Missing permission: book_request_access` without it), so API keys may call them.
+
+`list_my_book_requests(view?, q?, status?, mediaKind?, sortBy?, sortDir?, page?, pageSize?)` calls, in parallel:
+
+1. `GET /api/v1/book-requests?page=&limit=&view=&q=&status=&mediaKind=&sortBy=&sortDir=`: the requests the user made **or subscribes to**. Pages are **one-based** upstream too; the MCP's `pageSize` (default 25, maximum 100) is sent as `limit` (upstream default 20). The response is `{ items, total }` with no page echo. `view` maps to statuses: `needs_action` = pending, approved, needs_review, failed; `in_progress` = searching, grabbed, downloading, importing; `finished` = available; `closed` = rejected, cancelled; `hidden` = only the rows the user dismissed. Every other view, and no view, excludes dismissed rows. Default order is `createdAt desc`.
+2. `GET /api/v1/book-requests/view-counts?q=&status=&mediaKind=`: `{ active, needs_action, in_progress, finished, closed, hidden, awaitingManualPick }`, grouped-row counts of the user's own requests under the same filters (page, sort and view are ignored). Returned as `viewCounts`.
+
+The MCP whitelists the query parameters it sends. **`requesterUserId` is never sent**: the user route rejects it with 400 and only the admin route accepts it. `includeDismissed`, `selfServe` and `groupPairs` are not exposed. `GET /book-requests/summary` is not used: for non-admins its `pending`, `active` and `allTotal` are always 0, and `mine`/`mineTotal` repeat the view counts.
+
+`get_book_request(requestId)` calls `GET /api/v1/book-requests/{id}`. 404 `Book request not found` (the hint points to `list_my_book_requests`); 403 `You cannot view this book request` unless the user is the requester, a subscriber, a permitted self-fulfiller or a manager.
+
+Each `BookRequestItem` is shaped to: `requestId`, `title`, `subtitle`, `authors`, `seriesName`, `seriesIndex` (a **number** in requests, unlike library series labels), `isbn10`, `isbn13`, `publishedYear`, `language`, `providerKey`, `providerId`, `mediaKind`, `status`, `statusReason`, `failureCode`, `preferredFormats`, `note`, `requesterUsername`, `subscriberCount`, `targetLibraryId`, `targetLibraryName`, `targetFolderId`, `targetBookId`, `matchedBookId`, `decidedAt`, `decisionNote`, `selfServe`, `dismissed`, `companionRequestId`, `download` (`{ status, progressPercent, errorMessage }` of the latest grab, or null), `createdAt` and `updatedAt`. Cover URLs, metadata sources, subscriber identities, decider names, failure metadata and release details are dropped.
+
+`status`, `statusReason`, `failureCode` and `mediaKind` are validated as **open strings**, so values added upstream parse instead of failing the call. For example, v3.10 holds an imported ebook for review as another edition (`edition_mismatch`) when its embedded ISBN differs and its year is at least 3 years earlier; the request moves to `needs_review`. The `status` input filter is the closed v3.10 enum: `pending`, `approved`, `rejected`, `cancelled`, `searching`, `grabbed`, `downloading`, `importing`, `needs_review`, `available`, `failed`.
+
 ## Permissions and verification
 
 Requests require `book_request_access`; server-side library, approval and request limits remain authoritative. Search and lookup can be checked live. Submission is tested against synthetic API fixtures through the actual MCP transport; live smoke scripts never create requests.

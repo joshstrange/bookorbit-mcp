@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server for finding books, reading EPUB text, and inspecting your library and reading history in a self-hosted [BookOrbit](https://github.com/bookorbit/bookorbit) instance.
 
-MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **49 tools**: 48 read-only tools and one beta request-write tool, `request_book`. Read-only describes the operation: `query_books` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent.
+MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **51 tools**: 50 read-only tools and one beta request-write tool, `request_book`. Read-only describes the operation: `query_books` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent.
 
 ## How it works
 
@@ -89,12 +89,14 @@ Annotations retain CFI/file locators, position status, and highlight timestamps.
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `search_requestable_books(query, author?, isbn?, providers?, limit?)`                        | Search configured external metadata providers for ebook choices. Returns provider IDs, edition metadata, ownership/request status, destination defaults, and incomplete/provider-warning flags. Default 5, maximum 20 results. |
 | `request_book(providerKey, providerId, language?, note?, targetLibraryId?, targetFolderId?)` | **Writes:** request the selected book or subscribe to its existing request. Looks up canonical metadata again and asks for EPUB, using the normal request queue and configured destination.                                    |
+| `list_my_book_requests(view?, q?, status?, mediaKind?, sortBy?, sortDir?, page?, pageSize?)` | Requests you made or subscribe to, with status, reason, destination, matched book and download status, plus per-view counts.                                                                                                   |
+| `get_book_request(requestId)`                                                                | One request by ID, to follow up after `request_book`.                                                                                                                                                                          |
 
 Choose a result from `search_requestable_books`, then pass its exact `providerKey` and `providerId` to `request_book`. Search never submits a request. The request tool requires BookOrbit's `book_request_access` permission and follows the account's normal approval/automation rules; configured automation can download/import approved requests. EPUB is a preferred format, not a guarantee of fulfilment.
 
 Language is unrestricted unless you provide `language`; the selected edition's language is not silently imposed. `targetLibraryId`/`targetFolderId` override the configured destination. Submission returns the request ID/status and whether you joined an existing request. If a submission response is lost, check BookOrbit Requests before retrying. The live smoke scripts exercise reads only; creation tests use a synthetic server.
 
-See [beta request API](docs/api/book-requests.md) for routes, permissions, and examples.
+Follow up with `list_my_book_requests` or `get_book_request`: statuses, `statusReason` and `failureCode` are passed through as strings, so new values such as v3.10's `edition_mismatch` review hold appear as-is. See [beta request API](docs/api/book-requests.md) for routes, permissions, and examples.
 
 ### Images
 

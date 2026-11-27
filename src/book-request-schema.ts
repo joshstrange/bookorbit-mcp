@@ -110,6 +110,92 @@ export const requestResultSchema = z.object({
   }),
   subscribed: z.boolean(),
 });
+/** Request list filters (GET /book-requests); `requesterUserId` is admin-only and never sent. */
+export const BOOK_REQUEST_STATUSES = [
+  "pending",
+  "approved",
+  "rejected",
+  "cancelled",
+  "searching",
+  "grabbed",
+  "downloading",
+  "importing",
+  "needs_review",
+  "available",
+  "failed",
+] as const;
+export const myBookRequestsInputShape = {
+  view: z
+    .enum(["needs_action", "in_progress", "finished", "closed", "hidden"])
+    .optional()
+    .describe(
+      "needs_action: pending, approved, needs_review, failed; in_progress: searching to importing; finished: available; closed: rejected, cancelled; hidden: requests you dismissed. Omitted: every request you have not dismissed.",
+    ),
+  q: z.string().trim().max(200).optional().describe("Title or author fragment."),
+  status: z.enum(BOOK_REQUEST_STATUSES).optional(),
+  mediaKind: z.enum(["ebook", "audiobook"]).optional(),
+  sortBy: z.enum(["createdAt", "title", "mediaKind", "requester", "status"]).optional(),
+  sortDir: z.enum(["asc", "desc"]).optional(),
+  page: z.number().int().positive().default(1),
+  pageSize: z.number().int().min(1).max(100).default(25),
+};
+export const myBookRequestsInputSchema = z.object(myBookRequestsInputShape);
+export type MyBookRequestsInput = z.input<typeof myBookRequestsInputSchema>;
+
+/** One request. Status, reason and media values stay open strings so new ones parse. */
+const nullableText = z.string().nullish();
+const nullableId = id.nullish();
+export const bookRequestItemSchema = z
+  .object({
+    id,
+    title: z.string(),
+    subtitle: nullableText,
+    authors: z.array(z.string()),
+    seriesName: nullableText,
+    seriesIndex: z.union([z.number(), z.string()]).nullish(),
+    isbn10: nullableText,
+    isbn13: nullableText,
+    publishedYear: z.number().nullish(),
+    language: nullableText,
+    providerKey: nullableText,
+    providerId: nullableText,
+    requesterUsername: nullableText,
+    mediaKind: z.string(),
+    status: z.string(),
+    statusReason: nullableText,
+    failureCode: nullableText,
+    preferredFormats: z.array(z.string()).nullish(),
+    note: nullableText,
+    targetLibraryId: nullableId,
+    targetLibraryName: nullableText,
+    targetFolderId: nullableId,
+    targetBookId: nullableId,
+    matchedBookId: nullableId,
+    decidedAt: nullableText,
+    decisionNote: nullableText,
+    selfServe: z.boolean().nullish(),
+    dismissed: z.boolean().nullish(),
+    companionRequestId: nullableId,
+    subscribers: z.array(z.unknown()).nullish(),
+    download: z
+      .object({
+        status: z.string(),
+        progressPercent: z.number().nullish(),
+        errorMessage: nullableText,
+      })
+      .passthrough()
+      .nullish(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  })
+  .passthrough();
+export type BookRequestItem = z.infer<typeof bookRequestItemSchema>;
+export const bookRequestPageSchema = z
+  .object({ items: z.array(bookRequestItemSchema), total: z.number().nonnegative() })
+  .passthrough();
+/** Grouped-row counts per list view, for the caller's own and subscribed requests. */
+export const bookRequestViewCountsSchema = z.record(z.number());
+
 export type CreateBookRequestPayload = {
   title: string;
   mediaKind: "ebook";
