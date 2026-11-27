@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { BookOrbitClient } from "./bookorbit-client.js";
-import type { ReadingHistoryItem } from "./api-schemas.js";
+import type { ReadingHistoryItem, ReadingProgressEntry } from "./api-schemas.js";
 import { pageInputShape, positiveId } from "./tool-inputs.js";
 import { READ_ONLY_ANNOTATIONS, guard, ok } from "./tool-utils.js";
 
@@ -49,7 +49,31 @@ function shapeRead(r: ReadingHistoryItem) {
   };
 }
 
-/** Reading-state reads added for BookOrbit v3.6+ (reading history). */
+/** One file's positions; drops unknown upstream extras. */
+function shapePosition(p: ReadingProgressEntry) {
+  return {
+    fileId: p.fileId,
+    percentage: p.percentage,
+    updatedAt: p.updatedAt,
+    text: { cfi: p.text.cfi, page: p.text.page, updatedAt: p.text.updatedAt },
+    narration: {
+      seconds: p.narration.seconds,
+      fragment: p.narration.fragment,
+      sectionIndex: p.narration.sectionIndex,
+      percentage: p.narration.percentage,
+      updatedAt: p.narration.updatedAt,
+    },
+    kobo: {
+      source: p.kobo.source,
+      type: p.kobo.type,
+      value: p.kobo.value,
+      contentPercent: p.kobo.contentPercent,
+    },
+    koreader: p.koreader,
+  };
+}
+
+/** Reading-state reads added for BookOrbit v3.6+ (reading history, grouped progress). */
 export function registerReadingStateTools(
   server: McpServer,
   client: BookOrbitClient,
@@ -125,6 +149,34 @@ export function registerReadingStateTools(
           highlights: marks.highlights,
           journalCount: marks.journalCount,
           journal: marks.journal,
+        });
+      }),
+  );
+
+  server.registerTool(
+    "list_reading_progress",
+    {
+      title: "List reading positions per file",
+      annotations: READ_ONLY_ANNOTATIONS,
+      description:
+        "Saved positions for every file of one book (bookId, including files never opened) or for one file (fileId); pass exactly one. Each file has percentage (0-100, the same scale as get_reading_progress), updatedAt, the text position (EPUB cfi or 1-based page), the narration position for read-along or narrated files (seconds, fragment, sectionIndex, percentage 0-100), the Kobo location (contentPercent 0-100) and the KOReader XPointer. sectionIndex is BookOrbit's spine index, not a list_chapters index. Files are paged locally (default 25, max 100).",
+      inputSchema: {
+        bookId: positiveId.optional().describe("Every file of this book."),
+        fileId: positiveId
+          .optional()
+          .describe("Just this file (a fileId from get_book)."),
+        ...pageInputShape,
+      },
+    },
+    async ({ bookId, fileId, page, pageSize }) =>
+      guard(async () => {
+        const { items } = await client.listReadingProgress({ bookId, fileId });
+        return ok({
+          ...(bookId != null ? { bookId } : { fileId }),
+          total: items.length,
+          page,
+          pageSize,
+          files: items.slice((page - 1) * pageSize, page * pageSize).map(shapePosition),
         });
       }),
   );

@@ -12,7 +12,7 @@ Library endpoints use `<BOOKORBIT_URL>/api/v1/...`. Configure the instance base 
 
 **Retries.** `isRetryableRequest` in `src/bookorbit-client.ts` is an explicit allowlist: `GET` routes outside `/auth/*`, and the read-only query POSTs `/books/query`, `/smart-scopes/{id}/books/query`, `/genres/{id}/books/query`, `/tags/{id}/books/query` (with or without `?libraryId=`), `/libraries/{id}/books/facets` and `/dashboard/widgets/batch`. Those are retried once, after 300 ms, on 502, 503, 504 or a network error; a timeout is retried only for a `GET`. Auth routes, `POST /book-requests/availability`, `POST /book-requests` and any write are never retried, so an uncertain write is never repeated.
 
-MCP pages are **one-based**. Upstream browse and `/books/query` pages are **zero-based**. Upstream annotations, book sessions, and reading attempts are **one-based**. Bookmarks return an upstream array; the MCP slices it locally. Pages below describe HTTP conventions and explicitly identify MCP shaping where they differ.
+MCP pages are **one-based**. Upstream browse, `/genres`/`/tags` and the `.../books/query` pages are **zero-based**. `/reading-history` uses **offset/limit**. Upstream annotations, book sessions, reading attempts and `/book-requests` are **one-based**. Bookmarks and `/reading-progress` return unpaged arrays; the MCP slices them locally. Pages below describe HTTP conventions and explicitly identify MCP shaping where they differ.
 
 All examples are synthetic placeholders. Nullable fields stay nullable, series indices are string labels, and author representations differ: detail objects provide IDs; search/cards provide display names.
 
@@ -40,7 +40,7 @@ All examples are synthetic placeholders. Nullable fields stay nullable, series i
 
 [Authors](authors.md), [collections](collections.md), [libraries](libraries.md), [metadata facets](metadata.md), [library statistics](statistics.md), [user statistics](user-statistics.md), [reader preferences](reader.md), [comic reader](cbz.md), and [OPDS](opds.md) retain useful endpoint descriptions. Only selected claims were rechecked in this v3.2.0 audit; detailed legacy examples on these pages are illustrative, not a complete verified response schema. Follow their pinned source links where present and verify any new consumed field against the target release before implementing it.
 
-The [project README](../../README.md) lists the **52 MCP tools**. HTTP routes documented here do not imply additional MCP functionality. EPUB text, local single-user operation, and library inspection plus beta ebook requests define this release's scope. Conversion, local non-EPUB parsing, new audiobook/PDF/comic content tools, administrative request workflows, podcasts (disabled upstream in v3.2), exports, RAG, administrative writes, and integration mutations are excluded.
+The [project README](../../README.md) lists the **53 MCP tools**. HTTP routes documented here do not imply additional MCP functionality. EPUB text, local single-user operation, and library inspection plus beta ebook requests define this release's scope. Conversion, local non-EPUB parsing, new audiobook/PDF/comic content tools, administrative request workflows, podcasts (disabled upstream in v3.2), exports, RAG, administrative writes, and integration mutations are excluded.
 
 ## Source discipline
 

@@ -642,3 +642,37 @@ export const libraryFacetsSchema = z
     formats: z.array(z.object({ format: z.string(), count: z.number() }).passthrough()),
   })
   .passthrough();
+
+/** GET /reading-progress (v3.6+): one entry per file; every percentage is 0-100. */
+const readingProgressEntrySchema = z
+  .object({
+    fileId: id,
+    percentage: z.number(),
+    updatedAt: nullableString,
+    text: z
+      .object({ cfi: nullableString, page: nullableNumber, updatedAt: nullableString })
+      .passthrough(),
+    narration: z
+      .object({
+        seconds: nullableNumber,
+        fragment: nullableString,
+        sectionIndex: nullableNumber,
+        percentage: nullableNumber,
+        updatedAt: nullableString,
+      })
+      .passthrough(),
+    kobo: z
+      .object({
+        source: nullableString,
+        type: nullableString,
+        value: nullableString,
+        contentPercent: nullableNumber,
+      })
+      .passthrough(),
+    koreader: nullableString,
+  })
+  .passthrough();
+export type ReadingProgressEntry = z.infer<typeof readingProgressEntrySchema>;
+export const readingProgressListSchema = z
+  .object({ items: z.array(readingProgressEntrySchema) })
+  .passthrough();

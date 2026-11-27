@@ -19,6 +19,7 @@
 - `request_book` accepts an optional `targetBookId` to file the EPUB into an existing book that has no ebook-kind file (for example audiobook-only), and returns `targetBookId` (null when BookOrbit dropped the target). `SUBMIT_TARGET_BOOK_HAS_MEDIUM` and `SUBMIT_TARGET_BOOK_NOT_FOUND` get hints. The write is still never retried.
 - Metadata cache (BookOrbit v3.4+): `fresh` on `search_requestable_books` and `search_author_metadata` sends `cache=refresh`; results report `cache` (`fetchedAt`, `stale`) when the cache answered, plus `cacheHits`. `search_requestable_books` also takes `resultsPerProvider` (1–20, BookOrbit default 5).
 - Added the read-only `get_library_facets` (BookOrbit v3.5+): `POST /libraries/{id}/books/facets` with an optional `query_books` `q`/`filter`, returning the matching `total`, `libraryTotal` and per-format book counts. The facets POST joins the retry allowlist. 52 tools.
+- Added the read-only `list_reading_progress` (BookOrbit v3.6+, `GET /reading-progress`): text, narration, Kobo and KOReader positions for every file of a book (unread files included) or for one file, with exactly one of `bookId`/`fileId`. Percentages are 0–100, the same scale as `get_reading_progress`; files are paged locally (default 25, maximum 100). 53 tools.
 
 ## 0.3.0 — 2026-10-02
 

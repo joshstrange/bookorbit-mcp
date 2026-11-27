@@ -775,6 +775,27 @@ export class BookOrbitClient {
     );
   }
 
+  /**
+   * Text, narration, Kobo and KOReader positions per file (GET /reading-progress):
+   * every file of a book, including unread ones, or a single file. Exactly one of
+   * bookId or fileId; BookOrbit answers both or neither with a 400.
+   */
+  async listReadingProgress(opts: {
+    bookId?: number;
+    fileId?: number;
+  }): Promise<z.infer<typeof schemas.readingProgressListSchema>> {
+    if ((opts.bookId == null) === (opts.fileId == null))
+      throw new Error("Pass exactly one of bookId or fileId");
+    if (opts.bookId != null)
+      assertRange(opts.bookId, 1, Number.MAX_SAFE_INTEGER, "bookId");
+    if (opts.fileId != null)
+      assertRange(opts.fileId, 1, Number.MAX_SAFE_INTEGER, "fileId");
+    return this.getJson(
+      `/reading-progress${optionsQuery({ bookId: opts.bookId, fileId: opts.fileId })}`,
+      schemas.readingProgressListSchema,
+    );
+  }
+
   /** Audiobook progress for one book (null when the book has no audio). */
   async getAudioProgress(bookId: number): Promise<unknown> {
     return this.getJson<unknown>(`/books/${bookId}/audio-progress`);

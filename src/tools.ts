@@ -728,8 +728,10 @@ export function registerTools(
 
       title: "Get reading progress",
       description:
-        "Get the user's reading progress for one book by bookId: per-file percentage and " +
-        "position (and audiobook progress when present). Use to answer 'where am I in this book'.",
+        "Get the user's reading progress for one book by bookId: per-file percentage (0-100) and " +
+        "position, for files with saved progress, and audiobook progress when present. Use to " +
+        "answer 'where am I in this book'; list_reading_progress adds narration and Kobo " +
+        "positions for every file.",
       inputSchema: {
         bookId: z.number().int().describe("The book's id (from search_books)."),
       },

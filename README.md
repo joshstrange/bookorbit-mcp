@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server for finding books, reading EPUB text, and inspecting your library and reading history in a self-hosted [BookOrbit](https://github.com/bookorbit/bookorbit) instance.
 
-MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **52 tools**: 51 read-only tools and one beta request-write tool, `request_book`. Read-only describes the operation: `query_books`, `get_genre_books`, `get_library_facets` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent.
+MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **53 tools**: 52 read-only tools and one beta request-write tool, `request_book`. Read-only describes the operation: `query_books`, `get_genre_books`, `get_library_facets` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent.
 
 ## How it works
 
@@ -18,7 +18,7 @@ The three text tools accept `fileId`. When omitted, the server selects a primary
 
 ## Tools
 
-All tool parameters marked `?` are optional. MCP page numbers start at **1**. Browse requests translate this to BookOrbit's zero-based pages; annotations, sessions, and reading attempts keep their upstream one-based pages. New paginated tools default to 25 results with a maximum of 100.
+All tool parameters marked `?` are optional. MCP page numbers start at **1**. Browse, genre/tag and query requests translate this to BookOrbit's zero-based pages; reading history translates it to offset/limit; annotations, sessions, reading attempts and book requests keep their upstream one-based pages; bookmarks and grouped progress are paged locally. New paginated tools default to 25 results with a maximum of 100.
 
 Tool errors keep BookOrbit's status, path and message. Known failures add a one-line `Hint:` with the fix: App Attest routes, API key limits (`API_KEY_READ_ONLY`, `API_KEY_ROUTE_FORBIDDEN`, `API_KEYS_DISABLED`, invalid keys), missing permissions and library access, merged books (with the surviving `bookId`), request destination and `targetBookId` refusals, and 404s on an ID (which discovery tool lists valid IDs).
 
@@ -56,22 +56,23 @@ Tool errors keep BookOrbit's status, path and message. Known failures add a one-
 
 ### Reading state and statistics
 
-| Tool                                                                                         | What it does                                                                                    |
-| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `get_reading_progress(bookId)`                                                               | Per-file reading and available audiobook progress.                                              |
-| `list_currently_reading()`                                                                   | Current books with file IDs/formats and resume modes.                                           |
-| `get_reading_sessions(bookId, page?, pageSize?, …)`                                          | Session history and stats with date, format, and sort options.                                  |
-| `get_bookmarks(bookId, page?, pageSize?)`                                                    | Saved locations; locally paginates the upstream bookmark array.                                 |
-| `get_reading_attempts(bookId, page?, pageSize?)`                                             | Server-paginated reading/rereading attempts and outcomes.                                       |
-| `get_reading_history(page?, pageSize?, year?, quarter?, outcomes?, search?, bookId?, sort?)` | Finished reads across the library (completed only by default), with per-month counts on page 1. |
-| `get_reading_history_summary(year?, quarter?)`                                               | Totals, records, outcomes, formats, sources and goal for a year, quarter or all time.           |
-| `get_reading_history_marks(attemptId)`                                                       | A read's highlight and journal preview (at most 3 and 2) with total counts.                     |
-| `get_library_stats()` / `get_reading_stats()`                                                | Library and personal reading totals.                                                            |
-| `get_library_statistic(kind, libraryIds?)`                                                   | A library distribution, timeline, top-N chart, or metadata gauge.                               |
-| `get_reading_statistic(kind, days?, …)`                                                      | Personal reading charts with per-kind options.                                                  |
-| `get_dashboard_widget(kind)`                                                                 | Headline widgets such as streak, goal and projection. Use `list_annotations` for highlights.    |
+| Tool                                                                                         | What it does                                                                                                           |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `get_reading_progress(bookId)`                                                               | Per-file reading progress (percentage 0–100) for files with saved progress, and available audiobook progress.          |
+| `list_reading_progress(bookId? \| fileId?, page?, pageSize?)`                                | Text, narration, Kobo and KOReader positions for every file of a book (or one file), percentages 0–100; paged locally. |
+| `list_currently_reading()`                                                                   | Current books with file IDs/formats and resume modes.                                                                  |
+| `get_reading_sessions(bookId, page?, pageSize?, …)`                                          | Session history and stats with date, format, and sort options.                                                         |
+| `get_bookmarks(bookId, page?, pageSize?)`                                                    | Saved locations; locally paginates the upstream bookmark array.                                                        |
+| `get_reading_attempts(bookId, page?, pageSize?)`                                             | Server-paginated reading/rereading attempts and outcomes.                                                              |
+| `get_reading_history(page?, pageSize?, year?, quarter?, outcomes?, search?, bookId?, sort?)` | Finished reads across the library (completed only by default), with per-month counts on page 1.                        |
+| `get_reading_history_summary(year?, quarter?)`                                               | Totals, records, outcomes, formats, sources and goal for a year, quarter or all time.                                  |
+| `get_reading_history_marks(attemptId)`                                                       | A read's highlight and journal preview (at most 3 and 2) with total counts.                                            |
+| `get_library_stats()` / `get_reading_stats()`                                                | Library and personal reading totals.                                                                                   |
+| `get_library_statistic(kind, libraryIds?)`                                                   | A library distribution, timeline, top-N chart, or metadata gauge.                                                      |
+| `get_reading_statistic(kind, days?, …)`                                                      | Personal reading charts with per-kind options.                                                                         |
+| `get_dashboard_widget(kind)`                                                                 | Headline widgets such as streak, goal and projection. Use `list_annotations` for highlights.                           |
 
-See [attempts](docs/api/reading-attempts.md) and [reading history](docs/api/reading-history.md) for exact contracts. Reading history pages are translated to BookOrbit's offset/limit, and since BookOrbit v3.10 linked editions count as one work (finishing a second edition is a reread). Since BookOrbit v3.7 the reading-activity routes accept only App-Attested iOS/Android requests, so the removed `get_reading_activity` has no direct replacement; the reading-history tools replace it where possible ([reading activity](docs/api/reading-activity.md)). The dashboard widgets with the same guard are fetched through the unguarded widget batch instead ([dashboard](docs/api/dashboard.md)).
+See [attempts](docs/api/reading-attempts.md), [reading history](docs/api/reading-history.md) and [grouped progress](docs/api/reading-progress.md) for exact contracts. Reading history pages are translated to BookOrbit's offset/limit, and since BookOrbit v3.10 linked editions count as one work (finishing a second edition is a reread). Since BookOrbit v3.7 the reading-activity routes accept only App-Attested iOS/Android requests, so the removed `get_reading_activity` has no direct replacement; the reading-history tools replace it where possible ([reading activity](docs/api/reading-activity.md)). The dashboard widgets with the same guard are fetched through the unguarded widget batch instead ([dashboard](docs/api/dashboard.md)).
 
 ### Highlights and notes
 
