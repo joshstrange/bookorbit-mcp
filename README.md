@@ -164,6 +164,8 @@ Password authentication uses BookOrbit's **native-client** login with device lab
 
 Reads are retried **once**, after 300 ms, on a 502/503/504 or a network error: every `GET` except `/auth/*`, plus the read-only query POSTs (`/books/query`, `/smart-scopes/{id}/books/query`, `/genres|tags/{id}/books/query`, `/libraries/{id}/books/facets`, `/dashboard/widgets/batch`). A timed-out `GET` is retried; a timed-out POST is not. Login, refresh, `/auth/me`, request availability, `POST /book-requests`, `POST /books/bulk-set-status`, `POST /books/bulk-set-rating`, the collection writes and every other write are never retried. Each attempt has its own 30-second timeout.
 
+Redirects are never followed, so credentials only go to `BOOKORBIT_URL`: a redirect (for example `http://` to `https://`, or a missing path prefix) fails with "BookOrbit redirected …; set BOOKORBIT_URL to the final https URL". Response bodies are size-limited while they are read: **16 MiB** for JSON and other API responses, **32 MiB** for one EPUB spine file or a cover/author image. A larger response fails with an error naming the limit and is not retried.
+
 ## Install and use
 
 ```bash

@@ -197,7 +197,21 @@ export interface ClientConfig {
   retryDelayMs?: number;
   /** How long a rejected password login (401/403/429) is not retried; default 60 s. */
   loginCooldownMs?: number;
+  /** Injectable for tests; defaults to `RESPONSE_LIMITS`. */
+  responseLimits?: Partial<ResponseLimits>;
 }
+
+/** Maximum bytes read from one BookOrbit response. */
+export interface ResponseLimits {
+  /** JSON (and every other API response). */
+  json: number;
+  /** EPUB spine files and cover/author images. */
+  resource: number;
+}
+export const RESPONSE_LIMITS: Readonly<ResponseLimits> = Object.freeze({
+  json: 16 * 1024 * 1024,
+  resource: 32 * 1024 * 1024,
+});
 
 /** Delay before the single retry of a read. */
 export const RETRY_DELAY_MS = 300;
@@ -280,6 +294,72 @@ export class WriteNotConfirmedError extends Error {
   }
 }
 
+/** A response larger than the client reads; the rest of the body is discarded. */
+export class ResponseTooLargeError extends Error {
+  constructor(
+    readonly path: string,
+    readonly limitBytes: number,
+  ) {
+    super(
+      `BookOrbit response from ${path} is larger than the ${limitBytes}-byte limit (${formatMiB(limitBytes)}); it was not read further.`,
+    );
+    this.name = "ResponseTooLargeError";
+  }
+}
+
+/** BookOrbit (or a proxy in front of it) answered with a redirect, which is never followed. */
+export class UpstreamRedirectError extends Error {
+  constructor(readonly path: string) {
+    super(
+      `BookOrbit redirected ${path}; set BOOKORBIT_URL to the final https URL. Redirects are not followed, so credentials are only sent to the configured address.`,
+    );
+    this.name = "UpstreamRedirectError";
+  }
+}
+
+function formatMiB(bytes: number): string {
+  return `${Math.round((bytes / 1024 / 1024) * 10) / 10} MiB`;
+}
+
+/** Node's fetch reports `redirect: "error"` as a TypeError whose cause names the redirect. */
+function isRedirectFailure(error: unknown): boolean {
+  const cause = (error as { cause?: { message?: unknown } })?.cause;
+  return (
+    error instanceof TypeError &&
+    typeof cause?.message === "string" &&
+    /redirect/i.test(cause.message)
+  );
+}
+
+/**
+ * Stream the body through a byte counter, so an oversized response fails
+ * while it is read (Content-Length is checked too, but may be absent or wrong).
+ * Streaming responses such as the metadata SSE stream stay incremental.
+ */
+function limitBody(res: Response, path: string, maxBytes: number): Response {
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    void res.body?.cancel().catch(() => undefined);
+    throw new ResponseTooLargeError(path, maxBytes);
+  }
+  if (!res.body) return res;
+  let bytes = 0;
+  const counted = res.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        bytes += chunk.byteLength;
+        if (bytes > maxBytes) controller.error(new ResponseTooLargeError(path, maxBytes));
+        else controller.enqueue(chunk);
+      },
+    }),
+  );
+  return new Response(counted, {
+    status: res.status,
+    statusText: res.statusText,
+    headers: res.headers,
+  });
+}
+
 /** Encode an internal EPUB path, preserving "/" separators. */
 function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
@@ -288,6 +368,7 @@ function encodePath(path: string): string {
 export class BookOrbitClient {
   private readonly apiBase: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly limits: ResponseLimits;
   private accessToken: string | null;
   private refreshToken: string | null = null;
   private accessTokenExpiresAt = 0;
@@ -313,6 +394,7 @@ export class BookOrbitClient {
     this.normalizedBaseUrl = url.toString().replace(/\/+$/, "");
     this.apiBase = `${this.normalizedBaseUrl}/api/v1`;
     this.fetchImpl = config.fetchImpl ?? fetch;
+    this.limits = { ...RESPONSE_LIMITS, ...config.responseLimits };
     this.accessToken = config.apiKey ?? config.token ?? null;
   }
 
@@ -361,6 +443,8 @@ export class BookOrbitClient {
   ): Promise<string> {
     const res = await this.authFetch(
       `/epub/${bookId}/file/${encodePath(internalPath)}${fileQuery(fileId)}`,
+      {},
+      this.limits.resource,
     );
     return res.text();
   }
@@ -1217,7 +1301,7 @@ export class BookOrbitClient {
 
   /** Fetch a raw image (cover/thumbnail) as bytes plus its content type. */
   async getImage(path: string): Promise<{ data: Buffer; contentType: string }> {
-    const res = await this.authFetch(path);
+    const res = await this.authFetch(path, {}, this.limits.resource);
     return {
       data: Buffer.from(await res.arrayBuffer()),
       contentType: res.headers.get("content-type") ?? "application/octet-stream",
@@ -1306,7 +1390,7 @@ export class BookOrbitClient {
 
   /** Public GET /health, sent without credentials; a network failure throws. */
   async getHealth(): Promise<{ status: "up" } | { status: "down"; httpStatus: number }> {
-    const res = await this.fetchImpl(`${this.apiBase}/health`, {
+    const res = await this.upstreamFetch("/health", {
       signal: AbortSignal.timeout(30_000),
     });
     const body = (await res.json().catch(() => null)) as { status?: unknown } | null;
@@ -1397,13 +1481,17 @@ export class BookOrbitClient {
     return this.authInFlight;
   }
 
-  private async authFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  private async authFetch(
+    path: string,
+    init: RequestInit = {},
+    maxBytes = this.limits.json,
+  ): Promise<Response> {
     await this.ensureAuthentication().catch(markAuthFailure);
     const token = this.accessToken;
-    let res = await this.send(path, init);
+    let res = await this.send(path, init, maxBytes);
     if (res.status === 401 && this.canReauthenticate) {
       await this.authenticate(token).catch(markAuthFailure);
-      res = await this.send(path, init);
+      res = await this.send(path, init, maxBytes);
     }
     if (!res.ok) {
       const error = await this.extractError(res, path);
@@ -1467,11 +1555,15 @@ export class BookOrbitClient {
    * One request, retried once after a short delay on 502/503/504 or a network
    * error when `isRetryableRequest` allows it. Each attempt has its own timeout.
    */
-  private async send(path: string, init: RequestInit): Promise<Response> {
+  private async send(
+    path: string,
+    init: RequestInit,
+    maxBytes: number,
+  ): Promise<Response> {
     const method = (init.method ?? "GET").toUpperCase();
-    if (!isRetryableRequest(method, path)) return this.rawFetch(path, init);
+    if (!isRetryableRequest(method, path)) return this.rawFetch(path, init, maxBytes);
     try {
-      const res = await this.rawFetch(path, init);
+      const res = await this.rawFetch(path, init, maxBytes);
       if (!RETRY_STATUSES.has(res.status)) return res;
       await res.body?.cancel().catch(() => undefined);
     } catch (error) {
@@ -1480,21 +1572,49 @@ export class BookOrbitClient {
     await new Promise((resolve) =>
       setTimeout(resolve, this.config.retryDelayMs ?? RETRY_DELAY_MS),
     );
-    return this.rawFetch(path, init);
+    return this.rawFetch(path, init, maxBytes);
   }
 
-  private rawFetch(path: string, init: RequestInit): Promise<Response> {
+  private rawFetch(path: string, init: RequestInit, maxBytes: number): Promise<Response> {
     const headers = new Headers(init.headers);
     if (this.accessToken) headers.set("Authorization", `Bearer ${this.accessToken}`);
-    return this.fetchImpl(`${this.apiBase}${path}`, {
-      ...init,
-      headers,
-      signal: AbortSignal.timeout(30_000),
-    });
+    return this.upstreamFetch(
+      path,
+      { ...init, headers, signal: AbortSignal.timeout(30_000) },
+      maxBytes,
+    );
+  }
+
+  /**
+   * Every request to BookOrbit goes through here: redirects are refused (so a
+   * bearer token or password never follows a Location header) and the body
+   * is size-limited while it is read.
+   */
+  private async upstreamFetch(
+    path: string,
+    init: RequestInit,
+    maxBytes = this.limits.json,
+  ): Promise<Response> {
+    const route = path.split("?")[0];
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.apiBase}${path}`, {
+        ...init,
+        redirect: "error",
+      });
+    } catch (error) {
+      if (isRedirectFailure(error)) throw new UpstreamRedirectError(route);
+      throw error;
+    }
+    if (res.status >= 300 && res.status < 400 && res.status !== 304) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new UpstreamRedirectError(route);
+    }
+    return limitBody(res, route, maxBytes);
   }
 
   private async authRequest(path: string, body: unknown): Promise<void> {
-    const res = await this.fetchImpl(`${this.apiBase}${path}`, {
+    const res = await this.upstreamFetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -1506,7 +1626,7 @@ export class BookOrbitClient {
         throw this.loginDisabledError(error);
       }
       if (path === "/auth/login" && res.status === 403) {
-        const options = await this.fetchImpl(`${this.apiBase}/auth/login-options`, {
+        const options = await this.upstreamFetch("/auth/login-options", {
           signal: AbortSignal.timeout(30_000),
         });
         if (options.ok) {
