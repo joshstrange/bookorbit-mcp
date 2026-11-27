@@ -127,7 +127,7 @@ export function registerBookRequestTools(
         openWorldHint: true,
       },
       description:
-        "WRITE: Create or join a BookOrbit request for the EPUB ebook selected by the user. Pass exact providerKey/providerId from search_requestable_books; metadata is looked up again before submission. Uses the normal request queue and server permissions/default destination; configured automation may download/import it. Optional language, note and destination overrides are supported. No admin approval, self-fulfilment or manual release-grab action is performed.",
+        "WRITE: Create or join a BookOrbit request for the EPUB ebook selected by the user. Pass exact providerKey/providerId from search_requestable_books; metadata is looked up again before submission. Uses the normal request queue and server permissions/default destination; configured automation may download/import it. Optional language, note and destination overrides are supported. Optional targetBookId files the EPUB into an existing library book, but only one that has NO ebook-kind file (e.g. audiobook-only); a book with any ebook file is refused (400 SUBMIT_TARGET_BOOK_HAS_MEDIUM). When the target joins, its library and folder replace targetLibraryId/targetFolderId; when the target library is loose-file or does not accept ebook formats, BookOrbit drops the target (targetBookId comes back null), and since v3.10 a file the target library refuses at import goes to the default destination instead. Never retried automatically. No admin approval, self-fulfilment or manual release-grab action is performed.",
       inputSchema: requestBookInputShape,
     },
     async (input) =>
@@ -146,6 +146,7 @@ export function registerBookRequestTools(
           targetLibraryName: request.targetLibraryName,
           targetFolderId: request.targetFolderId,
           matchedBookId: request.matchedBookId,
+          targetBookId: request.targetBookId ?? null,
           statusReason: request.statusReason,
           createdAt: request.createdAt,
           updatedAt: request.updatedAt,

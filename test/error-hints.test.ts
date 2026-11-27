@@ -31,6 +31,8 @@ test("known BookOrbit error codes get a one-line remediation hint", async () => 
     [403, "API_KEY_READ_ONLY", /read-only.*write/],
     [401, "API_KEYS_DISABLED", /turned off.*admin/],
     [400, "SUBMIT_DESTINATION_REQUIRED", /targetLibraryId.*list_libraries/],
+    [400, "SUBMIT_TARGET_BOOK_HAS_MEDIUM", /already has an ebook.*omit targetBookId/],
+    [400, "SUBMIT_TARGET_BOOK_NOT_FOUND", /targetBookId.*get_book/],
   ];
   for (const [status, code, expected] of cases) {
     const hint = await hintOf(

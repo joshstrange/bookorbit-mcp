@@ -534,3 +534,74 @@ test("provider IDs longer than the request DTO allows are skipped, not sent to a
   const availability = calls.find((call) => call.path === "/book-requests/availability")!;
   assert.equal((availability.body as { items: unknown[] }).items.length, 1);
 });
+
+test("targetBookId joins the request to an existing book and is reported back", async (t) => {
+  const { client, calls } = await setup(t, (path) =>
+    path === "/book-requests"
+      ? json(
+          {
+            ...result,
+            request: { ...result.request, targetBookId: 555, targetFolderId: 9 },
+          },
+          201,
+        )
+      : undefined,
+  );
+  const out = data(
+    await client.callTool({
+      name: "request_book",
+      arguments: { providerKey: "openLibrary", providerId: "OL123W", targetBookId: 555 },
+    }),
+  );
+  assert.equal(out.targetBookId, 555);
+  const body = calls.find((call) => call.path === "/book-requests")!.body as Record<
+    string,
+    unknown
+  >;
+  assert.equal(body.targetBookId, 555);
+  assert.equal(body.mediaKind, "ebook");
+  const plain = data(
+    await (
+      await setup(t)
+    ).client.callTool({
+      name: "request_book",
+      arguments: { providerKey: "openLibrary", providerId: "OL123W" },
+    }),
+  );
+  assert.equal(plain.targetBookId, null);
+  const { tools } = await client.listTools();
+  const description = tools.find((tool) => tool.name === "request_book")!.description!;
+  assert.match(description, /targetBookId/);
+  assert.match(description, /no ebook/i);
+  assert.match(description, /default destination/);
+  const invalid = await client.callTool({
+    name: "request_book",
+    arguments: { providerKey: "openLibrary", providerId: "OL123W", targetBookId: 0 },
+  });
+  assert.equal(invalid.isError, true);
+});
+
+test("a target book that already has an ebook is refused once, with a hint", async (t) => {
+  const { client, calls } = await setup(t, (path) =>
+    path === "/book-requests"
+      ? json(
+          {
+            statusCode: 400,
+            message: "That book already has a ebook",
+            errorCode: "SUBMIT_TARGET_BOOK_HAS_MEDIUM",
+            errorMeta: { mediaKind: "ebook" },
+          },
+          400,
+        )
+      : undefined,
+  );
+  const out = await client.callTool({
+    name: "request_book",
+    arguments: { providerKey: "openLibrary", providerId: "OL123W", targetBookId: 555 },
+  });
+  assert.equal(out.isError, true);
+  const text = (out.content as Array<{ text: string }>)[0].text;
+  assert.match(text, /SUBMIT_TARGET_BOOK_HAS_MEDIUM/);
+  assert.match(text, /Hint: .*targetBookId/);
+  assert.equal(calls.filter((call) => call.path === "/book-requests").length, 1);
+});

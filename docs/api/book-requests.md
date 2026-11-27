@@ -22,7 +22,7 @@ The MCP accepts this syntax in `providers`, in candidate and `provider-status` e
 
 ## Submit the selected record
 
-`request_book(providerKey, providerId, language?, note?, targetLibraryId?, targetFolderId?)` rehydrates the choice with `GET /api/v1/metadata-fetch/lookup?provider=...&id=...`, checks its provider identity, and submits canonical metadata through `POST /api/v1/book-requests`.
+`request_book(providerKey, providerId, language?, note?, targetLibraryId?, targetFolderId?, targetBookId?)` rehydrates the choice with `GET /api/v1/metadata-fetch/lookup?provider=...&id=...`, checks its provider identity, and submits canonical metadata through `POST /api/v1/book-requests`.
 
 Search metadata for up to 100 provider identities is kept in memory for 15 minutes. Fresh detail values take precedence; selected search values fill omitted fields, such as Open Library work lookups omitting authors and ISBNs. Request/ownership state is never cached. After a server restart or expired/evicted selection, a sparse lookup requires another search before submission to retain those fields.
 
@@ -30,7 +30,20 @@ The submission sends `mediaKind:"ebook"` and `preferredFormats:["epub"]`. The au
 
 Optional `language` is the requested language; omitted means unrestricted, matching BookOrbit's request form. Note length is at most 2,000 characters. Destination IDs are positive integers; omitted IDs use the configured destination. The server may require a library when an auto-approved account has no configured default. A configured EPUB preference does not guarantee an available release or a successful import.
 
-Response: `{requestId,title,authors,mediaKind,status,preferredFormats,subscribed,targetLibraryId,targetLibraryName,targetFolderId,matchedBookId,statusReason,createdAt,updatedAt}`. `subscribed:true` means BookOrbit folded the submission into an existing request. Subscriber identities and download details are omitted.
+### `targetBookId`
+
+Optional positive integer: the library book the arriving EPUB should join, for a format that book does not have yet (the DTO field has existed since v3.9; `/app-info` advertises it as `book-request-pairs`). BookOrbit checks it before writing anything:
+
+| Condition                                                        | Result                                                                                                   |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Missing, not present, or in a library the requester cannot reach | 400 `SUBMIT_TARGET_BOOK_NOT_FOUND` `That book is not in a library you can reach`                         |
+| The book already has **any** ebook-kind file                     | 400 `SUBMIT_TARGET_BOOK_HAS_MEDIUM` `That book already has a ebook`, `errorMeta: { mediaKind: "ebook" }` |
+
+The ebook kind is judged by format and covers `epub`, `kepub`, `mobi`, `azw3`, `azw`, `fb2`, `pdf`, `djvu` and the comic formats `cbz`, `cbr`, `cb7`, `cbx`. So `targetBookId` cannot add an EPUB to a book that has only a MOBI, PDF or CBZ; it is useful for **audiobook-only** books. The MCP adds a hint for both codes and, as for every submission, never retries.
+
+When the target's library is `book_per_folder` and, since v3.10, accepts an ebook format (an empty `allowedFormats` accepts everything), the request joins it: the target's library and folder **replace** any `targetLibraryId`/`targetFolderId` sent, and the response carries `targetBookId`. Otherwise BookOrbit silently drops the target, routes the request normally into a new book, and returns `targetBookId: null`. A submission folded into an existing live request attaches the target only if that request has the same destination library and no target yet. At import time (v3.10), if the target library refuses the downloaded file's format, the file goes to the instance default destination for ebooks when that is a different library with a folder that accepts it.
+
+Response: `{requestId,title,authors,mediaKind,status,preferredFormats,subscribed,targetLibraryId,targetLibraryName,targetFolderId,matchedBookId,targetBookId,statusReason,createdAt,updatedAt}`. `subscribed:true` means BookOrbit folded the submission into an existing request. Subscriber identities and download details are omitted.
 
 The beta request DTO stores integer series indices. Fractional metadata labels are omitted from that field rather than silently truncated; title, ISBN and provider identity preserve the selection. Provider record lookup failures prevent creation. A lost/invalid submission response is reported as uncertain and never retried automatically; inspect BookOrbit Requests before retrying.
 

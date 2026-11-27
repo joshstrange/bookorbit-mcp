@@ -16,6 +16,10 @@ const CODE_HINTS: Record<string, string> = {
     "Pass targetLibraryId (a library from list_libraries) because the request has no default destination.",
   SUBMIT_LIBRARY_FORBIDDEN:
     "Pass a targetLibraryId you can reach; list_libraries shows the accessible libraries.",
+  SUBMIT_TARGET_BOOK_HAS_MEDIUM:
+    "That book already has an ebook file (any EPUB, MOBI, AZW, FB2, PDF, DjVu or comic counts), so targetBookId cannot add one; omit targetBookId to request a separate book.",
+  SUBMIT_TARGET_BOOK_NOT_FOUND:
+    "targetBookId must be a present book in a library you can reach; check it with get_book, or omit it.",
   SUBMIT_DEFAULT_LIBRARY_UNREACHABLE:
     "The default destination is not reachable for this account; pass targetLibraryId from list_libraries.",
 };

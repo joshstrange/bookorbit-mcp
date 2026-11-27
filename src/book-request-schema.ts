@@ -51,6 +51,11 @@ export const requestBookInputShape = {
       "Optional destination override; omit to use BookOrbit's configured destination.",
     ),
   targetFolderId: id.optional(),
+  targetBookId: id
+    .optional()
+    .describe(
+      "Optional library bookId the arriving EPUB should join, for a book with NO ebook-kind file (for example an audiobook-only book). A book that already has any ebook file (EPUB, MOBI, AZW, FB2, PDF, DjVu or a comic) is refused with SUBMIT_TARGET_BOOK_HAS_MEDIUM.",
+    ),
 };
 export const requestBookInputSchema = z.object(requestBookInputShape);
 export type RequestBookInput = z.input<typeof requestBookInputSchema>;
@@ -104,6 +109,7 @@ export const requestResultSchema = z.object({
     targetLibraryName: z.string().nullable(),
     targetFolderId: id.nullable(),
     matchedBookId: id.nullable(),
+    targetBookId: id.nullish(),
     statusReason: z.string().nullable(),
     createdAt: z.string(),
     updatedAt: z.string(),
@@ -214,6 +220,7 @@ export type CreateBookRequestPayload = {
   note?: string;
   targetLibraryId?: number;
   targetFolderId?: number;
+  targetBookId?: number;
 };
 
 export function candidateTitle(candidate: RequestMetadataCandidate): string {
@@ -255,5 +262,6 @@ export function requestPayload(
     note: input.note,
     targetLibraryId: input.targetLibraryId,
     targetFolderId: input.targetFolderId,
+    targetBookId: input.targetBookId,
   };
 }
