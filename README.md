@@ -202,10 +202,11 @@ npm run build
 BOOKORBIT_URL=https://bookorbit.example.com BOOKORBIT_USERNAME=... BOOKORBIT_PASSWORD=... npm run start:http
 ```
 
-| Variable        | Default   | Notes           |
-| --------------- | --------- | --------------- |
-| `MCP_HTTP_HOST` | `0.0.0.0` | Listen address. |
-| `MCP_HTTP_PORT` | `8000`    | Listen port.    |
+| Variable            | Default   | Notes                                                                                                                                                                                                    |
+| ------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MCP_HTTP_HOST`     | `0.0.0.0` | Listen address.                                                                                                                                                                                          |
+| `MCP_HTTP_PORT`     | `8000`    | Listen port.                                                                                                                                                                                             |
+| `MCP_ALLOWED_HOSTS` | unset     | Optional comma-separated `host[:port]` list, for example `bookorbit-mcp:8000` (how a gateway on the same Docker network reaches it). A `/mcp` request with any other `Host` gets `403`. Unset: no check. |
 
 The `BOOKORBIT_URL`, `BOOKORBIT_API_KEY`, `BOOKORBIT_USERNAME`, `BOOKORBIT_PASSWORD`, `BOOKORBIT_TOKEN` and `CACHE_DIR` variables work as above; `BOOKORBIT_API_KEY` keeps a password out of the container. HTTP mode reads only the process environment; it does not load `.env`.
 
@@ -215,6 +216,8 @@ The `BOOKORBIT_URL`, `BOOKORBIT_API_KEY`, `BOOKORBIT_USERNAME`, `BOOKORBIT_PASSW
 | `GET` / `DELETE /mcp` | `405` with a JSON-RPC error body (no SSE stream, no sessions).                                                   |
 | `GET /health`         | `200 {"ok":true}`; does not contact BookOrbit.                                                                   |
 | other paths           | `404`.                                                                                                           |
+
+A `/mcp` request (any method) that carries an `Origin` header gets `403` with a JSON-RPC error: browsers send `Origin`, MCP gateways and SDK clients do not, so a web page cannot use DNS rebinding to reach a private listener. With `MCP_ALLOWED_HOSTS` set, a `/mcp` request whose `Host` is not listed also gets `403`; a listed name without a port matches any port, and matching ignores case. `/health` is exempt from both checks, so Docker's healthcheck on `127.0.0.1` keeps working.
 
 Request bodies over 4 MiB get `413`. One BookOrbit client, login, and text cache are shared by all requests in the process, so concurrent calls share a single login. **There is no inbound authentication:** run it only on a private network or behind an authenticating proxy, never on a public port. Logs go to stderr and never include credentials.
 

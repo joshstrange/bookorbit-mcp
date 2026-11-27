@@ -1,6 +1,6 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -62,7 +62,7 @@ function fakeUpstream() {
   return { stats, fetchImpl };
 }
 
-async function startHttp(t: TestContext) {
+async function startHttp(t: TestContext, allowedHosts?: string[]) {
   const dir = await mkdtemp(join(tmpdir(), "bookorbit-http-"));
   const upstream = fakeUpstream();
   const client = new BookOrbitClient({
@@ -72,7 +72,9 @@ async function startHttp(t: TestContext) {
     fetchImpl: upstream.fetchImpl,
   });
   const service = new BookService(client, new BookCache(dir));
-  const server = createServer(createMcpHttpHandler(() => buildServer(client, service)));
+  const server = createServer(
+    createMcpHttpHandler(() => buildServer(client, service), { allowedHosts }),
+  );
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   const base = `http://127.0.0.1:${port}`;
@@ -234,4 +236,116 @@ test("a chunked body over 4 MiB is 413 and the connection is closed", async (t) 
   assert.equal(res.status, 413);
   assert.equal(res.headers.get("connection"), "close");
   assert.equal((await res.json()).jsonrpc, "2.0");
+});
+
+/** A raw request, so Origin and Host can be set exactly as a browser or gateway would. */
+function rawRequest(
+  base: string,
+  path: string,
+  method: string,
+  headers: Record<string, string>,
+  body?: string,
+): Promise<{ status: number; body: string }> {
+  const url = new URL(path, base);
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: url.hostname,
+        port: url.port,
+        path: url.pathname,
+        method,
+        headers: {
+          ...(body ? { "content-type": "application/json" } : {}),
+          accept: "application/json, text/event-stream",
+          ...headers,
+        },
+      },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => (text += chunk));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text }));
+      },
+    );
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+const listRequest = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+
+test("any /mcp request with an Origin header is 403 with a JSON-RPC error", async (t) => {
+  const { base, upstream } = await startHttp(t);
+  for (const method of ["POST", "GET", "DELETE"]) {
+    const res = await rawRequest(
+      base,
+      "/mcp",
+      method,
+      { origin: "https://attacker.example" },
+      method === "POST" ? listRequest : undefined,
+    );
+    assert.equal(res.status, 403, method);
+    const body = JSON.parse(res.body);
+    assert.equal(body.jsonrpc, "2.0");
+    assert.equal(body.id, null);
+    assert.equal(typeof body.error.code, "number");
+    assert.match(body.error.message, /Origin/);
+  }
+  // Even the opaque "null" origin a sandboxed page sends is refused.
+  const opaque = await rawRequest(base, "/mcp", "POST", { origin: "null" }, listRequest);
+  assert.equal(opaque.status, 403);
+  assert.equal(upstream.stats.logins, 0);
+});
+
+test("without MCP_ALLOWED_HOSTS any Host is accepted", async (t) => {
+  const { base } = await startHttp(t);
+  const res = await rawRequest(
+    base,
+    "/mcp",
+    "POST",
+    { host: "anything.example:1234" },
+    listRequest,
+  );
+  assert.equal(res.status, 200);
+  assert.ok(JSON.parse(res.body).result.tools.length > 0);
+});
+
+test("with allowed hosts, a /mcp request whose Host is not listed is 403", async (t) => {
+  const { base } = await startHttp(t, ["bookorbit-mcp:8000", "LocalHost"]);
+  const allowed = await rawRequest(
+    base,
+    "/mcp",
+    "POST",
+    { host: "bookorbit-mcp:8000" },
+    listRequest,
+  );
+  assert.equal(allowed.status, 200);
+  // A listed name without a port matches any port; matching ignores case.
+  const anyPort = await rawRequest(
+    base,
+    "/mcp",
+    "POST",
+    { host: "localhost:9999" },
+    listRequest,
+  );
+  assert.equal(anyPort.status, 200);
+  for (const host of ["bookorbit-mcp:8001", "bookorbit-mcp", "evil.example:8000"]) {
+    const res = await rawRequest(base, "/mcp", "POST", { host }, listRequest);
+    assert.equal(res.status, 403, host);
+    const body = JSON.parse(res.body);
+    assert.equal(body.jsonrpc, "2.0");
+    assert.match(body.error.message, /Host/);
+  }
+  const get = await rawRequest(base, "/mcp", "GET", { host: "evil.example" });
+  assert.equal(get.status, 403);
+});
+
+test("/health is exempt from the Origin and Host checks", async (t) => {
+  const { base } = await startHttp(t, ["bookorbit-mcp:8000"]);
+  const res = await rawRequest(base, "/health", "GET", {
+    host: "127.0.0.1:8000",
+    origin: "https://attacker.example",
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(JSON.parse(res.body), { ok: true });
 });

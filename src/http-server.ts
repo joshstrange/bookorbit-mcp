@@ -67,13 +67,45 @@ function drainFor(req: IncomingMessage, ms: number): Promise<void> {
   });
 }
 
+export interface McpHttpOptions {
+  /**
+   * Accepted `Host` values for /mcp (`host` or `host:port`, lower-case). A
+   * name without a port matches any port. Undefined or empty: no Host check.
+   */
+  allowedHosts?: readonly string[];
+}
+
+/** Split a Host header into a lower-cased name and port; IPv6 keeps its brackets. */
+function splitHost(value: string): { name: string; port: string | undefined } {
+  const host = value.trim().toLowerCase();
+  const match = /^(\[[^\]]*\]|[^:]*)(?::(\d*))?$/.exec(host);
+  return match ? { name: match[1], port: match[2] } : { name: host, port: undefined };
+}
+
+function hostAllowed(header: string | undefined, allowed: readonly string[]): boolean {
+  if (!header) return false;
+  const { name, port } = splitHost(header);
+  return allowed.some((entry) => {
+    const want = splitHost(entry);
+    return want.name === name && (want.port === undefined || want.port === port);
+  });
+}
+
 /**
  * Stateless MCP Streamable HTTP handler. Every POST /mcp gets a fresh server
  * from `build()` and its own transport, both closed with the response.
+ *
+ * DNS-rebinding guard: a browser page can reach a private listener only by
+ * sending `Origin`, which the gateway never does, so any /mcp request with
+ * an Origin is refused. With `allowedHosts`, a /mcp request whose Host is
+ * not listed is refused too. /health is exempt from both checks, because
+ * Docker's healthcheck calls it on 127.0.0.1.
  */
 export function createMcpHttpHandler(
   build: () => McpServer,
+  options: McpHttpOptions = {},
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  const allowedHosts = options.allowedHosts?.length ? options.allowedHosts : undefined;
   return async (req, res) => {
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
 
@@ -88,6 +120,22 @@ export function createMcpHttpHandler(
 
     if (path !== "/mcp") {
       sendJson(res, 404, { error: "Not found" });
+      return;
+    }
+
+    if (req.headers.origin !== undefined) {
+      req.resume();
+      rpcError(
+        res,
+        403,
+        -32000,
+        "Forbidden: requests with an Origin header are refused.",
+      );
+      return;
+    }
+    if (allowedHosts && !hostAllowed(req.headers.host, allowedHosts)) {
+      req.resume();
+      rpcError(res, 403, -32000, "Forbidden: Host is not in MCP_ALLOWED_HOSTS.");
       return;
     }
 

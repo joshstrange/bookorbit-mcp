@@ -104,9 +104,17 @@ export function configNotices(config: AppConfig): string[] {
 export interface HttpConfig {
   host: string;
   port: number;
+  /** Accepted `Host` values for /mcp, lower-cased; undefined means no Host check. */
+  allowedHosts?: string[];
 }
 
-/** Listener settings for HTTP mode (`MCP_HTTP_HOST`, `MCP_HTTP_PORT`). */
+/** A DNS name or IPv4 address, or a bracketed IPv6 address, with an optional port. */
+const ALLOWED_HOST_PATTERN = /^(?:\[[0-9a-f:.]+\]|[a-z0-9_.-]+)(?::(\d{1,5}))?$/;
+
+/**
+ * Listener settings for HTTP mode (`MCP_HTTP_HOST`, `MCP_HTTP_PORT`) and the
+ * optional `MCP_ALLOWED_HOSTS` list (comma-separated `host[:port]`).
+ */
 export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpConfig {
   const host = env.MCP_HTTP_HOST?.trim() || "0.0.0.0";
   const rawPort = env.MCP_HTTP_PORT?.trim() || "8000";
@@ -116,7 +124,19 @@ export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpConfig
       `MCP_HTTP_PORT must be an integer from 1 to 65535 (got "${rawPort}").`,
     );
   }
-  return { host, port };
+  const allowedHosts = (env.MCP_ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+  for (const entry of allowedHosts) {
+    const match = ALLOWED_HOST_PATTERN.exec(entry);
+    const entryPort = match?.[1] === undefined ? 1 : Number(match[1]);
+    if (!match || entryPort < 1 || entryPort > 65535)
+      throw new Error(
+        `MCP_ALLOWED_HOSTS entries must be host or host:port, comma-separated (got "${entry}").`,
+      );
+  }
+  return { host, port, ...(allowedHosts.length ? { allowedHosts } : {}) };
 }
 
 const AUTH_VARIABLE: Record<AuthMode, string> = {

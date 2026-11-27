@@ -21,6 +21,35 @@ test("an invalid MCP_HTTP_PORT is rejected", () => {
     assert.throws(() => loadHttpConfig({ MCP_HTTP_PORT: bad }), /MCP_HTTP_PORT/);
 });
 
+test("MCP_ALLOWED_HOSTS is a trimmed, lower-cased host[:port] list", () => {
+  assert.deepEqual(
+    loadHttpConfig({ MCP_ALLOWED_HOSTS: " bookorbit-mcp:8000, LocalHost ,[::1]:8000," }),
+    {
+      host: "0.0.0.0",
+      port: 8000,
+      allowedHosts: ["bookorbit-mcp:8000", "localhost", "[::1]:8000"],
+    },
+  );
+  // Blank means unset: no Host check.
+  assert.equal(loadHttpConfig({ MCP_ALLOWED_HOSTS: " , " }).allowedHosts, undefined);
+});
+
+test("an invalid MCP_ALLOWED_HOSTS entry is rejected by name", () => {
+  for (const bad of [
+    "http://bookorbit-mcp:8000",
+    "bookorbit-mcp:80a",
+    "bookorbit-mcp:70000",
+    "bad host",
+    "a/b",
+    "::1",
+  ])
+    assert.throws(
+      () => loadHttpConfig({ MCP_ALLOWED_HOSTS: bad }),
+      /MCP_ALLOWED_HOSTS/,
+      bad,
+    );
+});
+
 // Synthetic and obviously fake: "bok_" plus 49 base62 characters, as the format requires.
 const FAKE_KEY = `bok_${"SyntheticFakeKeyForTests".padEnd(49, "0")}`;
 const URL_ONLY = { BOOKORBIT_URL: "https://bookorbit.invalid" };

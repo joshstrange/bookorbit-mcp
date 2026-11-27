@@ -15,13 +15,15 @@ import { createMcpHttpHandler } from "./http-server.js";
 function main(): void {
   const config = loadConfig();
   for (const notice of configNotices(config)) console.error(notice);
-  const { host, port } = loadHttpConfig();
+  const { host, port, allowedHosts } = loadHttpConfig();
 
   const client = new BookOrbitClient(config.client);
   const cache = new BookCache(config.cacheDir);
   const service = new BookService(client, cache);
 
-  const handler = createMcpHttpHandler(() => buildServer(client, service));
+  const handler = createMcpHttpHandler(() => buildServer(client, service), {
+    allowedHosts,
+  });
   const server = createServer((req, res) => {
     handler(req, res).catch((err: unknown) => {
       console.error(`MCP HTTP handler failed: ${(err as Error).message}`);
