@@ -434,6 +434,17 @@ export const currentlyReadingSchema = z
   })
   .passthrough();
 
+/** POST /dashboard/widgets/batch: per-widget data is validated by the caller. */
+export const widgetBatchSchema = z
+  .object({
+    items: z.array(
+      z
+        .object({ type: z.string(), data: z.unknown(), failed: z.boolean() })
+        .passthrough(),
+    ),
+  })
+  .passthrough();
+
 export const relatedBookSchema = z
   .object({
     id,

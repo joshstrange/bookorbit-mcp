@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server for finding books, reading EPUB text, and inspecting your library and reading history in a self-hosted [BookOrbit](https://github.com/bookorbit/bookorbit) instance.
 
-MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **43 tools**: 42 read-only tools and one beta request-write tool, `request_book`. Read-only describes the operation: `query_books` and request-availability checks use safe POST queries.
+MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **42 tools**: 41 read-only tools and one beta request-write tool, `request_book`. Read-only describes the operation: `query_books` and request-availability checks use safe POST queries.
 
 ## How it works
 
@@ -44,7 +44,7 @@ All tool parameters marked `?` are optional. MCP page numbers start at **1**. Br
 | `get_next_series_book(seriesId, bookId)`                                                                 | Next series candidate with exact file ID and format, or null. The server's `epub` reader group can also return MOBI/AZW/FB2; inspect the format before using EPUB text tools. |
 | `list_authors(page?, size?, …)` / `get_author(authorId)` / `get_author_books(authorId, page?, size?, …)` | Author discovery, biography, and paginated books with supported filters and sorts.                                                                                            |
 | `list_collections()` / `get_collection(collectionId)` / `get_collection_books(…)`                        | Collections, detail, and member books.                                                                                                                                        |
-| `list_smart_scopes()` / `get_smart_scope_books(…)`                                                       | Saved dynamic filters and matching books.                                                                                                                                     |
+| `list_smart_scopes()` / `get_smart_scope_books(scopeId, q?, filter?, sort?, page?, size?)`               | Saved dynamic filters and matching books. An optional `query_books` filter narrows the scope; an omitted or empty sort uses the scope's saved default sort.                   |
 | `list_libraries()`                                                                                       | Accessible libraries with book, storage, and format stats.                                                                                                                    |
 | `suggest_metadata(kind, q)`                                                                              | Typeahead over metadata facets; resolve a name for filtering.                                                                                                                 |
 | `get_book_shelf(type, limit?, smartScopeId?)`                                                            | Curated shelf with returned `count`, `books`, and upstream nullable `total`; smart-scope shelves require an ID.                                                               |
@@ -52,20 +52,19 @@ All tool parameters marked `?` are optional. MCP page numbers start at **1**. Br
 
 ### Reading state and statistics
 
-| Tool                                                                    | What it does                                                                                                                                              |
-| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_reading_progress(bookId)`                                          | Per-file reading and available audiobook progress.                                                                                                        |
-| `list_currently_reading()`                                              | Current books with file IDs/formats and resume modes.                                                                                                     |
-| `get_reading_sessions(bookId, page?, pageSize?, …)`                     | Session history and stats with date, format, and sort options.                                                                                            |
-| `get_bookmarks(bookId, page?, pageSize?)`                               | Saved locations; locally paginates the upstream bookmark array.                                                                                           |
-| `get_reading_attempts(bookId, page?, pageSize?)`                        | Server-paginated reading/rereading attempts and outcomes.                                                                                                 |
-| `get_library_stats()` / `get_reading_stats()`                           | Library and personal reading totals.                                                                                                                      |
-| `get_library_statistic(kind, libraryIds?)`                              | A library distribution, timeline, top-N chart, or metadata gauge.                                                                                         |
-| `get_reading_statistic(kind, days?, …)`                                 | Personal reading charts with per-kind options.                                                                                                            |
-| `get_reading_activity(kind, year?, day?, libraryIds?, format?, media?)` | Overview, calendar, day detail, session patterns, completion speed, genre time, or pace. Options depend on kind; server timezone and units are preserved. |
-| `get_dashboard_widget(kind)`                                            | Headline widgets, including `highlights`.                                                                                                                 |
+| Tool                                                | What it does                                                                                 |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `get_reading_progress(bookId)`                      | Per-file reading and available audiobook progress.                                           |
+| `list_currently_reading()`                          | Current books with file IDs/formats and resume modes.                                        |
+| `get_reading_sessions(bookId, page?, pageSize?, …)` | Session history and stats with date, format, and sort options.                               |
+| `get_bookmarks(bookId, page?, pageSize?)`           | Saved locations; locally paginates the upstream bookmark array.                              |
+| `get_reading_attempts(bookId, page?, pageSize?)`    | Server-paginated reading/rereading attempts and outcomes.                                    |
+| `get_library_stats()` / `get_reading_stats()`       | Library and personal reading totals.                                                         |
+| `get_library_statistic(kind, libraryIds?)`          | A library distribution, timeline, top-N chart, or metadata gauge.                            |
+| `get_reading_statistic(kind, days?, …)`             | Personal reading charts with per-kind options.                                               |
+| `get_dashboard_widget(kind)`                        | Headline widgets such as streak, goal and projection. Use `list_annotations` for highlights. |
 
-See [reading activity](docs/api/reading-activity.md) and [attempts](docs/api/reading-attempts.md) for exact contracts. The new activity endpoints choose their own time windows; they do not accept `days`.
+See [attempts](docs/api/reading-attempts.md) for exact contracts. Since BookOrbit v3.7 the reading-activity routes accept only App-Attested iOS/Android requests, so this server has no reading-activity tool; see [reading activity](docs/api/reading-activity.md). The dashboard widgets with the same guard are fetched through the unguarded widget batch instead ([dashboard](docs/api/dashboard.md)).
 
 ### Highlights and notes
 

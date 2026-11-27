@@ -15,16 +15,16 @@ import {
 import { z } from "zod";
 import * as schemas from "./api-schemas.js";
 import {
-  isDateKey,
   queryBooksInputSchema,
+  smartScopeBooksInputSchema,
   type QueryBooksInput,
+  type SmartScopeBooksInput,
 } from "./query-schema.js";
 import type {
   BookAnnotationsPage,
   BookShelf,
   Bookmark,
   ReadingAttemptsPage,
-  ReadingActivityKind,
   GlobalSearchResponse,
   CustomMetadataField,
   AnnotatedBookSummary,
@@ -34,6 +34,7 @@ import type {
   BookListItem,
   BookSearchResult,
   BookShelfType,
+  BatchWidgetKind,
   CurrentlyReading,
   DashboardWidgetKind,
   EpubInfo,
@@ -51,6 +52,7 @@ import type {
   UserStatisticsSummary,
   UserStatKind,
 } from "./types.js";
+import { UNGUARDED_WIDGET_KINDS } from "./types.js";
 
 /** How similar/related books are looked up (GET /books/{id}/...). */
 export type RelatedKind = "similar" | "same_series" | "same_author";
@@ -128,13 +130,6 @@ export interface ReadingSessionOpts {
   dateFrom?: string;
   dateTo?: string;
   format?: string;
-}
-export interface ReadingActivityOpts {
-  libraryIds?: number[];
-  year?: number;
-  day?: string;
-  format?: string;
-  media?: "reading" | "listening";
 }
 
 export interface ClientConfig {
@@ -299,19 +294,7 @@ export class BookOrbitClient {
   }
 
   async queryBooks(input: QueryBooksInput): Promise<Paged<BookListItem>> {
-    const opts = queryBooksInputSchema.parse(input);
-    const { page = 1, size = 25, ...query } = opts;
-    const res = await this.authFetch("/books/query", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...query, pagination: { page: page - 1, size } }),
-    });
-    const body = this.validate<Paged<BookListItem>>(
-      await res.json(),
-      schemas.pagedSchema(schemas.bookCardSchema),
-      "/books/query",
-    );
-    return { ...body, page: body.page + 1 };
+    return this.postBookQuery("/books/query", queryBooksInputSchema.parse(input));
   }
 
   async listCustomMetadataFields(): Promise<CustomMetadataField[]> {
@@ -351,36 +334,6 @@ export class BookOrbitClient {
       `/books/${bookId}/reading-attempts${annotationQuery(opts)}`,
       schemas.attemptsPageSchema,
     );
-  }
-
-  async getReadingActivity(
-    kind: ReadingActivityKind,
-    opts?: ReadingActivityOpts,
-  ): Promise<unknown> {
-    const params = statsParams(opts?.libraryIds);
-    let suffix: string;
-    switch (kind) {
-      case "overview":
-        suffix = "activity-overview";
-        break;
-      case "calendar":
-        if (!Number.isInteger(opts?.year) || opts!.year! < 1 || opts!.year! > 9999)
-          throw new Error("calendar requires year between 1 and 9999");
-        suffix = `activity-calendar/${opts!.year}`;
-        break;
-      case "day":
-        if (!opts?.day || !isDateKey(opts.day))
-          throw new Error("day requires a valid YYYY-MM-DD date");
-        suffix = `activity-days/${opts.day}`;
-        break;
-      default:
-        suffix = `activity-details/${kind}`;
-    }
-    if ((kind === "completion-speed" || kind === "pace") && opts?.format != null)
-      params.set("format", opts.format);
-    if (kind === "pace" && opts?.media != null) params.set("media", opts.media);
-    const qs = params.toString();
-    return this.getJson(`/user-statistics/${suffix}${qs ? `?${qs}` : ""}`);
   }
 
   /** Read-only beta request search; availability uses POST without creating anything. */
@@ -611,17 +564,21 @@ export class BookOrbitClient {
     return this.getJson<NamedShelf[]>(`/smart-scopes`, z.array(schemas.namedShelfSchema));
   }
 
-  /** A page of the books matched by one smart scope. */
+  /**
+   * A page of the books matched by one smart scope. Uses the query POST because
+   * GET /smart-scopes/{id}/books requires App Attest since BookOrbit v3.7. The
+   * scope's filter is ANDed with `filter`; an empty sort uses the scope's default.
+   */
   async getSmartScopeBooks(
     scopeId: number,
-    opts?: PageOpts & { q?: string },
+    opts: SmartScopeBooksInput = {},
   ): Promise<Paged<BookListItem>> {
-    const params = pageParams(opts);
-    if (opts?.q != null) params.set("q", opts.q);
-    return this.getPage<BookListItem>(
-      `/smart-scopes/${scopeId}/books?${params}`,
-      schemas.bookCardSchema,
-    );
+    assertRange(scopeId, 1, Number.MAX_SAFE_INTEGER, "scopeId");
+    const { sort = [], ...query } = smartScopeBooksInputSchema.parse(opts);
+    return this.postBookQuery(`/smart-scopes/${scopeId}/books/query`, {
+      ...query,
+      sort,
+    });
   }
 
   // --- reading state (live, uncached) --------------------------------------
@@ -639,11 +596,13 @@ export class BookOrbitClient {
     return this.getJson<unknown>(`/books/${bookId}/audio-progress`);
   }
 
-  /** The books the user is currently reading, with progress. */
+  /** The books the user is currently reading, with progress (via the widget batch). */
   async listCurrentlyReading(): Promise<CurrentlyReading> {
-    return this.getJson<CurrentlyReading>(
-      `/dashboard/widgets/currently-reading`,
+    const data = await this.getBatchWidget("currently-reading");
+    return this.validate<CurrentlyReading>(
+      data,
       schemas.currentlyReadingSchema,
+      "/dashboard/widgets/batch",
     );
   }
 
@@ -728,9 +687,43 @@ export class BookOrbitClient {
     return this.getJson<unknown>(`/user-statistics/${kind}${qs ? `?${qs}` : ""}`);
   }
 
-  /** One dashboard "headline card" widget (streak, goal, projection, …). */
+  /**
+   * One dashboard "headline card" widget (streak, goal, projection, …). Kinds whose
+   * GET requires App Attest (since BookOrbit v3.7) go through the widget batch.
+   */
   async getDashboardWidget(kind: DashboardWidgetKind): Promise<unknown> {
-    return this.getJson<unknown>(`/dashboard/widgets/${kind}`);
+    if ((UNGUARDED_WIDGET_KINDS as readonly string[]).includes(kind))
+      return this.getJson<unknown>(`/dashboard/widgets/${kind}`);
+    return this.getBatchWidget(kind);
+  }
+
+  /** POST /dashboard/widgets/batch for one widget; a `failed` item is an error. */
+  private async getBatchWidget(kind: BatchWidgetKind): Promise<unknown> {
+    const path = "/dashboard/widgets/batch";
+    const res = await this.authFetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ widgets: [kind] }),
+    });
+    const body = this.validate<z.infer<typeof schemas.widgetBatchSchema>>(
+      await res.json(),
+      schemas.widgetBatchSchema,
+      path,
+    );
+    const item = body.items.find((entry) => entry.type === kind);
+    if (!item)
+      throw new BookOrbitError(
+        `Invalid BookOrbit response from ${path}: no ${kind} item`,
+        200,
+        path,
+      );
+    if (item.failed)
+      throw new BookOrbitError(
+        `BookOrbit could not load the ${kind} widget (the batch item failed); try again later`,
+        200,
+        path,
+      );
+    return item.data;
   }
 
   /**
@@ -828,6 +821,25 @@ export class BookOrbitClient {
     const res = await this.authFetch(path);
     const body: unknown = await res.json();
     return schema ? this.validate<T>(body, schema, path) : (body as T);
+  }
+
+  /** POST a validated BookQuery; MCP pages are 1-based, BookOrbit's are 0-based. */
+  private async postBookQuery(
+    path: string,
+    opts: { page: number; size: number } & Record<string, unknown>,
+  ): Promise<Paged<BookListItem>> {
+    const { page, size, ...query } = opts;
+    const res = await this.authFetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...query, pagination: { page: page - 1, size } }),
+    });
+    const body = this.validate<Paged<BookListItem>>(
+      await res.json(),
+      schemas.pagedSchema(schemas.bookCardSchema),
+      path,
+    );
+    return { ...body, page: body.page + 1 };
   }
 
   private async getPage<T>(path: string, item: z.ZodTypeAny): Promise<Paged<T>> {

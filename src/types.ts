@@ -277,7 +277,7 @@ export interface ReadingProgress {
   updatedAt: string | null;
 }
 
-/** GET /dashboard/widgets/currently-reading. */
+/** The currently-reading widget, from POST /dashboard/widgets/batch. */
 export interface CurrentlyReading {
   books: Array<{
     bookId: number;
@@ -408,10 +408,11 @@ export const USER_STAT_KINDS = [
 export type UserStatKind = (typeof USER_STAT_KINDS)[number];
 
 /**
- * Dashboard "headline card" widgets (GET /dashboard/widgets/{kind}). The value
- * doubles as the URL path segment. `currently-reading` is excluded — it has its
- * own `list_currently_reading` tool. These are the compact, pre-computed siblings
- * of the richer `get_reading_statistic` charts.
+ * Dashboard "headline card" widgets. The value doubles as the BookOrbit widget
+ * type. `currently-reading` is excluded — it has its own `list_currently_reading`
+ * tool. `highlights` was dropped: POST /dashboard/widgets/batch does not offer it
+ * and its GET requires App Attest (use `list_annotations`). These are the compact,
+ * pre-computed siblings of the richer `get_reading_statistic` charts.
  */
 export const DASHBOARD_WIDGET_KINDS = [
   "reading-streak",
@@ -423,11 +424,23 @@ export const DASHBOARD_WIDGET_KINDS = [
   "year-projection",
   "library-overview",
   "highlight-of-the-day",
-  "highlights",
   "long-wait",
   "neglected-gems",
 ] as const;
+/**
+ * Widgets whose own GET /dashboard/widgets/{kind} has no App Attest guard in
+ * BookOrbit v3.10. The rest are only reachable through the widget batch.
+ */
+export const UNGUARDED_WIDGET_KINDS = [
+  "library-overview",
+  "neglected-gems",
+  "reading-dna",
+  "long-wait",
+  "diversity-score",
+] as const;
 export type DashboardWidgetKind = (typeof DASHBOARD_WIDGET_KINDS)[number];
+/** A widget type accepted by POST /dashboard/widgets/batch. */
+export type BatchWidgetKind = DashboardWidgetKind | "currently-reading";
 
 /**
  * Curated dashboard book shelves (GET /dashboard/scrollers/{type}). The value
@@ -570,13 +583,3 @@ export interface ReadingAttemptsPage {
   page: number;
   pageSize: number;
 }
-export const READING_ACTIVITY_KINDS = [
-  "overview",
-  "calendar",
-  "day",
-  "session-patterns",
-  "completion-speed",
-  "genre-time",
-  "pace",
-] as const;
-export type ReadingActivityKind = (typeof READING_ACTIVITY_KINDS)[number];

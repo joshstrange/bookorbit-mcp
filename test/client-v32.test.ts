@@ -291,7 +291,6 @@ test("new read methods use stable routes, paging, and query body", async () => {
   await c.getAnnotationOverview();
   await c.getBookmarks(1);
   await c.getReadingAttempts(1, { page: 2, pageSize: 5 });
-  await c.getReadingActivity("calendar", { year: 2026, libraryIds: [1, 2] });
   assert.deepEqual(requests, [
     { url: "/api/v1/search?q=syn&limit=5&libraryId=1" },
     {
@@ -306,8 +305,8 @@ test("new read methods use stable routes, paging, and query body", async () => {
     { url: "/api/v1/annotations/overview" },
     { url: "/api/v1/books/1/bookmarks" },
     { url: "/api/v1/books/1/reading-attempts?page=2&pageSize=5" },
-    { url: "/api/v1/user-statistics/activity-calendar/2026?libraryIds=1&libraryIds=2" },
   ]);
+  assert.equal("getReadingActivity" in c, false);
 });
 
 test("book detail rejects missing user-visible identity metadata and author strings", async () => {
@@ -354,19 +353,27 @@ test("consumed progress and current resume fields reject malformed responses", a
   await assert.rejects(
     client(() =>
       json({
-        books: [
+        items: [
           {
-            bookId: 1,
-            title: "Synthetic",
-            authors: [],
-            progress: null,
-            fileFormat: null,
-            hasCover: false,
-            fileId: null,
-            readFileId: "bad",
-            readFileFormat: null,
-            readAlongFileId: null,
-            hasAudio: false,
+            type: "currently-reading",
+            failed: false,
+            data: {
+              books: [
+                {
+                  bookId: 1,
+                  title: "Synthetic",
+                  authors: [],
+                  progress: null,
+                  fileFormat: null,
+                  hasCover: false,
+                  fileId: null,
+                  readFileId: "bad",
+                  readFileFormat: null,
+                  readAlongFileId: null,
+                  hasAudio: false,
+                },
+              ],
+            },
           },
         ],
       }),
@@ -593,12 +600,133 @@ test("EPUB info preserves a nullable cover path while keeping book and file IDs 
   assert.equal(info.coverPath, null);
 });
 
-test("invalid activity month produces an actionable date error without requesting data", async () => {
-  const c = client(() => {
-    throw new Error("Invalid dates must not reach fetch");
+const readingBook = {
+  bookId: 101,
+  title: "Synthetic Title",
+  authors: ["Synthetic Author"],
+  progress: 0.37,
+  hasCover: true,
+  fileId: 501,
+  fileFormat: "m4b",
+  readFileId: 502,
+  readFileFormat: "epub",
+  readAlongFileId: null,
+  hasAudio: true,
+};
+
+test("currently reading uses the unguarded widget batch and unwraps its item", async () => {
+  const requests: Array<{ method: string; url: string; body: unknown }> = [];
+  const c = client((url, init) => {
+    requests.push({
+      method: init.method ?? "GET",
+      url: url.pathname,
+      body: init.body ? JSON.parse(String(init.body)) : undefined,
+    });
+    return json({
+      items: [
+        { type: "currently-reading", failed: false, data: { books: [readingBook] } },
+      ],
+    });
   });
+  const result = await c.listCurrentlyReading();
+  assert.deepEqual(requests, [
+    {
+      method: "POST",
+      url: "/api/v1/dashboard/widgets/batch",
+      body: { widgets: ["currently-reading"] },
+    },
+  ]);
+  assert.equal(result.books[0].readFileId, 502);
+  assert.equal(result.books[0].hasAudio, true);
+});
+
+test("a failed or missing batch widget is an error rather than empty data", async () => {
   await assert.rejects(
-    c.getReadingActivity("day", { day: "2026-13-01" }),
-    /day requires a valid YYYY-MM-DD date/,
+    client(() =>
+      json({ items: [{ type: "currently-reading", failed: true, data: null }] }),
+    ).listCurrentlyReading(),
+    /currently-reading.*failed/,
   );
+  await assert.rejects(
+    client(() => json({ items: [] })).listCurrentlyReading(),
+    /currently-reading/,
+  );
+  await assert.rejects(
+    client(() =>
+      json({ items: [{ type: "reading-goal", failed: true, data: null }] }),
+    ).getDashboardWidget("reading-goal"),
+    /reading-goal.*failed/,
+  );
+});
+
+test("App-Attest-guarded widgets go through the batch while unguarded ones keep GET", async () => {
+  const requests: string[] = [];
+  const c = client((url, init) => {
+    requests.push(
+      `${init.method ?? "GET"} ${url.pathname}${init.body ? ` ${String(init.body)}` : ""}`,
+    );
+    if (url.pathname.endsWith("/batch"))
+      return json({
+        items: [{ type: "highlight-of-the-day", failed: false, data: null }],
+      });
+    return json({ totalBooks: 1 });
+  });
+  assert.equal(await c.getDashboardWidget("highlight-of-the-day"), null);
+  assert.deepEqual(await c.getDashboardWidget("library-overview"), { totalBooks: 1 });
+  assert.deepEqual(requests, [
+    'POST /api/v1/dashboard/widgets/batch {"widgets":["highlight-of-the-day"]}',
+    "GET /api/v1/dashboard/widgets/library-overview",
+  ]);
+});
+
+test("smart scope books use the query POST with zero-based pages and the scope's sort", async () => {
+  const requests: Array<{ method: string; url: string; body: unknown }> = [];
+  const c = client((url, init) => {
+    requests.push({
+      method: init.method ?? "GET",
+      url: url.pathname + url.search,
+      body: init.body ? JSON.parse(String(init.body)) : undefined,
+    });
+    return json({ items: [card], total: 11, page: 1, size: 10 }, 201);
+  });
+  const page = await c.getSmartScopeBooks(3, { page: 2, size: 10, q: "syn" });
+  assert.equal(page.page, 2);
+  assert.equal(page.items[0].seriesIndex, "1.5");
+  const filter = {
+    type: "group" as const,
+    join: "AND" as const,
+    rules: [
+      {
+        type: "rule" as const,
+        field: "format",
+        operator: "includesAny",
+        value: ["epub"],
+      },
+    ],
+  };
+  await c.getSmartScopeBooks(3, {
+    filter,
+    sort: [{ field: "title", dir: "asc" }],
+  });
+  assert.deepEqual(requests, [
+    {
+      method: "POST",
+      url: "/api/v1/smart-scopes/3/books/query",
+      body: { q: "syn", sort: [], pagination: { page: 1, size: 10 } },
+    },
+    {
+      method: "POST",
+      url: "/api/v1/smart-scopes/3/books/query",
+      body: {
+        filter,
+        sort: [{ field: "title", dir: "asc" }],
+        pagination: { page: 0, size: 25 },
+      },
+    },
+  ]);
+  await assert.rejects(
+    c.getSmartScopeBooks(3, { sort: [{ field: "collectionOrder", dir: "asc" }] }),
+    /collectionOrder/,
+  );
+  assert.equal(requests.length, 2);
 });

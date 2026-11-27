@@ -49,7 +49,7 @@ try {
   await check("list_annotated_books", { limit: 1 });
   await check("list_custom_metadata_fields");
   await check("get_annotation_overview");
-  await check("get_reading_activity", { kind: "overview" });
+  await check("list_currently_reading");
   const result = await check("query_books", {
     filter: {
       type: "group",

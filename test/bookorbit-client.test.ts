@@ -271,7 +271,11 @@ test("getUserStatistic forwards days and per-kind extras", async () => {
 
 test("dashboard, shelf, collection and author-metadata build the right paths", async () => {
   const { fetch, calls } = mockFetch((url) =>
-    url.includes("/scrollers/") ? json({ books: [], total: 0 }) : json([]),
+    url.includes("/scrollers/")
+      ? json({ books: [], total: 0 })
+      : url.endsWith("/widgets/batch")
+        ? json({ items: [{ type: "reading-streak", failed: false, data: {} }] })
+        : json([]),
   );
   const client = new BookOrbitClient({
     baseUrl: "https://ex.com",
@@ -280,9 +284,11 @@ test("dashboard, shelf, collection and author-metadata build the right paths", a
   });
 
   await client.getDashboardWidget("reading-streak");
+  assert.equal(calls.at(-1), "POST https://ex.com/api/v1/dashboard/widgets/batch");
+  await client.getDashboardWidget("neglected-gems");
   assert.equal(
     calls.at(-1),
-    "GET https://ex.com/api/v1/dashboard/widgets/reading-streak",
+    "GET https://ex.com/api/v1/dashboard/widgets/neglected-gems",
   );
 
   // No opts → bare path.

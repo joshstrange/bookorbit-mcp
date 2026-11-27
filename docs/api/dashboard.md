@@ -16,9 +16,58 @@ still use only generic placeholder values.
 
 ---
 
+## App Attest and the widget batch
+
+Since BookOrbit v3.7, the GET routes for `currently-reading`, `reading-streak`, `reading-goal`,
+`monthly-challenge`, `reading-rhythm`, `year-projection`, `highlight-of-the-day` and `highlights`
+carry `@RequireAppAttest()`. Only requests signed by an attested iOS/Android app pass; everything
+else gets a 403 (`APP_ATTEST_REQUIRED`, or `API_KEY_ROUTE_FORBIDDEN` for an API key). The GET
+routes for `library-overview`, `neglected-gems`, `reading-dna`, `long-wait` and
+`diversity-score` are not guarded.
+
+The MCP therefore fetches the guarded widgets, and `list_currently_reading`, through the batch
+route below. It keeps the plain GET for the unguarded kinds, which a read-only API key can also
+call. `highlights` is not a batch type, so `get_dashboard_widget` no longer offers it; use
+`list_annotations`.
+
+### `POST /api/v1/dashboard/widgets/batch`
+
+**Body:** `{ "widgets": WidgetType[] }`, 1–12 entries, each one of `reading-streak`,
+`currently-reading`, `reading-goal`, `reading-dna`, `monthly-challenge`, `highlight-of-the-day`,
+`neglected-gems`, `reading-rhythm`, `diversity-score`, `library-overview`, `year-projection`,
+`long-wait`. Duplicates collapse (first position kept). An unknown type or an extra body property
+is a 400. The route returns 200 and has no `@KeyReadSafe()`, so a read-only API key gets 403
+`API_KEY_READ_ONLY`; a session works.
+
+**Returns:** `{ items: [{ type, data, failed }] }` in request order. Each `data` has the same
+shape as that widget's GET below. A widget whose loader throws comes back as
+`{ type, data: null, failed: true }` without failing the others. The MCP reports a `failed` item
+as a tool error. `data: null` with `failed: false` is a legitimate empty result for
+`highlight-of-the-day` and `long-wait`.
+
+```json
+{
+  "items": [
+    {
+      "type": "reading-goal",
+      "failed": false,
+      "data": { "goalBooks": 12, "completedBooks": 3, "year": 2026 }
+    },
+    { "type": "highlight-of-the-day", "failed": false, "data": null }
+  ]
+}
+```
+
+Verified against the v3.10.0
+[controller](https://github.com/bookorbit/bookorbit/blob/v3.10.0/server/src/modules/dashboard/dashboard.controller.ts),
+[batch DTO](https://github.com/bookorbit/bookorbit/blob/v3.10.0/server/src/modules/dashboard/dto/dashboard-widget-batch.dto.ts)
+and [dashboard types](https://github.com/bookorbit/bookorbit/blob/v3.10.0/packages/types/src/dashboard.ts).
+
 ## Widgets
 
 ### `GET /api/v1/dashboard/widgets/currently-reading`
+
+App Attest only since v3.7. The MCP reads this widget through the batch route above.
 
 **Purpose:** the books the user has in progress, for the "Currently reading" card. Reuses the
 `CurrentlyReading` shape in `src/types.ts`.
@@ -523,6 +572,6 @@ Currently-reading entries retain `readFileId`, `readFileFormat`, nullable `readA
 
 ### `GET /api/v1/dashboard/widgets/highlights`
 
-MCP `get_dashboard_widget(kind: "highlights")` returns a bounded array of highlight cards with text, nullable note/title/chapter title, book ID, cover availability, and creation timestamp. It is distinct from the nullable single `highlight-of-the-day` card.
+App Attest only since v3.7, and not offered by the widget batch, so the MCP no longer exposes it. It returned a bounded array of highlight cards. Use `list_annotations` for the user's highlights.
 
 Selected shelf, currently-reading, and highlights contracts are verified against [dashboard types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/packages/types/src/dashboard.ts). Other widget examples above are retained reference examples rather than fully re-audited response schemas.

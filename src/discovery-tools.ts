@@ -1,17 +1,9 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { BookOrbitClient } from "./bookorbit-client.js";
-import { READING_ACTIVITY_KINDS } from "./types.js";
 import { queryBooksInputShape } from "./query-schema.js";
-import { isDateKey } from "./query-schema.js";
 import { pageInputShape, positiveId } from "./tool-inputs.js";
-import {
-  READ_ONLY_ANNOTATIONS,
-  guard,
-  ok,
-  fail,
-  shapeBookListItem,
-} from "./tool-utils.js";
+import { READ_ONLY_ANNOTATIONS, guard, ok, shapeBookListItem } from "./tool-utils.js";
 
 /** Current read-only discovery and personal-history API additions. */
 export function registerDiscoveryTools(server: McpServer, client: BookOrbitClient): void {
@@ -165,47 +157,6 @@ export function registerDiscoveryTools(server: McpServer, client: BookOrbitClien
           page: data.page,
           pageSize: data.pageSize,
           attempts: data.items,
-        });
-      }),
-  );
-  server.registerTool(
-    "get_reading_activity",
-    {
-      title: "Get reading activity",
-      annotations: READ_ONLY_ANNOTATIONS,
-      description:
-        "Get reading activity overview, yearly calendar, one day, session patterns, completion speed, genre time or pace. Preserve returned timezone/calendar dates and duration units. calendar requires year; day requires YYYY-MM-DD. format applies only to completion-speed/pace and media only to pace; there is no days parameter.",
-      inputSchema: {
-        kind: z.enum(READING_ACTIVITY_KINDS),
-        year: z.number().int().min(1).max(9999).optional(),
-        day: z
-          .string()
-          .refine(isDateKey, "Use a valid YYYY-MM-DD calendar date")
-          .optional(),
-        libraryIds: z.array(positiveId).optional(),
-        format: z.string().max(32).optional(),
-        media: z.enum(["reading", "listening"]).optional(),
-      },
-    },
-    async ({ kind, year, day, libraryIds, format, media }) =>
-      guard(async () => {
-        if (kind === "calendar" && year == null)
-          return fail("get_reading_activity: calendar requires year.");
-        if (kind === "day" && day == null)
-          return fail("get_reading_activity: day requires a YYYY-MM-DD date.");
-        if (format !== undefined && kind !== "completion-speed" && kind !== "pace")
-          return fail("format is supported only for completion-speed and pace.");
-        if (media !== undefined && kind !== "pace")
-          return fail("media is supported only for pace.");
-        return ok({
-          kind,
-          data: await client.getReadingActivity(kind, {
-            libraryIds,
-            ...(kind === "calendar" ? { year } : {}),
-            ...(kind === "day" ? { day } : {}),
-            ...(kind === "completion-speed" || kind === "pace" ? { format } : {}),
-            ...(kind === "pace" ? { media } : {}),
-          }),
         });
       }),
   );

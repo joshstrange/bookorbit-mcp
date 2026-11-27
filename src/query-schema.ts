@@ -288,35 +288,47 @@ function groupSchema(depth: number): z.ZodType<GroupRule> {
     .strict() as z.ZodType<GroupRule>;
 }
 
+const filterSchema = groupSchema(5);
+const sortSchema = z
+  .array(
+    z
+      .object({
+        field: z
+          .string()
+          .refine(
+            (v) => sortFields.includes(v) || customFieldPattern.test(v),
+            "Unsupported root sort field (collectionOrder requires a collection context)",
+          ),
+        dir: z.enum(["asc", "desc"]),
+      })
+      .strict(),
+  )
+  .max(5);
+const pageSchema = z.number().int().min(1).default(1).describe("1-based page number.");
+const sizeSchema = z.number().int().min(1).max(100).default(25);
+function offsetWithinLimit(q: { page: number; size: number }, ctx: z.RefinementCtx) {
+  if ((q.page - 1) * q.size > 1_000_000)
+    ctx.addIssue({
+      code: "custom",
+      path: ["page"],
+      message: "Query pagination offset must not exceed 1,000,000 rows",
+    });
+}
+
 export const queryBooksInputShape = {
   q: z
     .string()
     .max(200)
     .optional()
     .describe("Search text; filters and sorting can be used without q."),
-  filter: groupSchema(5)
+  filter: filterSchema
     .optional()
     .describe(
       "Nested AND/OR groups containing field/operator/value rules; maximum depth five. Custom fields use custom:<fieldId>.",
     ),
-  sort: z
-    .array(
-      z
-        .object({
-          field: z
-            .string()
-            .refine(
-              (v) => sortFields.includes(v) || customFieldPattern.test(v),
-              "Unsupported root sort field (collectionOrder requires a collection context)",
-            ),
-          dir: z.enum(["asc", "desc"]),
-        })
-        .strict(),
-    )
-    .max(5)
-    .default([{ field: "addedAt", dir: "desc" }]),
-  page: z.number().int().min(1).default(1).describe("1-based page number."),
-  size: z.number().int().min(1).max(100).default(25),
+  sort: sortSchema.default([{ field: "addedAt", dir: "desc" }]),
+  page: pageSchema,
+  size: sizeSchema,
   randomSeed: z
     .number()
     .int()
@@ -331,11 +343,24 @@ export const queryBooksInputShape = {
 export const queryBooksInputSchema = z
   .object(queryBooksInputShape)
   .strict()
-  .superRefine((q, ctx) => {
-    if ((q.page - 1) * q.size > 1_000_000)
-      ctx.addIssue({
-        code: "custom",
-        path: ["page"],
-        message: "Query pagination offset must not exceed 1,000,000 rows",
-      });
-  });
+  .superRefine(offsetWithinLimit);
+
+/** POST /smart-scopes/{id}/books/query: the scope's saved filter is ANDed with `filter`. */
+export const smartScopeBooksInputShape = {
+  q: z.string().max(200).optional().describe("Search text within the scope."),
+  filter: filterSchema
+    .optional()
+    .describe(
+      "Optional query_books filter. BookOrbit ANDs it with the scope's saved filter, so it can only narrow the scope.",
+    ),
+  sort: sortSchema
+    .optional()
+    .describe("query_books sort. Omit or pass [] to use the scope's saved default sort."),
+  page: pageSchema,
+  size: sizeSchema,
+};
+export const smartScopeBooksInputSchema = z
+  .object(smartScopeBooksInputShape)
+  .strict()
+  .superRefine(offsetWithinLimit);
+export type SmartScopeBooksInput = z.input<typeof smartScopeBooksInputSchema>;

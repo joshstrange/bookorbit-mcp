@@ -24,6 +24,7 @@ import {
   authorBooksInputShape,
   sessionInputShape,
 } from "./tool-inputs.js";
+import { smartScopeBooksInputShape } from "./query-schema.js";
 import type { BookService } from "./book-service.js";
 import {
   BOOK_SHELF_TYPES,
@@ -666,31 +667,22 @@ export function registerTools(
 
       title: "Get books in a smart scope",
       description:
-        "List the books matched by one smart scope by scopeId (from list_smart_scopes), " +
-        "paginated. Optionally filter with q.",
+        "List the books matched by one smart scope by scopeId (from list_smart_scopes), with " +
+        "1-based pagination. Optional q, filter and sort use the query_books grammar: the " +
+        "filter is ANDed with the scope's saved filter, and an omitted or empty sort uses the " +
+        "scope's saved default sort.",
       inputSchema: {
         scopeId: z
           .number()
           .int()
+          .positive()
           .describe("The smart scope id (from list_smart_scopes)."),
-        page: z.number().int().min(1).optional().describe("1-based page (default 1)."),
-        size: z
-          .number()
-          .int()
-          .min(1)
-          .max(MAX_BROWSE_PAGE_SIZE)
-          .optional()
-          .describe(`Items per page (default ${DEFAULT_BROWSE_PAGE_SIZE}).`),
-        q: z.string().optional().describe("Filter within the scope."),
+        ...smartScopeBooksInputShape,
       },
     },
-    async ({ scopeId, page, size, q }) =>
+    async ({ scopeId, ...opts }) =>
       guard(async () => {
-        const res = await client.getSmartScopeBooks(scopeId, {
-          page: page ?? 1,
-          size: size ?? DEFAULT_BROWSE_PAGE_SIZE,
-          q,
-        });
+        const res = await client.getSmartScopeBooks(scopeId, opts);
         return ok({
           scopeId,
           total: res.total,
@@ -999,7 +991,8 @@ export function registerTools(
         "- Nudges / recommendations: neglected-gems (highly-rated but unread), long-wait " +
         "(longest-unread), highlight-of-the-day (one of the user's own annotations).\n" +
         "- Overview: library-overview (aggregate totals across all libraries).\n" +
-        "(For the 'currently reading' card use list_currently_reading.)",
+        "(For the 'currently reading' card use list_currently_reading; for the user's " +
+        "highlights use list_annotations.) A widget BookOrbit fails to compute is an error.",
       inputSchema: {
         kind: z.enum(DASHBOARD_WIDGET_KINDS).describe("Which dashboard widget to fetch."),
       },

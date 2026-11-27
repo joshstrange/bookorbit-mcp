@@ -86,7 +86,35 @@ async function setup(t: TestContext, replaceBetweenReads = false) {
             size: 25,
           }
         : { items: [card], total: 3, page: 1, size: 10 };
-    } else if (path === "/dashboard/scrollers/random")
+    } else if (path === "/dashboard/widgets/batch")
+      body = {
+        items: [
+          {
+            type: "currently-reading",
+            failed: false,
+            data: {
+              books: [
+                {
+                  bookId: 327,
+                  title: "Synthetic Book",
+                  authors: ["Synthetic Author"],
+                  progress: 0.5,
+                  hasCover: false,
+                  fileId: 69,
+                  fileFormat: "epub",
+                  readFileId: 69,
+                  readFileFormat: "epub",
+                  readAlongFileId: null,
+                  hasAudio: false,
+                },
+              ],
+            },
+          },
+        ],
+      };
+    else if (path === "/smart-scopes/5/books/query")
+      body = { items: [card], total: 30, page: 2, size: 10 };
+    else if (path === "/dashboard/scrollers/random")
       body = { books: [card], total: null };
     else if (path === "/books/327") {
       bookReads++;
@@ -158,7 +186,11 @@ function payload(result: Awaited<ReturnType<Client["callTool"]>>) {
 test("MCP transport advertises the complete tool surface and validates arguments", async (t) => {
   const { client, requests } = await setup(t);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 43);
+  assert.equal(tools.length, 42);
+  assert.equal(
+    tools.some((tool) => tool.name === "get_reading_activity"),
+    false,
+  );
   assert.ok(
     tools
       .filter((tool) => tool.name !== "request_book")
@@ -278,4 +310,32 @@ test("collapsed query cards retain series navigation, group counts and underlyin
   assert.equal(group.collapsedSeries.readCount, 1);
   assert.equal(group.collapsedSeries.firstUnreadBookId, 328);
   assert.equal(group.collapsedSeries.coverBookIds, undefined);
+});
+
+test("MCP App-Attest replacements use batch widgets and the smart-scope query POST", async (t) => {
+  const { client, requests } = await setup(t);
+  const reading = payload(
+    await client.callTool({ name: "list_currently_reading", arguments: {} }),
+  );
+  assert.equal(reading.books[0].readFileId, 69);
+  const scope = payload(
+    await client.callTool({
+      name: "get_smart_scope_books",
+      arguments: { scopeId: 5, page: 3, size: 10 },
+    }),
+  );
+  assert.equal(scope.page, 3);
+  assert.equal(scope.books[0].bookId, 327);
+  assert.deepEqual(requests, [
+    {
+      path: "/dashboard/widgets/batch",
+      method: "POST",
+      body: { widgets: ["currently-reading"] },
+    },
+    {
+      path: "/smart-scopes/5/books/query",
+      method: "POST",
+      body: { sort: [], pagination: { page: 2, size: 10 } },
+    },
+  ]);
 });

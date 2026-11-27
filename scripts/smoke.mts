@@ -16,7 +16,7 @@ await check("search", () => api.searchLibrary("book", { limit: 1 }));
 await check("shelf", () => api.getBookShelf("recently-added", { limit: 1 }));
 await check("annotations", () => api.listAnnotations({ pageSize: 1 }));
 await check("custom-fields", () => api.listCustomMetadataFields());
-await check("reading-activity", () => api.getReadingActivity("overview"));
+await check("currently-reading", () => api.listCurrentlyReading());
 const books = await check("epub-query", () =>
   api.queryBooks({
     filter: {

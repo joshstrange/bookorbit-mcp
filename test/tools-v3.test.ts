@@ -105,9 +105,9 @@ function setup(overrides: Record<string, unknown> = {}) {
       calls.push({ method: "getReadingAttempts", args: [opts] });
       return { items: [], total: 0, page: 1, pageSize: 25 };
     },
-    getReadingActivity: async (kind: unknown, opts: unknown) => {
-      calls.push({ method: "getReadingActivity", args: [kind, opts] });
-      return { timezone: "America/New_York", totalSeconds: 30 };
+    getSmartScopeBooks: async (id: number, opts: unknown) => {
+      calls.push({ method: "getSmartScopeBooks", args: [id, opts] });
+      return { items: [{ ...book, authors: ["Author"] }], total: 1, page: 1, size: 25 };
     },
     getReadingProgress: async () => [],
     getAudioProgress: async () => null,
@@ -189,7 +189,7 @@ test("annotation hub filters and facet limits are forwarded without conflating t
   await call("list_annotated_books", { q: "Book", limit: 50, selectedId: 3 });
   assert.equal((calls[1].args[0] as Record<string, unknown>).limit, 50);
 });
-test("all eight new read tools are discoverable and queries have bounded defaults", async () => {
+test("the new read tools are discoverable and queries have bounded defaults", async () => {
   const { call, calls, configs } = setup();
   for (const name of [
     "search_library",
@@ -199,9 +199,10 @@ test("all eight new read tools are discoverable and queries have bounded default
     "get_annotation_overview",
     "get_bookmarks",
     "get_reading_attempts",
-    "get_reading_activity",
   ])
     assert.ok(configs.has(name), name);
+  // Every activity-* route requires App Attest since BookOrbit v3.7.
+  assert.equal(configs.has("get_reading_activity"), false);
   await call("query_books", {});
   assert.deepEqual(calls[0].args, [
     { page: 1, size: 25, sort: [{ field: "addedAt", dir: "desc" }] },
@@ -224,21 +225,6 @@ test("bookmarks are locally paged while attempts use server paging", async () =>
   assert.equal(data.bookmarks[0].id, 26);
   await call("get_reading_attempts", { bookId: 3, page: 3, pageSize: 10 });
   assert.deepEqual(calls[0].args, [{ page: 3, pageSize: 10 }]);
-});
-test("activity requires valid calendar dates and forwards only relevant inputs", async () => {
-  const { call, calls } = setup();
-  const missing = await call("get_reading_activity", { kind: "calendar" });
-  assert.equal(missing.result.isError, true);
-  await assert.rejects(() =>
-    call("get_reading_activity", { kind: "day", day: "2026-02-30" }),
-  );
-  const { data } = await call("get_reading_activity", {
-    kind: "day",
-    day: "2026-09-30",
-    libraryIds: [1],
-  });
-  assert.equal(data.data.timezone, "America/New_York");
-  assert.equal(calls.length, 1);
 });
 test("optional reads do not hide authorization or server failures", async () => {
   const error = new BookOrbitError("denied", 403, "/books/3/audio-progress");
@@ -263,14 +249,9 @@ test("tool hints identify writes and search rejects server-invalid limits", asyn
   await assert.rejects(() => call("search_books", { query: "Book", limit: 21 }));
 });
 
-test("browse and activity input limits match the published DTOs", async () => {
+test("browse input limits match the published DTOs", async () => {
   const { call } = setup();
   await assert.rejects(() => call("list_authors", { minBookCount: 0 }));
-  const { result } = await call("get_reading_activity", {
-    kind: "pace",
-    format: "a-format-name-over-twenty",
-  });
-  assert.notEqual(result.isError, true);
 });
 
 test("author collapse preserves group totals without marking standalone books as collapsed", async () => {
@@ -300,4 +281,42 @@ test("author collapse preserves group totals without marking standalone books as
   assert.equal(data.books[0].collapsedSeries.bookCount, 3);
   const standalone = await setup().call("query_books", {});
   assert.equal(standalone.data.books[0].collapsedSeries, undefined);
+});
+
+test("dashboard widgets drop the batch-less highlights kind", async () => {
+  const { call, configs } = setup({ getDashboardWidget: async () => ({}) });
+  await assert.rejects(() => call("get_dashboard_widget", { kind: "highlights" }));
+  const { data } = await call("get_dashboard_widget", { kind: "reading-goal" });
+  assert.equal(data.kind, "reading-goal");
+  const description = (configs.get("get_dashboard_widget") as { description?: string })
+    .description;
+  assert.match(description ?? "", /list_annotations/);
+});
+
+test("a failed currently-reading widget surfaces as a tool error", async () => {
+  const { call } = setup({
+    listCurrentlyReading: async () => {
+      throw new Error("BookOrbit could not load the currently-reading widget (failed)");
+    },
+  });
+  const { result } = await call("list_currently_reading");
+  assert.equal(result.isError, true);
+});
+
+test("smart scope books forward query filters and leave sort to the scope by default", async () => {
+  const { call, calls } = setup();
+  const filter = {
+    type: "group",
+    join: "AND",
+    rules: [{ type: "rule", field: "format", operator: "includesAny", value: ["epub"] }],
+  };
+  const { data } = await call("get_smart_scope_books", { scopeId: 4, filter });
+  assert.equal(data.books[0].bookId, 3);
+  assert.deepEqual(calls[0].args, [4, { page: 1, size: 25, filter }]);
+  await assert.rejects(() =>
+    call("get_smart_scope_books", {
+      scopeId: 4,
+      sort: [{ field: "collectionOrder", dir: "asc" }],
+    }),
+  );
 });
