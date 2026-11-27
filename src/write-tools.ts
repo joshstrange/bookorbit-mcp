@@ -4,10 +4,15 @@ import {
   WriteNotConfirmedError,
   type BookOrbitClient,
 } from "./bookorbit-client.js";
+import type { Collection } from "./api-schemas.js";
 import {
   MAX_WRITE_BOOK_IDS,
+  collectionBooksInputShape,
+  collectionId,
+  createCollectionInputShape,
   setRatingInputShape,
   setReadStatusInputShape,
+  updateCollectionInputShape,
 } from "./write-schema.js";
 import { errorText, fail, ok, type ToolResult } from "./tool-utils.js";
 
@@ -37,6 +42,35 @@ async function writeGuard(
     return fail(errorText(error) + (note ? `\n${note}` : ""));
   }
 }
+
+/** One collection, without the owner's user id. */
+function shapeCollection(c: Collection) {
+  return {
+    collectionId: c.id,
+    name: c.name,
+    icon: c.icon ?? null,
+    description: c.description ?? null,
+    isPublic: c.isPublic ?? null,
+    isOwner: c.isOwner ?? null,
+    bookCount: c.bookCount,
+    coverAspectRatio: c.coverAspectRatio ?? null,
+    syncToKobo: c.syncToKobo ?? null,
+    displayOrder: c.displayOrder ?? null,
+    createdAt: c.createdAt ?? null,
+    updatedAt: c.updatedAt ?? null,
+  };
+}
+
+/** Only an unconfirmed collection write needs a note; refusals change nothing. */
+const unconfirmed =
+  (check: string) =>
+  (error: BookOrbitError | WriteNotConfirmedError): string | undefined =>
+    error instanceof WriteNotConfirmedError ? check : undefined;
+
+const OWNER_RULE =
+  "Only the collection's owner (or a superuser) can change it; another user's public collection is read-only.";
+const BOOKS_NOTE =
+  "BookOrbit does not say which books were new or removed; bookCount counts only books you can currently see. List them with get_collection_books.";
 
 const STATUS_PARTIAL_NOTE =
   "BookOrbit's bulk status write is not atomic: some books may already have changed. Check them with get_book or get_reading_attempts instead of retrying blindly.";
@@ -113,5 +147,120 @@ export function registerWriteTools(server: McpServer, client: BookOrbitClient): 
             ? "The rating write is atomic: either every unlocked book changed or none did. Check with get_book before retrying."
             : "The rating write is atomic, so no rating changed.",
       ),
+  );
+  server.registerTool(
+    "create_collection",
+    {
+      title: "Create a collection",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "WRITE: Create a collection (a curated shelf) owned by the user (POST /collections) and return it with its collectionId. " +
+        "The name must be unique among the user's collections (exact, case-sensitive): a duplicate is a 409, which after an unconfirmed create means the first one succeeded. " +
+        "icon defaults to FolderOpen; isPublic lets other users see it, but only the owner (or a superuser) can change it. Never retried automatically.",
+      inputSchema: createCollectionInputShape,
+    },
+    async (input) =>
+      writeGuard(async () => {
+        const result = await client.createCollection(input);
+        return ok({
+          httpStatus: result.httpStatus,
+          collection: shapeCollection(result.collection),
+        });
+      }, unconfirmed("Check list_collections before trying again; a repeat create with the same name returns 409 if the first one succeeded.")),
+  );
+  server.registerTool(
+    "update_collection",
+    {
+      title: "Update a collection",
+      annotations: OVERWRITE_ANNOTATIONS,
+      description:
+        "WRITE: Change a collection's name, description (null clears it), icon or isPublic (PATCH /collections/{id}); omitted fields are unchanged, and at least one is required. " +
+        `${OWNER_RULE} A name another of your collections uses is a 409. Returns the updated collection. Never retried automatically.`,
+      inputSchema: updateCollectionInputShape,
+    },
+    async (input) =>
+      writeGuard(async () => {
+        const result = await client.updateCollection(input);
+        return ok({
+          httpStatus: result.httpStatus,
+          collection: shapeCollection(result.collection),
+        });
+      }, unconfirmed("Check the collection with get_collection before trying again.")),
+  );
+  server.registerTool(
+    "delete_collection",
+    {
+      title: "Delete a collection",
+      annotations: OVERWRITE_ANNOTATIONS,
+      description:
+        "WRITE: Permanently delete a collection (DELETE /collections/{id}). Its book memberships go with it; the books themselves are untouched. " +
+        `${OWNER_RULE} A 404 means the collection was not found or already deleted. Never retried automatically.`,
+      inputSchema: { collectionId },
+    },
+    async ({ collectionId: id }) =>
+      writeGuard(
+        async () => {
+          const result = await client.deleteCollection(id);
+          return ok({ httpStatus: result.httpStatus, collectionId: id, deleted: true });
+        },
+        (error) =>
+          error instanceof WriteNotConfirmedError
+            ? "Check list_collections before trying again; a repeat delete returns 404 if the first one succeeded."
+            : error.status === 404
+              ? "The collection was not found or already deleted."
+              : undefined,
+      ),
+  );
+  server.registerTool(
+    "add_books_to_collection",
+    {
+      title: "Add books to a collection",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      description:
+        `WRITE: Add 1-${MAX_WRITE_BOOK_IDS} books to a collection (POST /collections/{id}/books); books already in it are kept where they are. ` +
+        `${OWNER_RULE} Atomic: an unknown bookId (404) or a book in a library you cannot reach (403) changes nothing. Returns the updated collection; BookOrbit does not say which books were new. Never retried automatically.`,
+      inputSchema: collectionBooksInputShape,
+    },
+    async (input) =>
+      writeGuard(async () => {
+        const result = await client.addBooksToCollection(input);
+        return ok({
+          httpStatus: result.httpStatus,
+          bookIds: result.bookIds,
+          collection: shapeCollection(result.collection),
+          note: BOOKS_NOTE,
+        });
+      }, unconfirmed("Check the collection with get_collection_books before trying again; repeating the add is harmless.")),
+  );
+  server.registerTool(
+    "remove_books_from_collection",
+    {
+      title: "Remove books from a collection",
+      annotations: OVERWRITE_ANNOTATIONS,
+      description:
+        `WRITE: Remove 1-${MAX_WRITE_BOOK_IDS} books from a collection (DELETE /collections/{id}/books); books not in it are ignored, and the books themselves are untouched. ` +
+        `${OWNER_RULE} Atomic. Returns the updated collection; BookOrbit does not say which books were removed. Never retried automatically.`,
+      inputSchema: collectionBooksInputShape,
+    },
+    async (input) =>
+      writeGuard(async () => {
+        const result = await client.removeBooksFromCollection(input);
+        return ok({
+          httpStatus: result.httpStatus,
+          bookIds: result.bookIds,
+          collection: shapeCollection(result.collection),
+          note: BOOKS_NOTE,
+        });
+      }, unconfirmed("Check the collection with get_collection_books before trying again; repeating the removal is harmless.")),
   );
 }

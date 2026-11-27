@@ -48,7 +48,10 @@ const NOT_FOUND_HINTS: Array<[RegExp, string]> = [
     /^\/books\/\d+/,
     "Use search_books, search_library or query_books to find valid book IDs.",
   ],
-  [/^\/collections\/\d+/, "Use list_collections to find valid collection IDs."],
+  [
+    /^\/collections\/\d+/,
+    "The collection was not found or already deleted; list_collections lists valid collection IDs.",
+  ],
   [/^\/smart-scopes\/\d+/, "Use list_smart_scopes to find valid smart scope IDs."],
   [/^\/series\/\d+/, "Use list_series or search_library to find valid series IDs."],
   [/^\/authors\/\d+/, "Use list_authors or search_library to find valid author IDs."],
@@ -97,12 +100,21 @@ export function remediationHint(error: BookOrbitError): string | undefined {
       return "BookOrbit requires the library_edit_metadata permission to set ratings, even though a rating is personal (per-user); ask an admin to grant it (an API key must also be granted it).";
     if (permission)
       return `The account lacks the BookOrbit permission ${permission}; ask an admin to grant it (an API key must also be granted it).`;
+    if (/Cannot modify this collection/i.test(error.message))
+      return "Only the collection's owner (or a superuser) can change it; another user's public collection is read-only. list_collections lists the collections you own.";
+    if (/No access to this collection/i.test(error.message))
+      return "That collection is private to another user; list_collections lists yours.";
     if (/Demo-restricted account/i.test(error.message))
       return "This BookOrbit account is demo-restricted and cannot make bulk edits; use a regular account.";
     if (/No (library access|access to this library)/i.test(error.message))
       return "This account or API key cannot reach that library; list_libraries shows the accessible ones.";
   }
 
+  if (
+    error.status === 409 &&
+    /collection with this name already exists/i.test(error.message)
+  )
+    return "You already have a collection with exactly this name (names are case-sensitive); list_collections shows it, or choose another name. After an unconfirmed create, this means the first create succeeded.";
   if (error.status === 404 && /One or more books were not found/i.test(error.message))
     return "At least one bookId does not exist; check the IDs with get_book, search_books or query_books.";
   if (error.status === 404)

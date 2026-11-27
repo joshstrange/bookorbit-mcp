@@ -22,11 +22,17 @@ import { z } from "zod";
 import * as schemas from "./api-schemas.js";
 import {
   parseWriteInput,
+  collectionBooksInputSchema,
+  createCollectionInputSchema,
   setRatingInputSchema,
   setReadStatusInputSchema,
   uniqueIds,
+  updateCollectionInputSchema,
+  type CollectionBooksInput,
+  type CreateCollectionInput,
   type SetRatingInput,
   type SetReadStatusInput,
+  type UpdateCollectionInput,
 } from "./write-schema.js";
 import {
   libraryFacetsInputSchema,
@@ -680,6 +686,94 @@ export class BookOrbitClient {
     return { httpStatus: res.status, bookIds };
   }
 
+  /**
+   * Create a collection owned by the user (POST /collections, 201). A second
+   * create with the same name is a 409, so a replay cannot duplicate it.
+   */
+  async createCollection(
+    input: CreateCollectionInput,
+  ): Promise<{ httpStatus: number; collection: schemas.Collection }> {
+    const opts = parseWriteInput(createCollectionInputSchema, input);
+    return this.writeCollection("/collections", "POST", opts, "the collection create");
+  }
+
+  /** Change a collection the user owns (PATCH /collections/{id}, 200). */
+  async updateCollection(
+    input: UpdateCollectionInput,
+  ): Promise<{ httpStatus: number; collection: schemas.Collection }> {
+    const { collectionId, ...fields } = parseWriteInput(
+      updateCollectionInputSchema,
+      input,
+    );
+    return this.writeCollection(
+      `/collections/${collectionId}`,
+      "PATCH",
+      fields,
+      "the collection update",
+    );
+  }
+
+  /** Delete a collection the user owns (DELETE /collections/{id}, 204); books are untouched. */
+  async deleteCollection(collectionId: number): Promise<{ httpStatus: number }> {
+    assertRange(collectionId, 1, Number.MAX_SAFE_INTEGER, "collectionId");
+    const res = await this.sendWrite(
+      `/collections/${collectionId}`,
+      "DELETE",
+      undefined,
+      "the collection delete",
+    );
+    await res.body?.cancel().catch(() => undefined);
+    return { httpStatus: res.status };
+  }
+
+  /** Add books to a collection (POST /collections/{id}/books, 201); present books are kept. */
+  async addBooksToCollection(
+    input: CollectionBooksInput,
+  ): Promise<{ httpStatus: number; bookIds: number[]; collection: schemas.Collection }> {
+    return this.writeCollectionBooks(input, "POST", "adding the books");
+  }
+
+  /** Remove books from a collection (DELETE /collections/{id}/books with a JSON body, 200). */
+  async removeBooksFromCollection(
+    input: CollectionBooksInput,
+  ): Promise<{ httpStatus: number; bookIds: number[]; collection: schemas.Collection }> {
+    return this.writeCollectionBooks(input, "DELETE", "removing the books");
+  }
+
+  private async writeCollectionBooks(
+    input: CollectionBooksInput,
+    method: "POST" | "DELETE",
+    what: string,
+  ) {
+    const opts = parseWriteInput(collectionBooksInputSchema, input);
+    const bookIds = uniqueIds(opts.bookIds);
+    const result = await this.writeCollection(
+      `/collections/${opts.collectionId}/books`,
+      method,
+      { bookIds },
+      what,
+    );
+    return { ...result, bookIds };
+  }
+
+  /** Send a collection write and validate the collection it returns. */
+  private async writeCollection(
+    path: string,
+    method: "POST" | "PATCH" | "DELETE",
+    body: unknown,
+    what: string,
+  ): Promise<{ httpStatus: number; collection: schemas.Collection }> {
+    const res = await this.sendWrite(path, method, body, what);
+    const parsed = schemas.collectionSchema.safeParse(await res.json().catch(() => null));
+    if (!parsed.success)
+      throw new BookOrbitError(
+        `BookOrbit accepted ${what} but returned an unexpected response; check with list_collections before retrying.`,
+        res.status,
+        path,
+      );
+    return { httpStatus: res.status, collection: parsed.data };
+  }
+
   // --- discovery / browse (live, uncached) ---------------------------------
 
   /** Related books for one book: similar, same-series, or same-author. */
@@ -1308,11 +1402,16 @@ export class BookOrbitClient {
   ): Promise<Response> {
     await this.ensureAuthentication();
     try {
-      return await this.authFetch(path, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      return await this.authFetch(
+        path,
+        body === undefined
+          ? { method }
+          : {
+              method,
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            },
+      );
     } catch (error) {
       if (error instanceof BookOrbitError && error.status < 500) throw error;
       const detail =

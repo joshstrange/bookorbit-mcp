@@ -110,3 +110,75 @@ export const setRatingInputShape = {
 };
 export const setRatingInputSchema = z.object(setRatingInputShape);
 export type SetRatingInput = z.input<typeof setRatingInputSchema>;
+
+/** BookOrbit's custom icon reference (`icon-value.utils.ts`); other names are not checked upstream. */
+const CUSTOM_ICON = /^custom:[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** The icon the BookOrbit web client's own tests create collections with. */
+export const DEFAULT_COLLECTION_ICON = "FolderOpen";
+
+export const collectionId = z
+  .number()
+  .int()
+  .positive()
+  .describe("A collection you own, from list_collections.");
+const collectionName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(255)
+  .describe(
+    "Collection name, at most 255 characters; trimmed. Unique among your collections (exact, case-sensitive).",
+  );
+const collectionIcon = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .refine(
+    (icon) => !icon.startsWith("custom:") || CUSTOM_ICON.test(icon),
+    "A custom icon must look like custom:my-icon (lowercase letters, digits and single hyphens)",
+  );
+const collectionDescription = z.string().max(1000);
+const collectionVisibility = z
+  .boolean()
+  .describe("true lets other users see (but not change) the collection.");
+
+export const createCollectionInputShape = {
+  name: collectionName,
+  description: collectionDescription
+    .optional()
+    .describe("Optional description, at most 1000 characters."),
+  icon: collectionIcon
+    .default(DEFAULT_COLLECTION_ICON)
+    .describe(
+      `A Lucide icon name as the BookOrbit web picker emits it (PascalCase, e.g. BookOpen), or custom:<slug>. Default ${DEFAULT_COLLECTION_ICON}.`,
+    ),
+  isPublic: collectionVisibility.optional(),
+};
+export const createCollectionInputSchema = z.object(createCollectionInputShape);
+export type CreateCollectionInput = z.input<typeof createCollectionInputSchema>;
+
+export const updateCollectionInputShape = {
+  collectionId,
+  name: collectionName.optional(),
+  description: collectionDescription
+    .nullable()
+    .optional()
+    .describe("New description, at most 1000 characters; null clears it."),
+  icon: collectionIcon
+    .optional()
+    .describe("A Lucide icon name (PascalCase, e.g. BookOpen) or custom:<slug>."),
+  isPublic: collectionVisibility.optional(),
+};
+export const updateCollectionInputSchema = z
+  .object(updateCollectionInputShape)
+  .refine(
+    ({ collectionId: _id, ...fields }) =>
+      Object.values(fields).some((value) => value !== undefined),
+    "Pass at least one of name, description, icon or isPublic",
+  );
+export type UpdateCollectionInput = z.input<typeof updateCollectionInputSchema>;
+
+export const collectionBooksInputShape = { collectionId, bookIds: writeBookIds };
+export const collectionBooksInputSchema = z.object(collectionBooksInputShape);
+export type CollectionBooksInput = z.input<typeof collectionBooksInputSchema>;

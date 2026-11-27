@@ -185,12 +185,21 @@ function payload(result: Awaited<ReturnType<Client["callTool"]>>) {
 }
 
 /** Exactly the tools that change BookOrbit state (`readOnlyHint: false`). */
-const WRITE_TOOLS = ["request_book", "set_read_status", "set_rating"];
+const WRITE_TOOLS = [
+  "request_book",
+  "set_read_status",
+  "set_rating",
+  "create_collection",
+  "update_collection",
+  "delete_collection",
+  "add_books_to_collection",
+  "remove_books_from_collection",
+];
 
 test("MCP transport advertises the complete tool surface and validates arguments", async (t) => {
   const { client, requests } = await setup(t);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 55);
+  assert.equal(tools.length, 60);
   assert.equal(
     tools.some((tool) => tool.name === "get_reading_activity"),
     false,
@@ -238,6 +247,26 @@ test("tools/list marks external-provider tools open-world and request_book non-i
     assert.equal(tool.annotations?.readOnlyHint, true, tool.name);
     assert.equal(tool.annotations?.destructiveHint, false, tool.name);
   }
+  const writes = (hint: "destructiveHint" | "idempotentHint") =>
+    tools
+      .filter((tool) => WRITE_TOOLS.includes(tool.name) && tool.annotations?.[hint])
+      .map((tool) => tool.name)
+      .sort();
+  assert.deepEqual(writes("destructiveHint"), [
+    "delete_collection",
+    "remove_books_from_collection",
+    "set_rating",
+    "set_read_status",
+    "update_collection",
+  ]);
+  assert.deepEqual(writes("idempotentHint"), [
+    "add_books_to_collection",
+    "delete_collection",
+    "remove_books_from_collection",
+    "set_rating",
+    "set_read_status",
+    "update_collection",
+  ]);
 });
 
 test("MCP query calls preserve nested rules and map pages exactly once", async (t) => {

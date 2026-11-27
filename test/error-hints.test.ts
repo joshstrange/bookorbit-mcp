@@ -98,6 +98,26 @@ test("bulk write refusals name the cause", async () => {
   );
 });
 
+test("collection write refusals explain ownership, duplicates and deletion", async () => {
+  const cases: Array<[number, string, string, RegExp]> = [
+    [403, "Cannot modify this collection", "/collections/3", /owner.*read-only/],
+    [403, "No access to this collection", "/collections/3", /private/],
+    [
+      409,
+      "A collection with this name already exists",
+      "/collections",
+      /exactly this name.*list_collections/,
+    ],
+    [404, "Collection not found", "/collections/3", /not found or already deleted/],
+  ];
+  for (const [status, message, path, expected] of cases)
+    assert.match(
+      (await hintOf(new BookOrbitError(message, status, path))) ?? "",
+      expected,
+      message,
+    );
+});
+
 test("an invalid API key gets a hint unless the message already explains it", async () => {
   assert.match(
     (await hintOf(new BookOrbitError("Invalid API key", 401, "/books/3"))) ?? "",

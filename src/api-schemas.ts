@@ -550,6 +550,25 @@ export const librarySchema = z
   .passthrough();
 export const namedShelfSchema = z.object({ id, name: z.string() }).passthrough();
 
+/** A collection as the write routes return it (`packages/types/src/collection.ts`). */
+export const collectionSchema = z
+  .object({
+    id,
+    name: z.string(),
+    bookCount: z.number(),
+    icon: z.string().nullable().optional(),
+    description: z.string().nullable().optional(),
+    isPublic: z.boolean().optional(),
+    isOwner: z.boolean().optional(),
+    coverAspectRatio: z.string().optional(),
+    syncToKobo: z.boolean().optional(),
+    displayOrder: z.number().optional(),
+    createdAt: z.string().optional(),
+    updatedAt: z.string().optional(),
+  })
+  .passthrough();
+export type Collection = z.infer<typeof collectionSchema>;
+
 /** GET /reading-history (v3.6+); `outcome` and `sources` stay open strings. */
 const readingHistoryItemSchema = z
   .object({
