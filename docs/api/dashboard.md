@@ -574,4 +574,4 @@ Currently-reading entries retain `readFileId`, `readFileFormat`, nullable `readA
 
 App Attest only since v3.7, and not offered by the widget batch, so the MCP no longer exposes it. It returned a bounded array of highlight cards. Use `list_annotations` for the user's highlights.
 
-Selected shelf, currently-reading, and highlights contracts are verified against [dashboard types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/packages/types/src/dashboard.ts). Other widget examples above are retained reference examples rather than fully re-audited response schemas.
+Selected shelf, currently-reading, and highlights contracts are verified against [dashboard types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/packages/types/src/dashboard.ts). Other widget examples above are retained reference examples rather than fully re-audited response schemas.

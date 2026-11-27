@@ -28,18 +28,26 @@ async function check(name: string, args: Record<string, unknown> = {}): Promise<
 try {
   await client.connect(transport);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 43);
-  assert.ok(
+  const writes = [
+    "add_books_to_collection",
+    "create_collection",
+    "delete_collection",
+    "remove_books_from_collection",
+    "request_book",
+    "set_rating",
+    "set_read_status",
+    "update_collection",
+  ];
+  assert.equal(tools.length, 60);
+  assert.deepEqual(
     tools
-      .filter((tool) => tool.name !== "request_book")
-      .every((tool) => tool.annotations?.readOnlyHint),
-  );
-  assert.equal(
-    tools.find((tool) => tool.name === "request_book")?.annotations?.readOnlyHint,
-    false,
+      .filter((tool) => tool.annotations?.readOnlyHint !== true)
+      .map((tool) => tool.name)
+      .sort(),
+    writes,
   );
   console.log(
-    `MCP ${client.getServerVersion()?.version}: ${tools.length - 1} read-only tools and one request-write tool`,
+    `MCP ${client.getServerVersion()?.version}: ${tools.length - writes.length} read-only tools and ${writes.length} write tools (writes are never invoked here)`,
   );
   await check("search_library", { query: "book", limit: 1 });
   await check("get_book_shelf", { type: "recently-added", limit: 1 });

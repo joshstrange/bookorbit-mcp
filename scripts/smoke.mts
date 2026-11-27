@@ -1,4 +1,4 @@
-/** Read-only v3.2.0 API compatibility smoke. Logs statuses, never library data/text. */
+/** Read-only v3.10.0 API compatibility smoke. Logs statuses, never library data/text. */
 import { existsSync } from "node:fs";
 import { BookOrbitClient } from "../src/bookorbit-client.js";
 import { loadConfig } from "../src/config.js";

@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server for finding books, reading EPUB text, and inspecting your library and reading history in a self-hosted [BookOrbit](https://github.com/bookorbit/bookorbit) instance.
 
-MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **60 tools**: 52 read-only tools and 8 write tools, the beta `request_book` and the [writes](#writes) to your own reading state and collections. Read-only describes the operation: `query_books`, `get_genre_books`, `get_library_facets` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent. Every write's description starts with `WRITE:`.
+MCP **v0.3.0** targets **BookOrbit v3.10.0**. It exposes **60 tools**: 52 read-only tools and 8 write tools, the beta `request_book` and the [writes](#writes) to your own reading state and collections. Read-only describes the operation: `query_books`, `get_genre_books`, `get_library_facets` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent. Every write's description starts with `WRITE:`.
 
 ## How it works
 
@@ -143,7 +143,7 @@ When series are collapsed, book cards retain `seriesId` and a compact `collapsed
 
 ## Requirements and configuration
 
-Use BookOrbit **v3.2.0** with an account that can access the desired libraries. The server runs locally for one configured user. Older-server compatibility is outside this release's scope.
+Use BookOrbit **v3.10.0** with an account that can access the desired libraries. The server runs locally for one configured user. Older-server compatibility is outside this release's scope.
 
 Set environment variables, or use a gitignored local `.env` (see `.env.example`):
 
@@ -245,6 +245,6 @@ Chapters follow flattened TOC entries and fragment ranges. A missing/null TOC fa
 
 Text caches are separated by server, authenticated user, book, EPUB file, and parser version. Each text call verifies current book access before returning cached content. Metadata changes, a 24-hour expiry, missing sections, or corrupt cache data trigger rebuilding. Builds fetch at most four spine files concurrently and publish atomically; old unscoped caches are ignored. Discovery, annotations, bookmarks, reading state, and statistics remain live and uncached.
 
-Text extraction is EPUB-only. This release adds no conversion, local parsing of other formats, audiobook content tools, PDF/comic content tools, administrative request workflows, podcast tools (disabled upstream in v3.2), exports, RAG/embeddings, admin tools, integration mutations, or library metadata writes; the only writes are book requests, your own [reading state](#writes) and your own collections. Existing metadata and progress inspection remains available for other formats.
+Text extraction is EPUB-only. This release adds no conversion, local parsing of other formats, audiobook content tools, PDF/comic content tools, administrative request workflows, podcast tools (disabled upstream since v3.2), exports, RAG/embeddings, admin tools, integration mutations, or library metadata writes; the only writes are book requests, your own [reading state](#writes) and your own collections. Existing metadata and progress inspection remains available for other formats.
 
 The [API audit](docs/api/README.md) records upstream versions, sources, and the difference between HTTP responses and MCP shaping.

@@ -7,6 +7,13 @@ Reviewed 2026-11-27 for bookorbit-mcp v0.3.0 (43 tools; targets BookOrbit v3.2.0
 
 No live calls were made. The breakages come from reading the upstream source and are not yet confirmed against Tower.
 
+## Outcome (2026-11-27)
+
+Josh approved B1–B3, G1–G11, W1–W4, W7 and the writes X1–X3. The target is now **BookOrbit v3.10.0**: a further v3.9.0 → v3.10.0 source diff found no breakages, only additive edition fields and per-work counting. All approved items landed on `http-mode`, which raised the tool count from 43 to 60 (52 reads, 8 writes). `get_reading_activity` was removed (B1). Not built: W5 (structured output), W6 (filter sugar), X4 (progress writes), X5 (metadata edits). Two corrections to the tables below:
+
+- **B2 provider IDs:** they stay capped at 255. `POST /book-requests`, the availability DTO and the database column all cap at 255; only the lookup route accepts 512.
+- **G7 `targetBookId`:** it only helps books with no ebook-kind file. Otherwise the server returns 400 `SUBMIT_TARGET_BOOK_HAS_MEDIUM`.
+
 ## Breakages on v3.7.0 and later
 
 | ID  | Breakage                                                                                                                                                                                                                                                                                                                                                                                                                     | Affected tools                                                                                                                  | Proposed fix                                                                                                                                                                                                                                                                                                                                                                                                                                          | Effort |

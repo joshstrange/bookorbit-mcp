@@ -1,8 +1,8 @@
 # BookOrbit HTTP API reference
 
-This reference supports **bookorbit-mcp v0.3.0** against **BookOrbit v3.2.0**, audited **2026-10-02**. The pinned stable commit is `d1b3fae7f701ba5e0e95192804aeec95ad49353b`; the comparison baseline is the July 15 commit `014c0af456194d05e4c169bc87b9b1f7d8658ab9`.
+This reference supports **bookorbit-mcp v0.3.0** against **BookOrbit v3.10.0**, re-audited **2026-11-27** from source. The pinned stable commit is `cf04f93832a0a89323da16fd82f32ffbc8f59fde` (`v3.10.0`). The original audit (2026-10-02) pinned v3.2.0 `d1b3fae7f701ba5e0e95192804aeec95ad49353b`; the re-audit diffed every consumed controller, DTO and shared type v3.2.0 → v3.9.0 → v3.10.0 and wrote new pages for the endpoints added since. See the [coverage review](../coverage-review-2026-11.md).
 
-The live `GET /api/docs-json` identified v3.2.0 and **655 paths** during the audit. It establishes routes and request schemas, but many response schemas are opaque. Pinned upstream controllers, DTOs, services, and shared types establish the selected response contracts documented here. A future live spec may describe a different release; it does not replace this versioned audit.
+The live `GET /api/docs-json` identified v3.2.0 and **655 paths** during the original audit; the November re-audit made no live calls. It establishes routes and request schemas, but many response schemas are opaque. Pinned upstream controllers, DTOs, services, and shared types establish the selected response contracts documented here. A future live spec may describe a different release; it does not replace this versioned audit.
 
 **Read-only is semantic.** `POST /books/query` reads library data; HTTP authentication POSTs establish/refresh the configured account session. `request_book` is the explicit beta write exception; the other tools inspect data. The broader reference includes historical HTTP reader/image/download routes that are not MCP tools.
 
@@ -46,7 +46,7 @@ The [project README](../../README.md) lists the **60 MCP tools**. HTTP routes do
 
 ## Source discipline
 
-Use the [v3.2.0 source tree](https://github.com/bookorbit/bookorbit/tree/d1b3fae7f701ba5e0e95192804aeec95ad49353b) as the primary contract source. Individual pages link directly to raw shared types and server code at `v3.2.0`. Controller route and DTO validation establish accepted inputs; shared types plus service/DTO response mapping establish payload fields. The sanitized live audit verifies deployment/version and representative responses without storing real book content or credentials.
+Use the [v3.10.0 source tree](https://github.com/bookorbit/bookorbit/tree/cf04f93832a0a89323da16fd82f32ffbc8f59fde) as the primary contract source. Individual pages link directly to raw shared types and server code at `v3.10.0`. Controller route and DTO validation establish accepted inputs; shared types plus service/DTO response mapping establish payload fields. The original sanitized live audit (v3.2.0) verified deployment/version and representative responses without storing real book content or credentials; the v3.10.0 re-audit is source-only, so run the live checks before relying on a newly consumed field.
 
 ## Writes
 

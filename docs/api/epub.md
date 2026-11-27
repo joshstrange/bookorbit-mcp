@@ -122,4 +122,4 @@ A null or absent TOC falls back to whole readable spine sections. Flattened TOC 
 
 Every text call authorizes current book access before using disk content. Cache isolation includes server, authenticated user, book, file, parser version, and metadata fingerprint. A 24-hour expiry or invalid/missing sections triggers a rebuild; complete generations are published atomically, with at most four concurrent XHTML requests across builds. Legacy per-book caches are ignored. Only extracted EPUB content is cached.
 
-The MCP resolves explicit file IDs from [book detail](books.md#single-book). The upstream reader request contract is defined by the [EPUB controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/reader/epub/epub.controller.ts).
+The MCP resolves explicit file IDs from [book detail](books.md#single-book). The upstream reader request contract is defined by the [EPUB controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/reader/epub/epub.controller.ts).

@@ -17,4 +17,4 @@ MCP tool: `get_reading_attempts(bookId, page?, pageSize?)`. The server checks bo
 
 This tool reads attempts only. It does not start a reread, reset progress, or edit historical outcomes. Results remain live and uncached.
 
-Verified against [shared book types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/packages/types/src/book.ts), [request DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/user-book-status/dto/reading-attempt.dto.ts), and [controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/book/reading-attempt.controller.ts).
+Verified against [shared book types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/packages/types/src/book.ts), [request DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/user-book-status/dto/reading-attempt.dto.ts), and [controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/book/reading-attempt.controller.ts).

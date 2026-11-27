@@ -8,4 +8,4 @@ Each summary includes `id`, `label`, `type`, `displayOrder`, nullable `archivedA
 
 Use the numeric ID as `custom:<id>` in `query_books` filters and sorts. Choose operators appropriate to the field type: for example, `contains` for text, `gte` for a number, or `isTrue` for a boolean. Values on `get_book` carry field IDs and typed values independently of this field catalog.
 
-Verified against [custom metadata types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/packages/types/src/custom-metadata.ts) and [controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/custom-metadata/custom-metadata.controller.ts).
+Verified against [custom metadata types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/packages/types/src/custom-metadata.ts) and [controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/custom-metadata/custom-metadata.controller.ts).
