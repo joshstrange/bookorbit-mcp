@@ -13,6 +13,7 @@
 - Tool annotations: `openWorldHint: true` on `search_requestable_books`, `search_author_metadata` and `request_book` (external metadata providers) and `false` on every other tool; `request_book` stays `destructiveHint: false`, `idempotentHint: false`.
 - Bounded retries: a `GET` outside `/auth/*` or an allowlisted read-only query POST (`/books/query`, `/smart-scopes/{id}/books/query`, `/genres|tags/{id}/books/query`, `/dashboard/widgets/batch`) is retried once after 300 ms on 502/503/504 or a network error. Timeouts are retried only for `GET`. Auth routes, request availability, `POST /book-requests` and writes are never retried.
 - New pass-through fields: author `gender`/`workCount`, book `providerIds`/`providerLinks`, series volume counts and `workCount`, attempt `rating`, session `sessionType`/`device`, annotation `starredAt`.
+- Reading history (BookOrbit v3.6+): `get_reading_history` (finished reads, completed only by default, with outcome, year/quarter, search, book and sort filters; MCP pages translated to BookOrbit's offset/limit, default 25, maximum 100), `get_reading_history_summary` (totals, records, goal) and `get_reading_history_marks` (a read's highlight and journal preview). They replace the removed `get_reading_activity` where possible; linked editions count as one work. 46 tools.
 
 ## 0.3.0 — 2026-10-02
 

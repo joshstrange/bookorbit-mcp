@@ -134,6 +134,21 @@ export interface ReadingSessionOpts {
   format?: string;
 }
 
+/** A calendar year, optionally one of its quarters; neither means all time. */
+export interface ReadingPeriod {
+  year?: number;
+  quarter?: number;
+}
+export interface ReadingHistoryOpts extends ReadingPeriod {
+  page?: number;
+  pageSize?: number;
+  /** BookOrbit's default is completed reads only. */
+  outcomes?: Array<"completed" | "skimmed" | "abandoned">;
+  search?: string;
+  bookId?: number;
+  sort?: "newest" | "oldest";
+}
+
 export interface ClientConfig {
   baseUrl: string;
   /**
@@ -667,6 +682,60 @@ export class BookOrbitClient {
     );
   }
 
+  /**
+   * A page of the user's finished reads (GET /reading-history). BookOrbit pages by
+   * offset/limit; the MCP's 1-based page and pageSize are translated both ways.
+   */
+  async getReadingHistory(opts: ReadingHistoryOpts = {}): Promise<
+    z.infer<typeof schemas.readingHistoryPageSchema> & {
+      page: number;
+      pageSize: number;
+    }
+  > {
+    const { page = 1, pageSize = 25, outcomes } = opts;
+    assertRange(page, 1, Number.MAX_SAFE_INTEGER, "page");
+    assertRange(pageSize, 1, 100, "pageSize");
+    assertPeriod(opts);
+    const body = await this.getJson<z.infer<typeof schemas.readingHistoryPageSchema>>(
+      `/reading-history${optionsQuery({
+        year: opts.year,
+        quarter: opts.quarter,
+        outcomes: outcomes?.length ? outcomes.join(",") : undefined,
+        search: opts.search,
+        bookId: opts.bookId,
+        sort: opts.sort,
+        offset: (page - 1) * pageSize,
+        limit: pageSize,
+      })}`,
+      schemas.readingHistoryPageSchema,
+    );
+    return {
+      ...body,
+      page: Math.floor(body.offset / body.limit) + 1,
+      pageSize: body.limit,
+    };
+  }
+
+  /** Totals, records and goal for a year, a quarter of it, or all time. */
+  async getReadingHistorySummary(opts: ReadingPeriod = {}): Promise<unknown> {
+    assertPeriod(opts);
+    return this.getJson(
+      `/reading-history/summary${optionsQuery({ year: opts.year, quarter: opts.quarter })}`,
+      schemas.readingHistorySummarySchema,
+    );
+  }
+
+  /** A preview of one read's highlights (at most 3) and journal entries (at most 2). */
+  async getReadingHistoryMarks(
+    attemptId: number,
+  ): Promise<z.infer<typeof schemas.readingHistoryMarksSchema>> {
+    assertRange(attemptId, 1, Number.MAX_SAFE_INTEGER, "attemptId");
+    return this.getJson(
+      `/reading-history/${attemptId}/marks`,
+      schemas.readingHistoryMarksSchema,
+    );
+  }
+
   // --- statistics & libraries (live, uncached) -----------------------------
 
   /** Library-wide totals. */
@@ -1158,6 +1227,12 @@ export class BookOrbitClient {
 function assertRange(value: number, min: number, max: number, name: string): void {
   if (!Number.isInteger(value) || value < min || value > max)
     throw new Error(`${name} must be an integer from ${min} to ${max}`);
+}
+
+/** BookOrbit answers a quarter without a year with a 400; refuse it before sending. */
+function assertPeriod(period: ReadingPeriod): void {
+  if (period.quarter != null && period.year == null)
+    throw new Error("quarter requires year");
 }
 
 function optionsQuery(opts?: object): string {

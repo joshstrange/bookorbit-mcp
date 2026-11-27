@@ -545,3 +545,58 @@ export const librarySchema = z
   .object({ id, name: z.string(), displayOrder: z.number() })
   .passthrough();
 export const namedShelfSchema = z.object({ id, name: z.string() }).passthrough();
+
+/** GET /reading-history (v3.6+); `outcome` and `sources` stay open strings. */
+const readingHistoryItemSchema = z
+  .object({
+    id,
+    bookId: id.nullable(),
+    title: nullableString,
+    authors: z.array(z.string()),
+    seriesName: nullableString.optional(),
+    seriesIndex: nullableString.optional(),
+    format: nullableString.optional(),
+    pageCount: nullableNumber.optional(),
+    startedOn: nullableString,
+    endedOn: nullableString,
+    outcome: z.string(),
+    readNumber: nullableNumber.optional(),
+    completedReads: z.number().optional(),
+    progressPercent: nullableNumber.optional(),
+    sessions: z.number(),
+    seconds: z.number(),
+    sources: z.array(z.string()).optional(),
+    rating: nullableNumber.optional(),
+    highlightCount: z.number().optional(),
+    journalCount: z.number().optional(),
+    removedAt: nullableString.optional(),
+  })
+  .passthrough();
+export const readingHistoryPageSchema = z
+  .object({
+    items: z.array(readingHistoryItemSchema),
+    offset: z.number().int().nonnegative(),
+    limit: z.number().int().positive(),
+    total: z.number().nonnegative(),
+    months: z.array(z.object({ month: z.string() }).passthrough()).nullish(),
+  })
+  .passthrough();
+export type ReadingHistoryItem = z.infer<typeof readingHistoryItemSchema>;
+export const readingHistorySummarySchema = z
+  .object({
+    year: nullableNumber,
+    quarter: nullableNumber,
+    reads: z.number(),
+    books: z.number(),
+    rereads: z.number(),
+    outcomes: z.record(z.number()),
+  })
+  .passthrough();
+export const readingHistoryMarksSchema = z
+  .object({
+    highlights: z.array(z.object({ id, text: z.string() }).passthrough()),
+    highlightCount: z.number(),
+    journal: z.array(z.object({ id, body: z.string() }).passthrough()),
+    journalCount: z.number(),
+  })
+  .passthrough();

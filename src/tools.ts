@@ -5,6 +5,7 @@ import { BookOrbitError } from "./bookorbit-client.js";
 import { registerDiscoveryTools } from "./discovery-tools.js";
 import { registerBookRequestTools } from "./book-request-tools.js";
 import { registerServerInfoTools } from "./server-info-tools.js";
+import { registerReadingStateTools } from "./reading-state-tools.js";
 import {
   EXTERNAL_READ_ANNOTATIONS,
   READ_ONLY_ANNOTATIONS,
@@ -1169,6 +1170,7 @@ export function registerTools(
       guard(async () => okImage(await client.getAuthorImage(authorId, size ?? "full"))),
   );
   registerDiscoveryTools(server, client);
+  registerReadingStateTools(server, client);
   registerBookRequestTools(server, client);
   registerServerInfoTools(server, client);
 }

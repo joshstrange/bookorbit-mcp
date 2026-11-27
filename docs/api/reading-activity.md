@@ -16,4 +16,6 @@ These routes accept only requests signed by an attested iOS or Android app key. 
 
 The other `/user-statistics/*` routes (`summary` and the charts behind `get_reading_statistic`) are not guarded and still work.
 
+For finished reads, per-read sessions and time, rereads, and yearly or quarterly totals, use the unguarded [reading history](reading-history.md) tools: `get_reading_history`, `get_reading_history_summary` and `get_reading_history_marks`. They do not cover the day-level calendar, session patterns or pace charts.
+
 Verified against the v3.10.0 [controller](https://github.com/bookorbit/bookorbit/blob/v3.10.0/server/src/modules/user-statistics/user-statistics.controller.ts) and [App Attest guard](https://github.com/bookorbit/bookorbit/blob/v3.10.0/server/src/modules/app-attest/app-attest.guard.ts).

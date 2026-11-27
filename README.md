@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server for finding books, reading EPUB text, and inspecting your library and reading history in a self-hosted [BookOrbit](https://github.com/bookorbit/bookorbit) instance.
 
-MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **43 tools**: 42 read-only tools and one beta request-write tool, `request_book`. Read-only describes the operation: `query_books` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent.
+MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **46 tools**: 45 read-only tools and one beta request-write tool, `request_book`. Read-only describes the operation: `query_books` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent.
 
 ## How it works
 
@@ -54,19 +54,22 @@ Tool errors keep BookOrbit's status, path and message. Known failures add a one-
 
 ### Reading state and statistics
 
-| Tool                                                | What it does                                                                                 |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `get_reading_progress(bookId)`                      | Per-file reading and available audiobook progress.                                           |
-| `list_currently_reading()`                          | Current books with file IDs/formats and resume modes.                                        |
-| `get_reading_sessions(bookId, page?, pageSize?, …)` | Session history and stats with date, format, and sort options.                               |
-| `get_bookmarks(bookId, page?, pageSize?)`           | Saved locations; locally paginates the upstream bookmark array.                              |
-| `get_reading_attempts(bookId, page?, pageSize?)`    | Server-paginated reading/rereading attempts and outcomes.                                    |
-| `get_library_stats()` / `get_reading_stats()`       | Library and personal reading totals.                                                         |
-| `get_library_statistic(kind, libraryIds?)`          | A library distribution, timeline, top-N chart, or metadata gauge.                            |
-| `get_reading_statistic(kind, days?, …)`             | Personal reading charts with per-kind options.                                               |
-| `get_dashboard_widget(kind)`                        | Headline widgets such as streak, goal and projection. Use `list_annotations` for highlights. |
+| Tool                                                                                         | What it does                                                                                    |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `get_reading_progress(bookId)`                                                               | Per-file reading and available audiobook progress.                                              |
+| `list_currently_reading()`                                                                   | Current books with file IDs/formats and resume modes.                                           |
+| `get_reading_sessions(bookId, page?, pageSize?, …)`                                          | Session history and stats with date, format, and sort options.                                  |
+| `get_bookmarks(bookId, page?, pageSize?)`                                                    | Saved locations; locally paginates the upstream bookmark array.                                 |
+| `get_reading_attempts(bookId, page?, pageSize?)`                                             | Server-paginated reading/rereading attempts and outcomes.                                       |
+| `get_reading_history(page?, pageSize?, year?, quarter?, outcomes?, search?, bookId?, sort?)` | Finished reads across the library (completed only by default), with per-month counts on page 1. |
+| `get_reading_history_summary(year?, quarter?)`                                               | Totals, records, outcomes, formats, sources and goal for a year, quarter or all time.           |
+| `get_reading_history_marks(attemptId)`                                                       | A read's highlight and journal preview (at most 3 and 2) with total counts.                     |
+| `get_library_stats()` / `get_reading_stats()`                                                | Library and personal reading totals.                                                            |
+| `get_library_statistic(kind, libraryIds?)`                                                   | A library distribution, timeline, top-N chart, or metadata gauge.                               |
+| `get_reading_statistic(kind, days?, …)`                                                      | Personal reading charts with per-kind options.                                                  |
+| `get_dashboard_widget(kind)`                                                                 | Headline widgets such as streak, goal and projection. Use `list_annotations` for highlights.    |
 
-See [attempts](docs/api/reading-attempts.md) for exact contracts. Since BookOrbit v3.7 the reading-activity routes accept only App-Attested iOS/Android requests, so this server has no reading-activity tool; see [reading activity](docs/api/reading-activity.md). The dashboard widgets with the same guard are fetched through the unguarded widget batch instead ([dashboard](docs/api/dashboard.md)).
+See [attempts](docs/api/reading-attempts.md) and [reading history](docs/api/reading-history.md) for exact contracts. Reading history pages are translated to BookOrbit's offset/limit, and since BookOrbit v3.10 linked editions count as one work (finishing a second edition is a reread). Since BookOrbit v3.7 the reading-activity routes accept only App-Attested iOS/Android requests, so the removed `get_reading_activity` has no direct replacement; the reading-history tools replace it where possible ([reading activity](docs/api/reading-activity.md)). The dashboard widgets with the same guard are fetched through the unguarded widget batch instead ([dashboard](docs/api/dashboard.md)).
 
 ### Highlights and notes
 
