@@ -22,8 +22,10 @@ import { z } from "zod";
 import * as schemas from "./api-schemas.js";
 import {
   parseWriteInput,
+  setRatingInputSchema,
   setReadStatusInputSchema,
   uniqueIds,
+  type SetRatingInput,
   type SetReadStatusInput,
 } from "./write-schema.js";
 import {
@@ -652,6 +654,27 @@ export class BookOrbitClient {
         ...(opts.finishedAt !== undefined && { finishedAt: opts.finishedAt }),
       },
       "the read status change",
+    );
+    await res.body?.cancel().catch(() => undefined);
+    return { httpStatus: res.status, bookIds };
+  }
+
+  /**
+   * Set (or, with null, clear) the user's own rating on explicit books via
+   * POST /books/bulk-set-rating. `rating` is always sent: BookOrbit treats an
+   * omitted rating as a clear. Atomic; books with a locked rating are skipped
+   * silently, and the 204 carries no per-book result.
+   */
+  async setRating(
+    input: SetRatingInput,
+  ): Promise<{ httpStatus: number; bookIds: number[] }> {
+    const opts = parseWriteInput(setRatingInputSchema, input);
+    const bookIds = uniqueIds(opts.bookIds);
+    const res = await this.sendWrite(
+      "/books/bulk-set-rating",
+      "POST",
+      { bookIds, rating: opts.rating },
+      "the rating change",
     );
     await res.body?.cancel().catch(() => undefined);
     return { httpStatus: res.status, bookIds };

@@ -93,6 +93,8 @@ export function remediationHint(error: BookOrbitError): string | undefined {
     const permission = /Missing permission: ([a-z_]+(?: or [a-z_]+)*)/.exec(
       error.message,
     )?.[1];
+    if (permission === "library_edit_metadata" && path === "/books/bulk-set-rating")
+      return "BookOrbit requires the library_edit_metadata permission to set ratings, even though a rating is personal (per-user); ask an admin to grant it (an API key must also be granted it).";
     if (permission)
       return `The account lacks the BookOrbit permission ${permission}; ask an admin to grant it (an API key must also be granted it).`;
     if (/Demo-restricted account/i.test(error.message))

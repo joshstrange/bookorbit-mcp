@@ -185,12 +185,12 @@ function payload(result: Awaited<ReturnType<Client["callTool"]>>) {
 }
 
 /** Exactly the tools that change BookOrbit state (`readOnlyHint: false`). */
-const WRITE_TOOLS = ["request_book", "set_read_status"];
+const WRITE_TOOLS = ["request_book", "set_read_status", "set_rating"];
 
 test("MCP transport advertises the complete tool surface and validates arguments", async (t) => {
   const { client, requests } = await setup(t);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 54);
+  assert.equal(tools.length, 55);
   assert.equal(
     tools.some((tool) => tool.name === "get_reading_activity"),
     false,

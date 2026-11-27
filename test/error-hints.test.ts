@@ -69,6 +69,16 @@ test("bulk write refusals name the cause", async () => {
   assert.match(
     (await hintOf(
       new BookOrbitError(
+        "Missing permission: library_edit_metadata",
+        403,
+        "/books/bulk-set-rating",
+      ),
+    )) ?? "",
+    /library_edit_metadata.*personal/,
+  );
+  assert.match(
+    (await hintOf(
+      new BookOrbitError(
         "Demo-restricted account cannot perform bulk edits",
         403,
         "/books/bulk-set-status",

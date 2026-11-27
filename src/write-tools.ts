@@ -4,7 +4,11 @@ import {
   WriteNotConfirmedError,
   type BookOrbitClient,
 } from "./bookorbit-client.js";
-import { MAX_WRITE_BOOK_IDS, setReadStatusInputShape } from "./write-schema.js";
+import {
+  MAX_WRITE_BOOK_IDS,
+  setRatingInputShape,
+  setReadStatusInputShape,
+} from "./write-schema.js";
 import { errorText, fail, ok, type ToolResult } from "./tool-utils.js";
 
 /** A write that replaces existing state; repeating it converges. */
@@ -79,5 +83,35 @@ export function registerWriteTools(server: McpServer, client: BookOrbitClient): 
           note: "BookOrbit returns no per-book result, and the stored status can differ from the one requested; read it back with get_book or get_reading_attempts.",
         });
       }, statusNote),
+  );
+  server.registerTool(
+    "set_rating",
+    {
+      title: "Set rating",
+      annotations: OVERWRITE_ANNOTATIONS,
+      description:
+        `WRITE: Set the user's own star rating on 1-${MAX_WRITE_BOOK_IDS} books (POST /books/bulk-set-rating): whole stars 1-5, or null clears it. ` +
+        "The rating is personal (per-user; other users' ratings are untouched) and is also stored on the user's latest completed read of each book. " +
+        "BookOrbit still requires the library_edit_metadata permission (an API key must be a write key granted it). " +
+        "Books whose rating field is locked by an editor are skipped silently; BookOrbit does not report which, so confirm with get_book. " +
+        "Atomic: on a refusal nothing changes. Never retried automatically.",
+      inputSchema: setRatingInputShape,
+    },
+    async (input) =>
+      writeGuard(
+        async () => {
+          const result = await client.setRating(input);
+          return ok({
+            httpStatus: result.httpStatus,
+            rating: input.rating,
+            bookIds: result.bookIds,
+            note: "BookOrbit returns no per-book result and silently skips books whose rating is locked; read ratings back with get_book.",
+          });
+        },
+        (error) =>
+          error instanceof WriteNotConfirmedError
+            ? "The rating write is atomic: either every unlocked book changed or none did. Check with get_book before retrying."
+            : "The rating write is atomic, so no rating changed.",
+      ),
   );
 }

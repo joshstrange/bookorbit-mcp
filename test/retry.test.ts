@@ -134,6 +134,7 @@ test("the retry allowlist is explicit: GETs outside /auth and the listed query P
     ["POST", "/book-requests"],
     ["POST", "/book-requests/availability"],
     ["POST", "/books/bulk-set-status"],
+    ["POST", "/books/bulk-set-rating"],
     ["POST", "/collections"],
     ["POST", "/collections/3/books"],
     ["PATCH", "/collections/3"],

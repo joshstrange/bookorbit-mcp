@@ -10,7 +10,7 @@ The live `GET /api/docs-json` identified v3.2.0 and **655 paths** during the aud
 
 Library endpoints use `<BOOKORBIT_URL>/api/v1/...`. Configure the instance base URL, without `/api/v1`; the client strips a trailing slash. Bearer authentication is required unless a page explicitly says otherwise. See [authentication.md](authentication.md) for API keys, native login, rotating refresh tokens, and static-session requirements.
 
-**Retries.** `isRetryableRequest` in `src/bookorbit-client.ts` is an explicit allowlist: `GET` routes outside `/auth/*`, and the read-only query POSTs `/books/query`, `/smart-scopes/{id}/books/query`, `/genres/{id}/books/query`, `/tags/{id}/books/query` (with or without `?libraryId=`), `/libraries/{id}/books/facets` and `/dashboard/widgets/batch`. Those are retried once, after 300 ms, on 502, 503, 504 or a network error; a timeout is retried only for a `GET`. Auth routes, `POST /book-requests/availability`, `POST /book-requests`, `POST /books/bulk-set-status` and any other write are never retried, so an uncertain write is never repeated.
+**Retries.** `isRetryableRequest` in `src/bookorbit-client.ts` is an explicit allowlist: `GET` routes outside `/auth/*`, and the read-only query POSTs `/books/query`, `/smart-scopes/{id}/books/query`, `/genres/{id}/books/query`, `/tags/{id}/books/query` (with or without `?libraryId=`), `/libraries/{id}/books/facets` and `/dashboard/widgets/batch`. Those are retried once, after 300 ms, on 502, 503, 504 or a network error; a timeout is retried only for a `GET`. Auth routes, `POST /book-requests/availability`, `POST /book-requests`, `POST /books/bulk-set-status`, `POST /books/bulk-set-rating` and any other write are never retried, so an uncertain write is never repeated.
 
 MCP pages are **one-based**. Upstream browse, `/genres`/`/tags` and the `.../books/query` pages are **zero-based**. `/reading-history` uses **offset/limit**. Upstream annotations, book sessions, reading attempts and `/book-requests` are **one-based**. Bookmarks and `/reading-progress` return unpaged arrays; the MCP slices them locally. Pages below describe HTTP conventions and explicitly identify MCP shaping where they differ.
 
@@ -35,13 +35,13 @@ All examples are synthetic placeholders. Nullable fields stay nullable, series i
 | [Reading activity](reading-activity.md)                         | Unavailable since v3.7 (App Attest); no MCP tool                              |
 | [Dashboard](dashboard.md)                                       | Widget batch, App Attest routing, resume IDs, shelf envelope                  |
 | [Server info](server-info.md)                                   | `/health`, `/app-info` version and features, `/auth/me` identity              |
-| [Reading-state writes](reading-state-writes.md)                 | `bulk-set-status` selection, side effects, date rules, non-atomic errors      |
+| [Reading-state writes](reading-state-writes.md)                 | `bulk-set-status` and `bulk-set-rating`: selection, side effects, permissions |
 
 ## Additional reference pages
 
 [Authors](authors.md), [collections](collections.md), [libraries](libraries.md), [metadata facets](metadata.md), [library statistics](statistics.md), [user statistics](user-statistics.md), [reader preferences](reader.md), [comic reader](cbz.md), and [OPDS](opds.md) retain useful endpoint descriptions. Only selected claims were rechecked in this v3.2.0 audit; detailed legacy examples on these pages are illustrative, not a complete verified response schema. Follow their pinned source links where present and verify any new consumed field against the target release before implementing it.
 
-The [project README](../../README.md) lists the **54 MCP tools**. HTTP routes documented here do not imply additional MCP functionality. EPUB text, local single-user operation, and library inspection plus beta ebook requests define this release's scope. Conversion, local non-EPUB parsing, new audiobook/PDF/comic content tools, administrative request workflows, podcasts (disabled upstream in v3.2), exports, RAG, administrative writes, and integration mutations are excluded.
+The [project README](../../README.md) lists the **55 MCP tools**. HTTP routes documented here do not imply additional MCP functionality. EPUB text, local single-user operation, and library inspection plus beta ebook requests define this release's scope. Conversion, local non-EPUB parsing, new audiobook/PDF/comic content tools, administrative request workflows, podcasts (disabled upstream in v3.2), exports, RAG, administrative writes, and integration mutations are excluded.
 
 ## Source discipline
 
@@ -49,4 +49,4 @@ Use the [v3.2.0 source tree](https://github.com/bookorbit/bookorbit/tree/d1b3fae
 
 ## Writes
 
-MCP v0.3.0 added [book requests](book-requests.md): a bounded metadata search and `POST /book-requests` for the selected record. The search and availability pass are read-only. The unreleased version adds [reading-state writes](reading-state-writes.md) (`set_read_status`, `POST /books/bulk-set-status`). Every write needs a password login or a write-access API key, sends explicit book IDs only, and is never retried. The historical read-only API audit still describes the other tools.
+MCP v0.3.0 added [book requests](book-requests.md): a bounded metadata search and `POST /book-requests` for the selected record. The search and availability pass are read-only. The unreleased version adds [reading-state writes](reading-state-writes.md) (`set_read_status` and `set_rating`, `POST /books/bulk-set-status` and `/books/bulk-set-rating`). Every write needs a password login or a write-access API key, sends explicit book IDs only, and is never retried. The historical read-only API audit still describes the other tools.

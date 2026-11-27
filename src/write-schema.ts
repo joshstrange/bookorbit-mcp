@@ -97,3 +97,16 @@ export const setReadStatusInputSchema = z
       });
   });
 export type SetReadStatusInput = z.input<typeof setReadStatusInputSchema>;
+
+export const setRatingInputShape = {
+  bookIds: writeBookIds,
+  rating: z
+    .number()
+    .int()
+    .min(1)
+    .max(5)
+    .nullable()
+    .describe("Whole stars 1-5, or null to clear the rating. Required."),
+};
+export const setRatingInputSchema = z.object(setRatingInputShape);
+export type SetRatingInput = z.input<typeof setRatingInputSchema>;
