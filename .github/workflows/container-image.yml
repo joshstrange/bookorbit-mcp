@@ -46,6 +46,7 @@ jobs:
           flavor: latest=false
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag
             type=sha,format=short
 
       - name: Build and push (linux/amd64 for Unraid)
