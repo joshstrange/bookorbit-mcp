@@ -18,16 +18,46 @@ const SNIPPET_CONTEXT = 140;
 const PARSER_VERSION = "toc-v3";
 const MAX_HITS_PER_SECTION = 5;
 
+/**
+ * Bounds on one EPUB text build, so a malformed or hostile book cannot exhaust
+ * memory, disk or upstream requests. They are generous on purpose: a large
+ * omnibus (a 14-volume box set of about 4.4 million words) has under 1,000
+ * TOC sections and spine files, roughly 25 million characters of text and
+ * well under 64 MiB of XHTML. Real books stay far below every limit.
+ */
+export interface EpubBuildLimits {
+  /** MCP sections after flattening the TOC (each becomes a cache file). */
+  maxSections: number;
+  /** Distinct spine files fetched from BookOrbit (one request each). */
+  maxSpineFiles: number;
+  /** Total UTF-8 bytes of fetched XHTML, held in memory during the build. */
+  maxXhtmlBytes: number;
+  /** Total characters of extracted text, written to the cache. */
+  maxTextChars: number;
+}
+export const EPUB_BUILD_LIMITS: Readonly<EpubBuildLimits> = Object.freeze({
+  maxSections: 2000,
+  maxSpineFiles: 1000,
+  maxXhtmlBytes: 64 * 1024 * 1024,
+  maxTextChars: 32_000_000,
+});
+
 /** Orchestrates the client, EPUB structure resolution, extraction, and cache. */
 export class BookService {
   private inflight = new Map<string, Promise<CachedBook>>();
   private activeFetches = 0;
   private waitingFetches: Array<() => void> = [];
 
+  private readonly limits: EpubBuildLimits;
+
   constructor(
     private readonly client: BookOrbitClient,
     private readonly cache: BookCache,
-  ) {}
+    /** Overrides for tests; production uses `EPUB_BUILD_LIMITS`. */
+    limits: Partial<EpubBuildLimits> = {},
+  ) {
+    this.limits = { ...EPUB_BUILD_LIMITS, ...limits };
+  }
 
   /** Resolve the live book before using cached content or an in-flight build. */
   private async getContent(bookId: number, fileId?: number): Promise<CachedBook> {
@@ -131,16 +161,43 @@ export class BookService {
     const { bookId, fileId } = identity;
     const info = await this.client.getEpubInfo(bookId, fileId);
     const sections = resolveSections(info);
+    const limits = this.limits;
+    if (sections.length > limits.maxSections)
+      throw tooLarge(
+        bookId,
+        `${sections.length} sections, over the ${limits.maxSections}-section limit`,
+      );
 
     // Fetch each referenced spine file exactly once.
     const uniqueHrefs = [...new Set(sections.map((s) => s.spineHref))];
+    if (uniqueHrefs.length > limits.maxSpineFiles)
+      throw tooLarge(
+        bookId,
+        `${uniqueHrefs.length} spine files, over the ${limits.maxSpineFiles}-file limit`,
+      );
     const files = new Map<string, string>();
     let next = 0;
+    let xhtmlBytes = 0;
+    // After any failure, workers finish their current fetch and take no more.
+    let stopped = false;
     await Promise.all(
       Array.from({ length: Math.min(4, uniqueHrefs.length) }, async () => {
-        while (next < uniqueHrefs.length) {
+        while (!stopped && next < uniqueHrefs.length) {
           const href = uniqueHrefs[next++];
-          files.set(href, await this.fetchFile(bookId, fileId, href));
+          try {
+            const html = await this.fetchFile(bookId, fileId, href);
+            if (stopped) return;
+            xhtmlBytes += Buffer.byteLength(html, "utf8");
+            if (xhtmlBytes > limits.maxXhtmlBytes)
+              throw tooLarge(
+                bookId,
+                `XHTML over the ${limits.maxXhtmlBytes}-byte limit (${formatMiB(limits.maxXhtmlBytes)})`,
+              );
+            files.set(href, html);
+          } catch (error) {
+            stopped = true;
+            throw error;
+          }
         }
       }),
     );
@@ -154,6 +211,11 @@ export class BookService {
       sectionTexts.push(text);
       const charCount = text.length;
       totalChars += charCount;
+      if (totalChars > limits.maxTextChars)
+        throw tooLarge(
+          bookId,
+          `more than ${limits.maxTextChars} characters of text, the extraction limit`,
+        );
       measured.push({
         ...section,
         charCount,
@@ -203,6 +265,16 @@ function fileFingerprint(book: BookDetail, file: BookFile): string {
       }),
     )
     .digest("hex");
+}
+
+function tooLarge(bookId: number, detail: string): Error {
+  return new Error(
+    `Book ${bookId}'s EPUB is too large to extract: ${detail}. Its text is not available through this server.`,
+  );
+}
+
+function formatMiB(bytes: number): string {
+  return `${Math.round((bytes / 1024 / 1024) * 10) / 10} MiB`;
 }
 
 function countWords(text: string): number {

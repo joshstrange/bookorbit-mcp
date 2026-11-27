@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { BookCache } from "../src/cache.js";
-import { BookService } from "../src/book-service.js";
+import {
+  BookService,
+  EPUB_BUILD_LIMITS,
+  type EpubBuildLimits,
+} from "../src/book-service.js";
 import type { BookOrbitClient } from "../src/bookorbit-client.js";
 import type { EpubInfo } from "../src/types.js";
 
@@ -32,7 +36,11 @@ const epub = (id = 901, role = "PRIMARY") => ({
   contentVersion: "2026-10-01T00:00:00.000Z" as string | null,
 });
 
-async function freshService(t: TestContext, dir?: string) {
+async function freshService(
+  t: TestContext,
+  dir?: string,
+  limits?: Partial<EpubBuildLimits>,
+) {
   dir ??= await mkdtemp(join(tmpdir(), "bookorbit-test-"));
   t.after(() => rm(dir!, { recursive: true, force: true }));
   const state = {
@@ -47,6 +55,8 @@ async function freshService(t: TestContext, dir?: string) {
     peak: 0,
     delay: 0,
     onFetch: undefined as (() => void) | undefined,
+    failPath: undefined as string | undefined,
+    body: undefined as string | undefined,
   };
   const fileFetches: Array<{ bookId: number; fileId: number | undefined; path: string }> =
     [];
@@ -72,7 +82,9 @@ async function freshService(t: TestContext, dir?: string) {
       state.active++;
       state.peak = Math.max(state.peak, state.active);
       try {
+        if (path === state.failPath) throw new Error(`synthetic failure on ${path}`);
         if (state.delay) await new Promise((resolve) => setTimeout(resolve, state.delay));
+        if (state.body !== undefined) return state.body;
         return path.endsWith("bundle.xhtml")
           ? chapterXhtml
           : `<html><body><p>Content of ${path} from file ${fileId}</p></body></html>`;
@@ -85,7 +97,7 @@ async function freshService(t: TestContext, dir?: string) {
   return {
     dir,
     cache,
-    service: new BookService(client, cache),
+    service: new BookService(client, cache, limits),
     state,
     fileFetches,
     infoFetches,
@@ -411,4 +423,91 @@ test("keeps book 327 in EPUB endpoint routes and selects file 69 separately", as
     },
   );
   assert.ok(fileFetches.length > 0);
+});
+
+const spineOnly = (count: number): EpubInfo => ({
+  ...info,
+  toc: null,
+  spine: Array.from({ length: count }, (_, i) => ({
+    idref: `part${i}`,
+    href: `part${i}.xhtml`,
+    mediaType: "application/xhtml+xml",
+    linear: true,
+  })),
+});
+
+test("EPUB build limits default to the documented generous values", () => {
+  assert.deepEqual(EPUB_BUILD_LIMITS, {
+    maxSections: 2000,
+    maxSpineFiles: 1000,
+    maxXhtmlBytes: 64 * 1024 * 1024,
+    maxTextChars: 32_000_000,
+  });
+});
+
+test("an EPUB over the section limit is refused before any XHTML is fetched", async (t) => {
+  const { service, state, fileFetches, dir } = await freshService(t, undefined, {
+    maxSections: 5,
+  });
+  state.info = spineOnly(6);
+  await assert.rejects(
+    service.getParsedBook(327),
+    /6 sections, over the 5-section limit/,
+  );
+  assert.equal(fileFetches.length, 0);
+  assert.deepEqual(await diskFiles(dir), []);
+  state.info = spineOnly(5);
+  assert.equal((await service.getParsedBook(327)).sections.length, 5);
+});
+
+test("an EPUB over the spine file limit is refused before any XHTML is fetched", async (t) => {
+  const { service, state, fileFetches } = await freshService(t, undefined, {
+    maxSpineFiles: 3,
+  });
+  state.info = spineOnly(4);
+  await assert.rejects(
+    service.getParsedBook(327),
+    /4 spine files, over the 3-file limit/,
+  );
+  assert.equal(fileFetches.length, 0);
+});
+
+test("XHTML past the byte limit stops the build and schedules no more fetches", async (t) => {
+  const { service, state, fileFetches, dir } = await freshService(t, undefined, {
+    maxXhtmlBytes: 2500,
+  });
+  state.info = spineOnly(20);
+  // Multi-byte text: 1,000 bytes per file, so the third file crosses the limit.
+  state.body = `<html><body><p>${"é".repeat(483)}a</p></body></html>`;
+  assert.equal(Buffer.byteLength(state.body), 1000);
+  await assert.rejects(service.getParsedBook(327), /XHTML over the 2500-byte limit/);
+  assert.ok(fileFetches.length < 20, `fetched ${fileFetches.length} of 20`);
+  assert.deepEqual(await diskFiles(dir), []);
+});
+
+test("extracted text past the character limit is refused and not cached", async (t) => {
+  const { service, state, dir } = await freshService(t, undefined, {
+    maxTextChars: 250,
+  });
+  state.info = spineOnly(3);
+  state.body = `<html><body><p>${"a".repeat(100)}</p></body></html>`;
+  await assert.rejects(
+    service.getParsedBook(327),
+    /more than 250 characters of text, the extraction limit/,
+  );
+  assert.deepEqual(await diskFiles(dir), []);
+});
+
+test("one failed spine fetch stops scheduling the remaining fetches", async (t) => {
+  const { service, state, fileFetches } = await freshService(t);
+  state.info = spineOnly(20);
+  state.delay = 10;
+  state.failPath = "part0.xhtml";
+  await assert.rejects(service.getParsedBook(327), /synthetic failure on part0.xhtml/);
+  // Give any still-running workers time to (wrongly) pick up more files.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(
+    fileFetches.length <= 4,
+    `fetched ${fileFetches.length} files after a failure`,
+  );
 });

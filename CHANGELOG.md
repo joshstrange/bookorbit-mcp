@@ -6,6 +6,7 @@ Hardening ideas from PR #3 by cheloveq.
 
 - Text cache fingerprint includes each EPUB file's `fileHash` and `contentVersion` (BookOrbit's file `updatedAt`), so a file replaced in place with the same book `updatedAt`, size and name is re-extracted. The parser version is bumped, so existing caches rebuild once.
 - After a text cache build, the book detail is read again and its fingerprint recomputed before publishing. A book that changed (or became inaccessible) while its text was extracted is discarded with "the book changed while its text was being extracted; try again", so mixed content is never cached.
+- EPUB build bounds: a text build is refused with a tool error naming the limit when the EPUB has more than 2,000 sections or 1,000 distinct spine files (checked before any XHTML is fetched), more than 64 MiB of XHTML, or more than 32 million characters of extracted text. Nothing is cached. When one spine fetch fails, no further fetches are scheduled.
 
 ## 0.4.0 — 2026-11-27
 
