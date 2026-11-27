@@ -235,6 +235,7 @@ npm run typecheck
 npm run lint
 npm run format:check
 npm run build
+npm run test:built  # after build: stdio initialize + tools/list against dist/server.js, offline
 npm run dev       # server from source over stdio
 npm run dev:http  # server from source over HTTP
 
