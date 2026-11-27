@@ -75,6 +75,7 @@ export interface SeriesBooksOpts extends PageOpts {
   sort?: "seriesIndex" | "title" | "addedAt";
   order?: "asc" | "desc";
   libraryId?: number;
+  collapseLinked?: boolean;
 }
 export interface AuthorOpts extends PageOpts {
   q?: string;
@@ -92,6 +93,7 @@ export interface AuthorBooksOpts extends PageOpts {
   order?: "asc" | "desc";
   libraryId?: number;
   collapseSeries?: boolean;
+  collapseLinked?: boolean;
 }
 interface AnnotationFilters {
   page?: number;

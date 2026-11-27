@@ -730,3 +730,68 @@ test("smart scope books use the query POST with zero-based pages and the scope's
   );
   assert.equal(requests.length, 2);
 });
+
+test("linked-edition folding reaches every listing that supports it", async () => {
+  const requests: Array<{ url: string; body?: unknown }> = [];
+  const c = client((url, init) => {
+    requests.push({
+      url: url.pathname + url.search,
+      ...(init.body ? { body: JSON.parse(String(init.body)) } : {}),
+    });
+    return json({ items: [], total: 0, bookTotal: 0, page: 0, size: 25 });
+  });
+  await c.queryBooks({ collapseLinked: true });
+  await c.getSmartScopeBooks(3, { collapseLinked: true });
+  await c.getSeriesBooks(2, { collapseLinked: true });
+  await c.getAuthorBooks(4, { collapseLinked: false });
+  assert.equal((requests[0].body as { collapseLinked: boolean }).collapseLinked, true);
+  assert.equal((requests[1].body as { collapseLinked: boolean }).collapseLinked, true);
+  assert.equal(requests[2].url, "/api/v1/series/2/books?page=0&collapseLinked=true");
+  assert.equal(requests[3].url, "/api/v1/authors/4/books?page=0&collapseLinked=false");
+});
+
+test("new optional v3.10 fields validate when present and may be absent", async () => {
+  const linkedCard = {
+    ...card,
+    editionName: "Full Cast",
+    linked: {
+      groupId: 4,
+      memberCount: 2,
+      books: [{ bookId: 2, libraryId: 1, formats: ["m4b"], mediaKind: "audiobook" }],
+    },
+  };
+  const page = (item: unknown) => json({ items: [item], total: 1, page: 0, size: 25 });
+  assert.equal(
+    (await client(() => page(linkedCard)).queryBooks({})).items[0].linked?.groupId,
+    4,
+  );
+  await assert.rejects(
+    client(() => page({ ...linkedCard, linked: { groupId: "x" } })).queryBooks({}),
+    /linked/,
+  );
+  const attempts = (items: unknown[]) => json({ items, total: 1, page: 1, pageSize: 25 });
+  const attempt = {
+    id: 1,
+    bookId: 1,
+    startedOn: null,
+    endedOn: null,
+    outcome: null,
+    origin: "manual",
+    externalProvider: null,
+    externalId: null,
+    totalSessions: 0,
+    totalSeconds: 0,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  };
+  assert.equal(
+    (await client(() => attempts([{ ...attempt, rating: 4 }])).getReadingAttempts(1))
+      .items[0].rating,
+    4,
+  );
+  await client(() => attempts([attempt])).getReadingAttempts(1);
+  await assert.rejects(
+    client(() => attempts([{ ...attempt, rating: "four" }])).getReadingAttempts(1),
+    /rating/,
+  );
+});

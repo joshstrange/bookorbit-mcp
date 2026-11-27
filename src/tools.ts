@@ -13,6 +13,7 @@ import {
   shapeBookListItem,
   shapeRelatedBook,
   shapeAnnotation,
+  shapeLinkedBook,
 } from "./tool-utils.js";
 import {
   annotationHubInputShape,
@@ -98,7 +99,9 @@ export function registerTools(
       title: "Get book details",
       description:
         "Get full metadata for one book by bookId, including its files and formats. " +
-        "Use to confirm an EPUB is available and to read the description/series info.",
+        "Use to confirm an EPUB is available and to read the description/series info. " +
+        "linkedBooks lists other editions or formats of the same work (possibly in other " +
+        "libraries, each with hasEpub), e.g. the EPUB edition of an audiobook.",
       inputSchema: {
         bookId: z.number().int().describe("The book's id (from search_books)."),
       },
@@ -132,6 +135,14 @@ export function registerTools(
           description: b.description,
           genres: b.genres,
           tags: b.tags,
+          editionName: b.editionName ?? null,
+          originalPublishedYear: b.originalPublishedYear ?? null,
+          linkGroupId: b.linkGroupId ?? null,
+          linkIsLead: b.linkIsLead ?? false,
+          linkSelf: b.linkSelf ? shapeLinkedBook(b.linkSelf) : null,
+          linkedBooks: (b.linkedBooks ?? []).map(shapeLinkedBook),
+          providerIds: b.providerIds ?? {},
+          providerLinks: b.providerLinks ?? {},
           files: (b.files ?? []).map((f) => ({
             fileId: f.id,
             format: f.format,
@@ -470,6 +481,10 @@ export function registerTools(
             nextBookId: v.nextBookId,
             nextIndex: v.nextIndex,
             nextTitle: v.nextTitle,
+            workCount: v.workCount,
+            ownedVolumeCount: v.ownedVolumeCount,
+            readVolumeCount: v.readVolumeCount,
+            readingVolumeCount: v.readingVolumeCount,
           })),
         });
       }),
@@ -521,6 +536,7 @@ export function registerTools(
             name: a.name,
             sortName: a.sortName,
             bookCount: a.bookCount,
+            workCount: a.workCount,
           })),
         });
       }),
@@ -547,7 +563,9 @@ export function registerTools(
           name: a.name,
           sortName: a.sortName,
           description: a.description,
+          gender: a.gender ?? null,
           bookCount: a.bookCount,
+          workCount: a.workCount,
           lastAddedAt: a.lastAddedAt,
         });
       }),

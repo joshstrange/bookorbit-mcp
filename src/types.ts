@@ -55,6 +55,37 @@ export interface BookDetail {
   genres: string[];
   tags: string[];
   files: BookFile[];
+  /** Other visible members of this book's linked-edition group; [] when not linked. */
+  linkedBooks?: LinkedBookSummary[] | null;
+  linkGroupId?: number | null;
+  linkIsLead?: boolean | null;
+  /** This book drawn like a group member; null when not linked. */
+  linkSelf?: LinkedBookSummary | null;
+  editionName?: string | null;
+  originalPublishedYear?: number | null;
+  /** Built-in and external provider IDs, keyed by provider key. */
+  providerIds?: Record<string, string | null> | null;
+  /** Record URLs for external providers' IDs only. */
+  providerLinks?: Record<string, string> | null;
+}
+
+/** One edition in a linked group (BookOrbit `LinkedBookSummary`). */
+export interface LinkedBookSummary {
+  bookId: number;
+  libraryId: number;
+  libraryName: string;
+  title: string | null;
+  formats: string[];
+  mediaKind: string;
+  status: string;
+  isLead: boolean;
+  editionName?: string | null;
+  publisher?: string | null;
+  publishedYear?: number | null;
+  originalPublishedYear?: number | null;
+  narrators?: string[] | null;
+  progress?: { percentage: number; finished: boolean } | null;
+  lastReadAt?: string | null;
 }
 
 /** A spine item from GET /epub/{bookId}/info. */
@@ -121,6 +152,8 @@ export interface Annotation {
   origin: string | null;
   positionStatus: string | null;
   createdAt: string;
+  /** When the reader starred it; null when not starred. */
+  starredAt?: string | null;
 }
 
 /** An annotation as returned by the cross-library hub (GET /annotations). */
@@ -219,6 +252,18 @@ export interface BookListItem {
   publishedYear?: number | null;
   language?: string | null;
   genres?: string[];
+  editionName?: string | null;
+  /** Other present members of the card's linked-edition group, when there are any. */
+  linked?: {
+    groupId: number;
+    memberCount: number;
+    books: Array<{
+      bookId: number;
+      libraryId: number;
+      formats: string[];
+      mediaKind: string;
+    }>;
+  } | null;
 }
 
 /** One series from GET /series. */
@@ -245,6 +290,10 @@ export interface SeriesSummary {
   authors: string[];
   coverBookIds: number[];
   lastAddedAt: string | null;
+  workCount?: number | null;
+  ownedVolumeCount?: number | null;
+  readVolumeCount?: number | null;
+  readingVolumeCount?: number | null;
 }
 
 /** One author from GET /authors and GET /authors/{id} (description is a bio). */
@@ -255,6 +304,10 @@ export interface AuthorSummary {
   description?: string | null;
   bookCount: number;
   lastAddedAt: string | null;
+  /** Books counted once per work (linked editions count as one). */
+  workCount?: number | null;
+  /** Detail only: female, male or non_binary; null when unknown. */
+  gender?: string | null;
 }
 
 /**
@@ -574,6 +627,8 @@ export interface ReadingAttemptsPage {
     origin: string;
     externalProvider: string | null;
     externalId: string | null;
+    /** This read's own 1–5 stars; null when unrated. */
+    rating?: number | null;
     totalSessions: number;
     totalSeconds: number;
     createdAt: string;

@@ -22,6 +22,10 @@ export const pageInputShape = {
   page: z.number().int().positive().default(1),
   pageSize: z.number().int().min(1).max(100).default(25),
 };
+const collapseLinked = z
+  .boolean()
+  .optional()
+  .describe("Fold linked editions into one card; bookTotal then counts the books.");
 const browseShape = {
   page: z.number().int().positive().default(1),
   size: z.number().int().min(1).max(100).default(25),
@@ -75,6 +79,7 @@ export const seriesBooksInputShape = {
   libraryId: positiveId.optional(),
   sort: z.enum(["seriesIndex", "title", "addedAt"]).optional(),
   order: direction,
+  collapseLinked,
 };
 export const authorInputShape = {
   ...browseShape,
@@ -95,6 +100,7 @@ export const authorBooksInputShape = {
   sort: z.enum(["title", "publishedYear", "addedAt"]).optional(),
   order: direction,
   collapseSeries: z.boolean().optional(),
+  collapseLinked,
 };
 export const sessionInputShape = {
   ...pageInputShape,

@@ -1,5 +1,10 @@
 import { BookOrbitError } from "./bookorbit-client.js";
-import type { Annotation, BookListItem, RelatedBook } from "./types.js";
+import type {
+  Annotation,
+  BookListItem,
+  LinkedBookSummary,
+  RelatedBook,
+} from "./types.js";
 
 export const READ_ONLY_ANNOTATIONS = {
   readOnlyHint: true,
@@ -32,7 +37,31 @@ export function shapeBookListItem(b: BookListItem) {
     seriesIndex: b.seriesIndex ?? null,
     publishedYear: b.publishedYear ?? null,
     genres: b.genres ?? [],
+    editionName: b.editionName ?? null,
+    linked: b.linked ?? undefined,
     hasEpub: hasEpubFile(b.files),
+  };
+}
+
+/** Trim one linked edition (drops cover cache keys); a group holds at most 10. */
+export function shapeLinkedBook(m: LinkedBookSummary) {
+  return {
+    bookId: m.bookId,
+    libraryId: m.libraryId,
+    libraryName: m.libraryName,
+    title: m.title,
+    formats: m.formats,
+    hasEpub: m.formats.some((f) => f.toLowerCase() === "epub"),
+    mediaKind: m.mediaKind,
+    status: m.status,
+    isLead: m.isLead,
+    editionName: m.editionName ?? null,
+    publisher: m.publisher ?? null,
+    publishedYear: m.publishedYear ?? null,
+    originalPublishedYear: m.originalPublishedYear ?? null,
+    narrators: m.narrators ?? [],
+    progress: m.progress ?? null,
+    lastReadAt: m.lastReadAt ?? null,
   };
 }
 
@@ -68,6 +97,7 @@ export function shapeAnnotation(a: Annotation) {
     jumpFileFormat: a.jumpFileFormat,
     positionStatus: a.positionStatus,
     pdf: a.pdf,
+    starredAt: a.starredAt,
   };
 }
 

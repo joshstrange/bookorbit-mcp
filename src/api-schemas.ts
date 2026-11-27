@@ -72,6 +72,28 @@ const metadata = {
   language: nullableString.optional(),
   genres: z.array(z.string()).optional(),
 };
+const linkedBookSchema = z
+  .object({
+    bookId: id,
+    libraryId: id,
+    libraryName: z.string(),
+    title: nullableString,
+    formats: z.array(z.string()),
+    mediaKind: z.string(),
+    status: z.string(),
+    isLead: z.boolean(),
+    editionName: z.string().nullish(),
+    publisher: z.string().nullish(),
+    publishedYear: z.number().nullish(),
+    originalPublishedYear: z.number().nullish(),
+    narrators: z.array(z.string()).nullish(),
+    progress: z
+      .object({ percentage: z.number(), finished: z.boolean() })
+      .passthrough()
+      .nullish(),
+    lastReadAt: z.string().nullish(),
+  })
+  .passthrough();
 export const bookCardSchema = z
   .object({
     id,
@@ -88,6 +110,24 @@ export const bookCardSchema = z
       })
       .passthrough()
       .optional(),
+    editionName: z.string().nullish(),
+    linked: z
+      .object({
+        groupId: id,
+        memberCount: z.number().int().nonnegative(),
+        books: z.array(
+          z
+            .object({
+              bookId: id,
+              libraryId: id,
+              formats: z.array(z.string()),
+              mediaKind: z.string(),
+            })
+            .passthrough(),
+        ),
+      })
+      .passthrough()
+      .nullish(),
     ...metadata,
   })
   .passthrough();
@@ -111,6 +151,14 @@ export const bookDetailSchema = z
     description: nullableString,
     genres: z.array(z.string()),
     tags: z.array(z.string()),
+    linkedBooks: z.array(linkedBookSchema).nullish(),
+    linkGroupId: id.nullish(),
+    linkIsLead: z.boolean().nullish(),
+    linkSelf: linkedBookSchema.nullish(),
+    editionName: z.string().nullish(),
+    originalPublishedYear: z.number().nullish(),
+    providerIds: z.record(z.string().nullable()).nullish(),
+    providerLinks: z.record(z.string()).nullish(),
   })
   .passthrough();
 export const bookSearchSchema = z
@@ -206,6 +254,10 @@ export const seriesSchema = z
     nextBookId: id.nullable().optional(),
     nextIndex: nullableString.optional(),
     nextTitle: nullableString.optional(),
+    workCount: z.number().nullish(),
+    ownedVolumeCount: z.number().nullish(),
+    readVolumeCount: z.number().nullish(),
+    readingVolumeCount: z.number().nullish(),
   })
   .passthrough();
 export const authorSchema = z
@@ -216,6 +268,8 @@ export const authorSchema = z
     description: nullableString.optional(),
     bookCount: z.number(),
     lastAddedAt: nullableString,
+    workCount: z.number().nullish(),
+    gender: z.string().nullish(),
   })
   .passthrough();
 export function pagedSchema(item: z.ZodTypeAny) {
@@ -251,6 +305,7 @@ export const annotationSchema = z
     createdAt: z.string(),
     updatedAt: nullableString.optional(),
     pdf: z.unknown().optional(),
+    starredAt: z.string().nullish(),
   })
   .passthrough();
 const hubAnnotation = annotationSchema.extend({
@@ -333,6 +388,7 @@ export const attemptsPageSchema = z
           origin: z.string(),
           externalProvider: nullableString,
           externalId: nullableString,
+          rating: z.number().nullish(),
           totalSessions: z.number(),
           totalSeconds: z.number(),
           createdAt: z.string(),
@@ -347,7 +403,21 @@ export const attemptsPageSchema = z
   .passthrough();
 export const sessionsPageSchema = z
   .object({
-    items: z.array(z.record(z.unknown())),
+    items: z.array(
+      z
+        .object({
+          sessionType: z.string().nullish(),
+          device: z
+            .object({
+              deviceId: z.string(),
+              model: z.string().nullish(),
+              name: z.string().nullish(),
+            })
+            .passthrough()
+            .nullish(),
+        })
+        .passthrough(),
+    ),
     total: z.number(),
     page: id,
     pageSize: id,

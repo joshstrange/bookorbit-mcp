@@ -330,6 +330,10 @@ routes require the `ManageMetadataConfig` permission.
 **Returns:** `image/jpeg`, with `ETag` and `Cache-Control: no-cache`. Responds `404` if the author
 has no thumbnail.
 
+## v3.10.0 author fields
+
+Author summaries and details carry `workCount` (linked editions counted once). Author detail (`GET /authors/{id}`) carries `gender`: `female`, `male`, `non_binary` or null; list and search items do not. `get_author` returns both, and `list_authors` returns `workCount`. `GET /authors/{id}/books` accepts `collapseLinked=true|false`, exposed by `get_author_books`.
+
 ## v3.2.0 MCP browse options
 
 MCP `list_authors` and `get_author_books` accept one-based pages and translate to the zero-based HTTP pages above. Author list options include `q`, `sort`, `order`, `libraryId`, `hasPhoto`, `hasSortName`, `addedWithinDays` (integer 1–365), and positive `minBookCount`. Author book options include `sort`, `order`, `libraryId`, and boolean `collapseSeries`. Series indices in book cards are nullable string labels.

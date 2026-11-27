@@ -133,6 +133,12 @@ The `seriesInfo` object (`SeriesDetail`):
 }
 ```
 
+## v3.10.0 series counts
+
+Series summaries (`GET /series`) also carry `workCount` (linked editions counted once), `ownedVolumeCount`, `readVolumeCount` and `readingVolumeCount` (logical volumes, collapsing records that share a whole-numbered position). `seriesInfo` on `GET /series/{seriesId}/books` carries `workCount`, `ownedVolumeCount` and `readVolumeCount`. `list_series` and `get_series_books` pass them through.
+
+`GET /series/{seriesId}/books` accepts `collapseLinked=true|false`; with `true`, linked editions fold into one card and the response adds `bookTotal`. MCP `get_series_books` exposes it as `collapseLinked`.
+
 ## MCP paging and next-book navigation
 
 MCP `list_series` and `get_series_books` accept page 1 and translate it to upstream page 0. Series list options include `q`, `sort`, `order`, `libraryId`, `completionStatus`, and `author` (author name, not ID). Per-series books accept `sort`, `order`, and `libraryId`. Series indices are string labels such as `"1"`, `"1.5"`, or `"1.10"`; preserve them rather than coercing them to numbers.

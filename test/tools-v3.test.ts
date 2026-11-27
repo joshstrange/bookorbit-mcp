@@ -320,3 +320,213 @@ test("smart scope books forward query filters and leave sort to the scope by def
     }),
   );
 });
+
+const member = {
+  bookId: 202,
+  libraryId: 2,
+  libraryName: "Audio",
+  title: "Synthetic Title",
+  formats: ["m4b"],
+  mediaKind: "audiobook",
+  status: "present",
+  isLead: false,
+  editionName: "Full Cast",
+  publisher: null,
+  publishedYear: 2010,
+  originalPublishedYear: 1999,
+  narrators: ["Synthetic Narrator"],
+  coverUpdatedAt: "2026-01-01T00:00:00Z",
+  progress: { percentage: 40, finished: false },
+  lastReadAt: null,
+};
+
+test("book detail surfaces linked editions, edition fields and provider links", async () => {
+  const base = await setup().call("get_book", { bookId: 3 });
+  const { data } = await setup({
+    getBook: async () => ({
+      ...base.data,
+      id: 3,
+      authors: [],
+      files: [],
+      linkGroupId: 4,
+      linkIsLead: true,
+      linkSelf: { ...member, bookId: 3, formats: ["epub"], mediaKind: "ebook" },
+      linkedBooks: [member],
+      editionName: null,
+      originalPublishedYear: 1999,
+      providerIds: { hardcover: "hc-1", "example-catalog": "ext-1" },
+      providerLinks: { "example-catalog": "https://catalog.invalid/ext-1" },
+    }),
+  }).call("get_book", { bookId: 3 });
+  assert.equal(data.linkGroupId, 4);
+  assert.equal(data.linkIsLead, true);
+  assert.equal(data.editionName, null);
+  assert.equal(data.originalPublishedYear, 1999);
+  assert.equal(data.linkSelf.hasEpub, true);
+  assert.deepEqual(data.linkedBooks[0], {
+    bookId: 202,
+    libraryId: 2,
+    libraryName: "Audio",
+    title: "Synthetic Title",
+    formats: ["m4b"],
+    hasEpub: false,
+    mediaKind: "audiobook",
+    status: "present",
+    isLead: false,
+    editionName: "Full Cast",
+    publisher: null,
+    publishedYear: 2010,
+    originalPublishedYear: 1999,
+    narrators: ["Synthetic Narrator"],
+    progress: { percentage: 40, finished: false },
+    lastReadAt: null,
+  });
+  assert.equal(data.providerIds["example-catalog"], "ext-1");
+  assert.equal(data.providerLinks["example-catalog"], "https://catalog.invalid/ext-1");
+  const unlinked = await setup().call("get_book", { bookId: 3 });
+  assert.deepEqual(unlinked.data.linkedBooks, []);
+  assert.equal(unlinked.data.linkSelf, null);
+});
+
+test("cards carry linked-edition info and every listing forwards collapseLinked", async () => {
+  const linked = {
+    groupId: 4,
+    memberCount: 2,
+    books: [{ bookId: 202, libraryId: 2, formats: ["m4b"], mediaKind: "audiobook" }],
+  };
+  const pageOf = (opts: unknown) => {
+    calls.push(opts);
+    return {
+      items: [{ id: 3, title: null, authors: [], editionName: "Annotated", linked }],
+      total: 1,
+      bookTotal: 2,
+      page: 1,
+      size: 25,
+    };
+  };
+  const calls: unknown[] = [];
+  const { call } = setup({
+    queryBooks: async (opts: unknown) => pageOf(opts),
+    getSmartScopeBooks: async (_id: number, opts: unknown) => pageOf(opts),
+    getSeriesBooks: async (_id: number, opts: unknown) => pageOf(opts),
+    getAuthorBooks: async (_id: number, opts: unknown) => pageOf(opts),
+  });
+  for (const [name, args] of [
+    ["query_books", {}],
+    ["get_smart_scope_books", { scopeId: 1 }],
+    ["get_series_books", { seriesId: 1 }],
+    ["get_author_books", { authorId: 1 }],
+  ] as const) {
+    const { data } = await call(name, { ...args, collapseLinked: true });
+    assert.equal(data.bookTotal, 2, name);
+    assert.equal(data.books[0].editionName, "Annotated", name);
+    assert.deepEqual(data.books[0].linked, linked, name);
+  }
+  assert.ok(
+    calls.every((opts) => (opts as { collapseLinked?: boolean }).collapseLinked === true),
+  );
+});
+
+test("authors, series, attempts, sessions and annotations pass through v3.10 fields", async () => {
+  const { call } = setup({
+    getAuthor: async () => ({
+      id: 8,
+      name: "Author",
+      sortName: null,
+      description: null,
+      bookCount: 5,
+      workCount: 4,
+      lastAddedAt: null,
+      gender: "non_binary",
+    }),
+    listAuthors: async () => ({
+      items: [{ id: 8, name: "Author", sortName: null, bookCount: 5, workCount: 4 }],
+      total: 1,
+      page: 1,
+      size: 25,
+    }),
+    listSeries: async () => ({
+      items: [
+        {
+          id: 2,
+          name: "Series",
+          bookCount: 6,
+          workCount: 5,
+          readCount: 2,
+          authors: [],
+          coverBookIds: [],
+          lastAddedAt: null,
+          ownedVolumeCount: 5,
+          readVolumeCount: 2,
+          readingVolumeCount: 1,
+        },
+      ],
+      total: 1,
+      page: 1,
+      size: 25,
+    }),
+    getReadingAttempts: async () => ({
+      items: [{ id: 1, bookId: 3, rating: 4 }],
+      total: 1,
+      page: 1,
+      pageSize: 25,
+    }),
+    getReadingSessions: async () => ({
+      items: [
+        {
+          id: 1,
+          sessionType: "listen",
+          device: { deviceId: "dev-1", model: "Synthetic Reader", name: null },
+        },
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 25,
+      stats: {},
+    }),
+    getAnnotations: async () => ({
+      items: [{ id: 1, text: "passage", starredAt: "2026-02-01T00:00:00Z" }],
+      total: 1,
+      page: 1,
+      pageSize: 25,
+      stats: {},
+    }),
+    listAnnotations: async () => ({
+      items: [{ id: 2, text: "passage", starredAt: null }],
+      total: 1,
+      page: 1,
+      pageSize: 25,
+      stats: {},
+    }),
+    getAnnotationOverview: async () => ({
+      devices: [
+        { source: "koreader", deviceId: "dev-1", deviceModel: "Synthetic Reader" },
+      ],
+    }),
+  });
+  const author = (await call("get_author", { authorId: 8 })).data;
+  assert.equal(author.gender, "non_binary");
+  assert.equal(author.workCount, 4);
+  assert.equal((await call("list_authors")).data.authors[0].workCount, 4);
+  const series = (await call("list_series")).data.series[0];
+  assert.equal(series.workCount, 5);
+  assert.equal(series.ownedVolumeCount, 5);
+  assert.equal(series.readVolumeCount, 2);
+  assert.equal(series.readingVolumeCount, 1);
+  assert.equal(
+    (await call("get_reading_attempts", { bookId: 3 })).data.attempts[0].rating,
+    4,
+  );
+  const session = (await call("get_reading_sessions", { bookId: 3 })).data.sessions[0];
+  assert.equal(session.sessionType, "listen");
+  assert.equal(session.device.model, "Synthetic Reader");
+  assert.equal(
+    (await call("get_annotations", { bookId: 3 })).data.annotations[0].starredAt,
+    "2026-02-01T00:00:00Z",
+  );
+  assert.equal((await call("list_annotations")).data.annotations[0].starredAt, null);
+  assert.equal(
+    (await call("get_annotation_overview")).data.devices[0].deviceModel,
+    "Synthetic Reader",
+  );
+});

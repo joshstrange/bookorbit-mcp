@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isMetadataProviderKey } from "./metadata-providers.js";
 
-/** Public query vocabulary audited against BookOrbit v3.2.0 query.ts and query validators. */
+/** Public query vocabulary audited against BookOrbit v3.10.0 query.ts and group-rule.validator.ts. */
 const fieldOperators: Record<string, readonly string[]> = {
   title: [
     "contains",
@@ -35,14 +35,35 @@ const fieldOperators: Record<string, readonly string[]> = {
     "isNotEmpty",
   ],
   author: ["includesAny", "includesAll", "excludesAll", "isEmpty", "isNotEmpty"],
+  authorGender: ["includesAny", "excludesAll", "isEmpty", "isNotEmpty"],
   genre: ["includesAny", "includesAll", "excludesAll", "isEmpty", "isNotEmpty"],
   tag: ["includesAny", "includesAll", "excludesAll", "isEmpty", "isNotEmpty"],
   collection: ["includesAny", "excludesAll", "isEmpty", "isNotEmpty"],
   library: ["includesAny", "excludesAll"],
   format: ["includesAny", "excludesAll"],
+  storyGuide: ["isMissing", "isPresent"],
   fileSize: ["eq", "notEq", "gt", "gte", "lt", "lte", "between", "isEmpty", "isNotEmpty"],
-  publishedDate: ["before", "after", "between", "withinLast", "isEmpty", "isNotEmpty"],
+  publishedDate: [
+    "before",
+    "after",
+    "between",
+    "withinLast",
+    "moreThanAgo",
+    "isEmpty",
+    "isNotEmpty",
+  ],
   publishedYear: [
+    "eq",
+    "notEq",
+    "gt",
+    "gte",
+    "lt",
+    "lte",
+    "between",
+    "isEmpty",
+    "isNotEmpty",
+  ],
+  originalPublishedYear: [
     "eq",
     "notEq",
     "gt",
@@ -65,9 +86,25 @@ const fieldOperators: Record<string, readonly string[]> = {
     "isNotEmpty",
   ],
   pageCount: ["gt", "gte", "lt", "lte", "between", "isEmpty", "isNotEmpty"],
-  addedAt: ["before", "after", "between", "withinLast"],
-  startedAt: ["before", "after", "between", "withinLast", "isEmpty", "isNotEmpty"],
-  finishedAt: ["before", "after", "between", "withinLast", "isEmpty", "isNotEmpty"],
+  addedAt: ["before", "after", "between", "withinLast", "moreThanAgo"],
+  startedAt: [
+    "before",
+    "after",
+    "between",
+    "withinLast",
+    "moreThanAgo",
+    "isEmpty",
+    "isNotEmpty",
+  ],
+  finishedAt: [
+    "before",
+    "after",
+    "between",
+    "withinLast",
+    "moreThanAgo",
+    "isEmpty",
+    "isNotEmpty",
+  ],
   fileAvailability: ["isMissing", "isPresent"],
   rating: ["eq", "gt", "gte", "lt", "lte", "isEmpty", "isNotEmpty"],
   communityRating: [
@@ -112,6 +149,7 @@ const sortFields = [
   "updatedAt",
   "publishedDate",
   "publishedYear",
+  "originalPublishedYear",
   "pageCount",
   "rating",
   "publisher",
@@ -126,6 +164,29 @@ const sortFields = [
   "language",
   "metadataScore",
 ];
+/** `format` rule values: file formats plus the read-along and plain EPUB edition keys. */
+export const BOOK_FILTER_FORMATS = [
+  "epub",
+  "kepub",
+  "pdf",
+  "cbz",
+  "cbr",
+  "cb7",
+  "mobi",
+  "azw3",
+  "azw",
+  "fb2",
+  "djvu",
+  "m4b",
+  "mp3",
+  "m4a",
+  "opus",
+  "ogg",
+  "flac",
+  "epub:readalong",
+  "epub:plain",
+] as const;
+export const AUTHOR_GENDERS = ["female", "male", "non_binary"] as const;
 const customFieldPattern = /^custom:[1-9]\d{0,8}$/;
 const dateFields = new Set(["addedAt", "startedAt", "finishedAt", "publishedDate"]);
 const dateOperators = new Set(["before", "after", "between"]);
@@ -146,6 +207,7 @@ const customOperators = new Set([
   "before",
   "after",
   "withinLast",
+  "moreThanAgo",
   "isTrue",
   "isFalse",
 ]);
@@ -176,6 +238,13 @@ export interface QueryBooksInput {
   size?: number;
   randomSeed?: number;
   collapseSeries?: boolean;
+  collapseLinked?: boolean;
+}
+
+/** moreThanAgo takes days: a non-negative number or numeric string, as upstream accepts. */
+function isDayCount(value: unknown): boolean {
+  const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof n === "number" && Number.isFinite(n) && n >= 0;
 }
 
 /** Calendar keys, not timestamps: reject normalized-overflow dates such as February 30. */
@@ -257,10 +326,30 @@ const ruleSchema = z
           : validDate(r.value) && validDate(r.valueTo))
       )
         issue("valueTo", "Custom ranges require two numbers or two dates");
+      if (r.operator === "moreThanAgo" && !isDayCount(r.value))
+        issue("value", "moreThanAgo requires a non-negative day count");
     } else if (dateFields.has(r.field) && dateOperators.has(r.operator)) {
       if (!validDate(r.value)) issue("value", "A valid date is required");
       if (r.operator === "between" && !validDate(r.valueTo))
         issue("valueTo", "A valid end date is required");
+    } else if (dateFields.has(r.field) && r.operator === "moreThanAgo") {
+      if (!isDayCount(r.value))
+        issue("value", "moreThanAgo requires a non-negative day count");
+    } else if (
+      r.field === "authorGender" &&
+      (r.operator === "includesAny" || r.operator === "excludesAll")
+    ) {
+      if (
+        !Array.isArray(r.value) ||
+        r.value.some((v) => !(AUTHOR_GENDERS as readonly unknown[]).includes(v))
+      )
+        issue("value", `Author gender values must be from: ${AUTHOR_GENDERS.join(", ")}`);
+    } else if (r.field === "format") {
+      if (
+        !Array.isArray(r.value) ||
+        r.value.some((v) => !(BOOK_FILTER_FORMATS as readonly unknown[]).includes(v))
+      )
+        issue("value", `Format values must be from: ${BOOK_FILTER_FORMATS.join(", ")}`);
     }
   });
 
@@ -326,6 +415,12 @@ export const queryBooksInputShape = {
       "Reuse the same seed across random-sorted pages. Omitted seeds use the server's daily per-user ordering.",
     ),
   collapseSeries: z.boolean().optional(),
+  collapseLinked: z
+    .boolean()
+    .optional()
+    .describe(
+      "Fold linked editions into one card (the edition the user read last, else the lead); total counts cards and bookTotal books.",
+    ),
 };
 export const queryBooksInputSchema = z
   .object(queryBooksInputShape)
@@ -345,6 +440,7 @@ export const smartScopeBooksInputShape = {
     .describe("query_books sort. Omit or pass [] to use the scope's saved default sort."),
   page: pageSchema,
   size: sizeSchema,
+  collapseLinked: queryBooksInputShape.collapseLinked,
 };
 export const smartScopeBooksInputSchema = z
   .object(smartScopeBooksInputShape)

@@ -11,6 +11,7 @@ MCP tool: `get_reading_attempts(bookId, page?, pageSize?)`. The server checks bo
 | `outcome`                        | `completed`, `skimmed`, `abandoned`, or null for an unfinished attempt. |
 | `origin`                         | `manual`, `bookorbit`, `kobo`, `koreader`, `hardcover`, or `migration`. |
 | `externalProvider`, `externalId` | Nullable source references.                                             |
+| `rating`                         | This read's own 1–5 stars, or null (BookOrbit v3.6+).                   |
 | `totalSessions`, `totalSeconds`  | Session count and duration in seconds.                                  |
 | `createdAt`, `updatedAt`         | Stored timestamps.                                                      |
 

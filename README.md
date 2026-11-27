@@ -22,16 +22,16 @@ All tool parameters marked `?` are optional. MCP page numbers start at **1**. Br
 
 ### Find and read
 
-| Tool                                                                          | What it does                                                                                                                              |
-| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `search_books(query, limit?)`                                                 | Title/author/series search, maximum 20 results; returns book IDs, formats, and EPUB availability.                                         |
-| `search_library(query, limit?, libraryId?)`                                   | Search books, authors, and series together with matched fields and per-group totals. Limit defaults to 5, maximum 10; query length 2–200. |
-| `query_books(q?, filter?, sort?, page?, size?, randomSeed?, collapseSeries?)` | Structured library queries with nested AND/OR rules, custom fields, and stable seeded sorting.                                            |
-| `get_book(bookId)`                                                            | Metadata plus library, author, series, and file IDs, memberships, read status, rating, and custom metadata.                               |
-| `list_chapters(bookId, fileId?)`                                              | Chapter labels and sizes; builds the text cache on first use.                                                                             |
-| `get_chapter(bookId, chapter, offset?, maxChars?, fileId?)`                   | One EPUB section as paginated plain text.                                                                                                 |
-| `search_in_book(bookId, query, maxResults?, caseSensitive?, fileId?)`         | Keyword search within one EPUB, returning snippets and locations.                                                                         |
-| `list_custom_metadata_fields()`                                               | Active field IDs, labels, types, and library enablement for `custom:<id>` query rules and sorts.                                          |
+| Tool                                                                                           | What it does                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `search_books(query, limit?)`                                                                  | Title/author/series search, maximum 20 results; returns book IDs, formats, and EPUB availability.                                                                                             |
+| `search_library(query, limit?, libraryId?)`                                                    | Search books, authors, and series together with matched fields and per-group totals. Limit defaults to 5, maximum 10; query length 2–200.                                                     |
+| `query_books(q?, filter?, sort?, page?, size?, randomSeed?, collapseSeries?, collapseLinked?)` | Structured library queries with nested AND/OR rules, custom fields, and stable seeded sorting. `collapseLinked` folds linked editions into one card.                                          |
+| `get_book(bookId)`                                                                             | Metadata plus library, author, series, and file IDs, memberships, read status, rating, custom metadata, provider IDs/links, and linked editions (other formats or editions of the same work). |
+| `list_chapters(bookId, fileId?)`                                                               | Chapter labels and sizes; builds the text cache on first use.                                                                                                                                 |
+| `get_chapter(bookId, chapter, offset?, maxChars?, fileId?)`                                    | One EPUB section as paginated plain text.                                                                                                                                                     |
+| `search_in_book(bookId, query, maxResults?, caseSensitive?, fileId?)`                          | Keyword search within one EPUB, returning snippets and locations.                                                                                                                             |
+| `list_custom_metadata_fields()`                                                                | Active field IDs, labels, types, and library enablement for `custom:<id>` query rules and sorts.                                                                                              |
 
 [Query examples and wire contract](docs/api/query.md) explain filters, sorts, and pagination.
 

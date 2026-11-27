@@ -721,6 +721,29 @@ candidates from `cover/search` without the browser hitting the third-party host 
 **Returns:** the fetched image bytes, with the upstream image's content type. Responds `400` if
 the URL is invalid or the image cannot be fetched.
 
+## v3.10.0 additions to book detail and sessions
+
+`GET /api/v1/books/{id}` now also carries:
+
+| Field                   | Type                        | Notes                                                                                                            |
+| ----------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `linkedBooks`           | `LinkedBookSummary[]`       | Other visible members of the book's linked-edition group (at most 10 books in a group); `[]` when not linked.    |
+| `linkGroupId`           | number \| null              | The group, or null.                                                                                              |
+| `linkIsLead`            | boolean                     | Whether this book is the group's lead; false when not linked.                                                    |
+| `linkSelf`              | `LinkedBookSummary` \| null | This book drawn like a member; null when not linked.                                                             |
+| `editionName`           | string \| null              | What sets this edition apart, as the user wrote it.                                                              |
+| `originalPublishedYear` | number \| null              | The work's first publication year.                                                                               |
+| `providerIds`           | object                      | Provider IDs keyed by provider key, built-in and external.                                                       |
+| `providerLinks`         | object                      | Record URLs for external providers' IDs only; `{}` when none. There is no `externalProviderIds` field on detail. |
+
+`LinkedBookSummary` has `bookId`, `libraryId`, `libraryName`, `title`, `formats` (lowercase, primary first), `mediaKind` (`ebook`, `audiobook`, `comic` or `unknown`), `status`, `isLead`, and nullable `editionName`, `publisher`, `publishedYear`, `originalPublishedYear`, `narrators`, `coverUpdatedAt`, `progress` (`{ percentage /*0–100*/, finished }`) and `lastReadAt`. MCP `get_book` returns these without `coverUpdatedAt` and adds `hasEpub`, so an EPUB edition of an audiobook can be found for the text tools.
+
+Book cards (query, browse, shelves and search results) gain nullable `editionName` and, when the book shares a group with other present, visible books, `linked: { groupId, memberCount, books: [{ bookId, libraryId, formats, mediaKind }] }`. `books` never includes the card's own book; `memberCount` includes it. The MCP passes both through on its book cards.
+
+`GET /api/v1/books/{bookId}/sessions` items gain optional `sessionType` (`read`, `tts` or `listen`) and `device` (`{ deviceId, model, name }` for KOReader sessions, else null). `get_reading_sessions` passes them through.
+
+Verified against the v3.10.0 [book types](https://github.com/bookorbit/bookorbit/blob/v3.10.0/packages/types/src/book.ts), [link types](https://github.com/bookorbit/bookorbit/blob/v3.10.0/packages/types/src/book-link.ts) and [session types](https://github.com/bookorbit/bookorbit/blob/v3.10.0/packages/types/src/reading-session.ts).
+
 ## v3.2.0 source verification
 
 Selected search/detail, annotation, bookmark, and session contracts were checked against pinned sources: [detail DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/book/dto/book-detail.dto.ts), [book types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/packages/types/src/book.ts), [bookmark DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/bookmark/dto/bookmark-response.dto.ts), and [session request DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.2.0/server/src/modules/reading-session/dto/list-book-reading-sessions.dto.ts). See [structured query](query.md) and [reading attempts](reading-attempts.md) for additions. Other HTTP routes on this page are broader reference material, not additional MCP tools.

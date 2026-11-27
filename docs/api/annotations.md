@@ -37,7 +37,7 @@ The MCP wraps the HTTP array as `{ bookCount, limit, books }`. `bookCount` is th
 
 MCP tool: `get_annotation_overview()`, without filters. Upstream also accepts the hub query DTO; this MCP tool requests the default overview.
 
-The response includes `total`, `books`, `withNotes`, `needsReview`, `trashed`, origin/color breakdowns, the ranked book `shelf`, weekly marking activity, nullable `busiestWeek`, `longestQuietWeeks`, and device summaries. Weekly activity uses UTC Monday dates. `trashed` counts the whole trash independently of the status filter. Device summaries describe annotation sync state; this tool performs no sync mutation.
+The response includes `total`, `books`, `withNotes`, `needsReview`, `trashed`, origin/color breakdowns, the ranked book `shelf`, weekly marking activity, nullable `busiestWeek`, `longestQuietWeeks`, and device summaries. Weekly activity uses UTC Monday dates. `trashed` counts the whole trash independently of the status filter. Device summaries describe annotation sync state; this tool performs no sync mutation. Since v3.6 each device summary also has `deviceModel`, the model a KOReader device reports (null for Kobo).
 
 ## One book
 
@@ -57,6 +57,8 @@ Per-book filters differ from the hub:
 | `hasNote`, `needsReview` | Boolean note/review filters.                                       |
 
 `styles`, `origins`, and `status` are hub filters; they are not per-book parameters. `bookFileId` is per-book, not a hub parameter.
+
+Hub and per-book annotation items carry `starredAt` (when the reader starred it, else null) since v3.9; the MCP passes it through. There is no star filter.
 
 Per-book stats retain total/color/origin counts, notes/review counts, chapter titles and breakdowns, and marking activity. Review counts deliberately remove the review filter when computing the review chip's total.
 
