@@ -134,6 +134,8 @@ An **API key** avoids storing a password, which suits the container. The key is 
 
 Password authentication uses BookOrbit's **native-client** login with device label `bookorbit-mcp`. Access and rotating refresh tokens, including expiries, remain in memory. Concurrent refreshes share one request; authenticated HTTP requests time out after 30 seconds. A static bearer token must still belong to an active session; it is not a long-lived API key. See [authentication](docs/api/authentication.md).
 
+Reads are retried **once**, after 300 ms, on a 502/503/504 or a network error: every `GET` except `/auth/*`, plus the read-only query POSTs (`/books/query`, `/smart-scopes/{id}/books/query`, `/genres|tags/{id}/books/query`, `/dashboard/widgets/batch`). A timed-out `GET` is retried; a timed-out POST is not. Login, refresh, `/auth/me`, request availability, `POST /book-requests` and every other write are never retried. Each attempt has its own 30-second timeout.
+
 ## Install and use
 
 ```bash

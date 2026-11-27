@@ -365,6 +365,34 @@ test("a lost submission response reports an uncertain outcome and never repeats 
   assert.equal(calls.filter((call) => call.path === "/book-requests").length, 1);
 });
 
+test("a 503 on the request write or availability check is never retried", async (t) => {
+  const write = await setup(t, (path) =>
+    path === "/book-requests" ? json({ message: "unavailable" }, 503) : undefined,
+  );
+  const out = await write.client.callTool({
+    name: "request_book",
+    arguments: { providerKey: "openLibrary", providerId: "OL123W" },
+  });
+  assert.equal(out.isError, true);
+  assert.equal(write.calls.filter((call) => call.path === "/book-requests").length, 1);
+
+  const availability = await setup(t, (path) =>
+    path === "/book-requests/availability"
+      ? json({ message: "unavailable" }, 503)
+      : undefined,
+  );
+  const search = await availability.client.callTool({
+    name: "search_requestable_books",
+    arguments: { query: "Orbit" },
+  });
+  assert.equal(search.isError, true);
+  assert.equal(
+    availability.calls.filter((call) => call.path === "/book-requests/availability")
+      .length,
+    1,
+  );
+});
+
 test("a provider's sparse detail lookup retains the selected search metadata", async (t) => {
   const { client, calls } = await setup(t, (path) =>
     path.startsWith("/metadata-fetch/lookup?")

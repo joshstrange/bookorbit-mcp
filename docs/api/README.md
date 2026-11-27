@@ -10,6 +10,8 @@ The live `GET /api/docs-json` identified v3.2.0 and **655 paths** during the aud
 
 Library endpoints use `<BOOKORBIT_URL>/api/v1/...`. Configure the instance base URL, without `/api/v1`; the client strips a trailing slash. Bearer authentication is required unless a page explicitly says otherwise. See [authentication.md](authentication.md) for API keys, native login, rotating refresh tokens, and static-session requirements.
 
+**Retries.** `isRetryableRequest` in `src/bookorbit-client.ts` is an explicit allowlist: `GET` routes outside `/auth/*`, and the read-only query POSTs `/books/query`, `/smart-scopes/{id}/books/query`, `/genres/{id}/books/query`, `/tags/{id}/books/query` and `/dashboard/widgets/batch`. Those are retried once, after 300 ms, on 502, 503, 504 or a network error; a timeout is retried only for a `GET`. Auth routes, `POST /book-requests/availability`, `POST /book-requests` and any write are never retried, so an uncertain write is never repeated.
+
 MCP pages are **one-based**. Upstream browse and `/books/query` pages are **zero-based**. Upstream annotations, book sessions, and reading attempts are **one-based**. Bookmarks return an upstream array; the MCP slices it locally. Pages below describe HTTP conventions and explicitly identify MCP shaping where they differ.
 
 All examples are synthetic placeholders. Nullable fields stay nullable, series indices are string labels, and author representations differ: detail objects provide IDs; search/cards provide display names.

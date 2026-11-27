@@ -11,6 +11,7 @@
 - Added the read-only `get_server_info` tool: MCP name/version, configured auth mode, BookOrbit health (`/health`), version and features (`/app-info`), and the authenticated user (`/auth/me`), each part with its own error. Only whitelisted fields are returned. 43 tools.
 - Server `instructions` at `initialize` (about 500 characters): IDs come from discovery tools, the `get_book` → `list_chapters` → `get_chapter` read flow, and `request_book`/`WRITE:` tools need explicit user intent.
 - Tool annotations: `openWorldHint: true` on `search_requestable_books`, `search_author_metadata` and `request_book` (external metadata providers) and `false` on every other tool; `request_book` stays `destructiveHint: false`, `idempotentHint: false`.
+- Bounded retries: a `GET` outside `/auth/*` or an allowlisted read-only query POST (`/books/query`, `/smart-scopes/{id}/books/query`, `/genres|tags/{id}/books/query`, `/dashboard/widgets/batch`) is retried once after 300 ms on 502/503/504 or a network error. Timeouts are retried only for `GET`. Auth routes, request availability, `POST /book-requests` and writes are never retried.
 - New pass-through fields: author `gender`/`workCount`, book `providerIds`/`providerLinks`, series volume counts and `workCount`, attempt `rating`, session `sessionType`/`device`, annotation `starredAt`.
 
 ## 0.3.0 — 2026-10-02

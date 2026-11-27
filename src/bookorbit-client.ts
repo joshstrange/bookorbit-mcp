@@ -147,6 +147,37 @@ export interface ClientConfig {
   token?: string;
   /** Injectable for tests; defaults to global fetch. */
   fetchImpl?: typeof fetch;
+  /** Injectable for tests; defaults to `RETRY_DELAY_MS`. */
+  retryDelayMs?: number;
+}
+
+/** Delay before the single retry of a read. */
+export const RETRY_DELAY_MS = 300;
+const RETRY_STATUSES = new Set([502, 503, 504]);
+/**
+ * The only POSTs that may be retried: they read without changing state.
+ * Every other non-GET request (and any future write) is never retried.
+ */
+const RETRYABLE_QUERY_POSTS: readonly RegExp[] = [
+  /^\/books\/query$/,
+  /^\/smart-scopes\/\d+\/books\/query$/,
+  /^\/(?:genres|tags)\/\d+\/books\/query$/,
+  /^\/dashboard\/widgets\/batch$/,
+];
+
+/** Whether a request may be retried once: GETs outside `/auth`, and the listed query POSTs. */
+export function isRetryableRequest(method: string, path: string): boolean {
+  const route = path.split("?")[0];
+  if (route === "/auth" || route.startsWith("/auth/")) return false;
+  const verb = method.toUpperCase();
+  if (verb === "GET") return true;
+  return verb === "POST" && RETRYABLE_QUERY_POSTS.some((pattern) => pattern.test(route));
+}
+
+/** fetch's network failure is a TypeError; a timeout is retried only for a GET. */
+function isTransientFailure(error: unknown, method: string): boolean {
+  if (error instanceof TypeError) return true;
+  return method === "GET" && (error as { name?: unknown })?.name === "TimeoutError";
 }
 
 export class BookOrbitError extends Error {
@@ -945,10 +976,10 @@ export class BookOrbitClient {
   private async authFetch(path: string, init: RequestInit = {}): Promise<Response> {
     await this.ensureAuthentication();
     const token = this.accessToken;
-    let res = await this.rawFetch(path, init);
+    let res = await this.send(path, init);
     if (res.status === 401 && this.canReauthenticate) {
       await this.authenticate(token);
-      res = await this.rawFetch(path, init);
+      res = await this.send(path, init);
     }
     if (!res.ok) {
       const error = await this.extractError(res, path);
@@ -965,6 +996,26 @@ export class BookOrbitClient {
       throw error;
     }
     return res;
+  }
+
+  /**
+   * One request, retried once after a short delay on 502/503/504 or a network
+   * error when `isRetryableRequest` allows it. Each attempt has its own timeout.
+   */
+  private async send(path: string, init: RequestInit): Promise<Response> {
+    const method = (init.method ?? "GET").toUpperCase();
+    if (!isRetryableRequest(method, path)) return this.rawFetch(path, init);
+    try {
+      const res = await this.rawFetch(path, init);
+      if (!RETRY_STATUSES.has(res.status)) return res;
+      await res.body?.cancel().catch(() => undefined);
+    } catch (error) {
+      if (!isTransientFailure(error, method)) throw error;
+    }
+    await new Promise((resolve) =>
+      setTimeout(resolve, this.config.retryDelayMs ?? RETRY_DELAY_MS),
+    );
+    return this.rawFetch(path, init);
   }
 
   private rawFetch(path: string, init: RequestInit): Promise<Response> {
