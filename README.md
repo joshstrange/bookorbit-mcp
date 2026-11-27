@@ -216,7 +216,7 @@ Request bodies over 4 MiB get `413`. One BookOrbit client, login, and text cache
 
 ### Container image
 
-The `Dockerfile` builds `docker.io/joshstrange/bookorbit-mcp` (`node:24-slim`, `CMD ["node", "dist/http.js"]`, port 8000, `CACHE_DIR=/cache`). It runs as the `node` user by default and works under any non-root uid, such as `user: "99:100"`; mount a writable volume at `/cache` to keep the text cache. `.github/workflows/container-image.yml` pushes `latest` (default branch) and `sha-<7>` tags for linux/amd64 on pushes to `main`, `v*` tags, or manual dispatch.
+The `Dockerfile` builds `docker.io/joshstrange/bookorbit-mcp` (`node:24-slim`, `CMD ["node", "dist/http.js"]`, port 8000, `CACHE_DIR=/cache`). It runs as the `node` user by default and works under any non-root uid, such as `user: "99:100"`; mount a writable volume at `/cache` to keep the text cache. `.github/workflows/container-image.yml` pushes `latest` (default branch), `sha-<7>` and, for `v*` tags, the version tag for linux/amd64 on pushes to `main`, `v*` tags, or manual dispatch.
 
 ```bash
 docker build -t bookorbit-mcp .
