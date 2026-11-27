@@ -1,0 +1,224 @@
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import type { SectionWithSize } from "./types.js";
+
+type PdfJs = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
+type PdfDocument = Awaited<ReturnType<PdfJs["getDocument"]>["promise"]>;
+type OutlineNode = Awaited<ReturnType<PdfDocument["getOutline"]>>[number];
+
+/** Bounds on one PDF text extraction; the download size is checked by the caller. */
+export interface PdfTextLimits {
+  /** Pages in the document (each is read once; without an outline each is a section). */
+  maxPages: number;
+  /** Total characters of extracted text, page markers included. */
+  maxTextChars: number;
+}
+
+/** Extracted text, one entry in `texts` per section. */
+export interface PdfText {
+  pageCount: number;
+  /** 1-based pages with no extractable text (scanned images, or pages that need OCR). */
+  emptyPages: number[];
+  sections: SectionWithSize[];
+  texts: string[];
+  totalChars: number;
+}
+
+/** A document over one of the `PdfTextLimits`; nothing should be cached. */
+export class PdfLimitError extends Error {
+  constructor(readonly detail: string) {
+    super(`PDF is too large to extract: ${detail}.`);
+    this.name = "PdfLimitError";
+  }
+}
+
+/** The bytes could not be read as a PDF (malformed, encrypted, not a PDF). */
+export class PdfReadError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "PdfReadError";
+  }
+}
+
+/** Outline entries read at most; real outlines have far fewer. */
+const MAX_OUTLINE_ENTRIES = 10_000;
+const MAX_LABEL_CHARS = 300;
+
+/**
+ * pdf.js is loaded on first use. In Node its display layer needs DOMMatrix,
+ * ImageData and Path2D, which it polyfills from the optional
+ * `@napi-rs/canvas` package: it builds a DOMMatrix while loading, and Type3
+ * font glyphs (which text extraction also loads) use one. Without the
+ * package pdf.js cannot load, so say how to fix the install.
+ */
+let pdfjs: Promise<PdfJs> | undefined;
+function loadPdfJs(): Promise<PdfJs> {
+  pdfjs ??= import("pdfjs-dist/legacy/build/pdf.mjs").catch((error: unknown) => {
+    pdfjs = undefined;
+    throw new PdfReadError(
+      `pdf.js could not be loaded (${(error as Error)?.message ?? error}); reinstall ` +
+        "without --omit=optional so its @napi-rs/canvas dependency is present",
+      { cause: error },
+    );
+  });
+  return pdfjs;
+}
+
+/** pdf.js reads its CMaps and standard-font metrics from these local directories. */
+function assetDirectories() {
+  const root = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
+  return {
+    cMapUrl: join(root, "cmaps") + "/",
+    standardFontDataUrl: join(root, "standard_fonts") + "/",
+  };
+}
+
+/** One page's text: text runs joined as pdf.js lays them out, whitespace tidied. */
+function pageText(items: ReadonlyArray<object>): string {
+  let raw = "";
+  for (const item of items) {
+    // Marked-content items carry no text.
+    if (!("str" in item) || typeof item.str !== "string") continue;
+    raw += item.str;
+    if ("hasEOL" in item && item.hasEOL) raw += "\n";
+  }
+  return raw
+    .split("\n")
+    .map((line) => line.replace(/[ \t\u00a0]+/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function countWords(text: string): number {
+  const trimmed = text.trim();
+  return trimmed ? trimmed.split(/\s+/).length : 0;
+}
+
+/** Map outline entries to the 1-based page each starts on; unusable entries are skipped. */
+async function outlineStarts(pdf: PdfDocument): Promise<Map<number, string[]>> {
+  const labels = new Map<number, string[]>();
+  let seen = 0;
+  const visit = async (nodes: OutlineNode[] | null | undefined): Promise<void> => {
+    for (const node of nodes ?? []) {
+      if (++seen > MAX_OUTLINE_ENTRIES) return;
+      try {
+        const dest =
+          typeof node.dest === "string" ? await pdf.getDestination(node.dest) : node.dest;
+        const target = Array.isArray(dest) ? dest[0] : undefined;
+        let index: number | undefined;
+        if (typeof target === "number") index = target;
+        else if (target && typeof target === "object")
+          index = await pdf.getPageIndex(
+            target as Parameters<PdfDocument["getPageIndex"]>[0],
+          );
+        const page = index === undefined ? undefined : index + 1;
+        const title = node.title?.replace(/\s+/g, " ").trim().slice(0, MAX_LABEL_CHARS);
+        if (page && Number.isInteger(page) && page >= 1 && page <= pdf.numPages && title)
+          labels.set(page, [...(labels.get(page) ?? []), title]);
+      } catch {
+        // A broken destination drops only its own entry.
+      }
+      await visit(node.items);
+    }
+  };
+  await visit(await pdf.getOutline());
+  return labels;
+}
+
+function pageRangeLabel(start: number, end: number): string {
+  return start === end ? `Page ${start}` : `Pages ${start}–${end}`;
+}
+
+/**
+ * Extract a PDF's text locally with pdf.js: no OCR, rendering, network or
+ * subprocess. Outline entries become sections (pages before the first entry
+ * form their own section); without an outline, each page is a section. Each
+ * page's text is preceded by a `[Page N]` line, and pages with no text are
+ * listed in `emptyPages`.
+ */
+export async function extractPdfText(
+  data: Uint8Array,
+  limits: PdfTextLimits,
+): Promise<PdfText> {
+  const { getDocument } = await loadPdfJs();
+  const task = getDocument({
+    // pdf.js transfers the buffer it is given, so it gets its own copy.
+    data: new Uint8Array(data),
+    ...assetDirectories(),
+    // Never compile font programs to code (CVE-2024-4367 class), and stay local.
+    isEvalSupported: false,
+    useSystemFonts: false,
+    disableFontFace: true,
+    useWorkerFetch: false,
+    enableXfa: false,
+    verbosity: 0,
+  });
+  try {
+    let pdf: PdfDocument;
+    try {
+      pdf = await task.promise;
+    } catch (error) {
+      const name = (error as { name?: string })?.name;
+      if (name === "PasswordException")
+        throw new PdfReadError("the PDF is password-protected", { cause: error });
+      throw new PdfReadError(
+        `the file could not be read as a PDF (${(error as Error)?.message ?? error})`,
+        { cause: error },
+      );
+    }
+    if (pdf.numPages > limits.maxPages)
+      throw new PdfLimitError(
+        `${pdf.numPages} pages, over the ${limits.maxPages}-page limit`,
+      );
+
+    const labels = await outlineStarts(pdf);
+    const starts = labels.size
+      ? [...new Set([1, ...labels.keys()])].sort((a, b) => a - b)
+      : Array.from({ length: pdf.numPages }, (_, i) => i + 1);
+
+    const sections: SectionWithSize[] = [];
+    const texts: string[] = [];
+    const emptyPages: number[] = [];
+    let totalChars = 0;
+    for (const [index, pageStart] of starts.entries()) {
+      const pageEnd = (starts[index + 1] ?? pdf.numPages + 1) - 1;
+      const parts: string[] = [];
+      let words = 0;
+      for (let number = pageStart; number <= pageEnd; number++) {
+        const page = await pdf.getPage(number);
+        try {
+          const text = pageText((await page.getTextContent()).items);
+          if (!text) emptyPages.push(number);
+          words += countWords(text);
+          const part = `[Page ${number}]\n${text}`;
+          // Checked per page, so one long section cannot grow past the limit.
+          totalChars += part.length + (parts.length ? 2 : 0);
+          if (totalChars > limits.maxTextChars)
+            throw new PdfLimitError(
+              `more than ${limits.maxTextChars} characters of text, the extraction limit`,
+            );
+          parts.push(part);
+        } finally {
+          page.cleanup();
+        }
+      }
+      const text = parts.join("\n\n");
+      texts.push(text);
+      sections.push({
+        index,
+        label: labels.get(pageStart)?.join(" / ") ?? pageRangeLabel(pageStart, pageEnd),
+        spineHref: "",
+        startAnchor: null,
+        endAnchor: null,
+        pageStart,
+        pageEnd,
+        charCount: text.length,
+        wordCount: words,
+      });
+    }
+    return { pageCount: pdf.numPages, emptyPages, sections, texts, totalChars };
+  } finally {
+    await task.destroy();
+  }
+}

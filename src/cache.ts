@@ -19,12 +19,17 @@ export interface CachedBook {
 
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const nonnegativeInteger = z.number().int().nonnegative();
+const pageNumber = z.number().int().positive();
 const parsedSchema = z.object({
   bookId: z.number().int().positive(),
   fileId: z.number().int().positive(),
+  // EPUB caches written before PDF support have no format.
+  format: z.enum(["epub", "pdf"]).default("epub"),
   title: z.string(),
   author: z.string(),
   totalChars: nonnegativeInteger,
+  pageCount: pageNumber.optional(),
+  emptyPages: z.array(pageNumber).optional(),
   sections: z.array(
     z.object({
       index: nonnegativeInteger,
@@ -34,6 +39,8 @@ const parsedSchema = z.object({
       endAnchor: z.string().nullable(),
       charCount: nonnegativeInteger,
       wordCount: nonnegativeInteger,
+      pageStart: pageNumber.optional(),
+      pageEnd: pageNumber.optional(),
     }),
   ),
 });

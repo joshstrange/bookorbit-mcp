@@ -552,16 +552,26 @@ export interface Section {
 export interface SectionWithSize extends Section {
   charCount: number;
   wordCount: number;
+  /** PDF only: the 1-based pages this section covers. */
+  pageStart?: number;
+  pageEnd?: number;
 }
+
+/** The file formats the text tools can read. */
+export type TextFormat = "epub" | "pdf";
 
 /** Parsed + measured book, as persisted in the cache. */
 export interface ParsedBook {
   bookId: number;
   fileId: number;
+  format: TextFormat;
   title: string;
   author: string;
   sections: SectionWithSize[];
   totalChars: number;
+  /** PDF only: page count and the 1-based pages with no extractable text. */
+  pageCount?: number;
+  emptyPages?: number[];
 }
 
 /** Read-only metadata shapes carried by current BookOrbit responses. */

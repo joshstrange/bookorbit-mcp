@@ -449,6 +449,18 @@ export class BookOrbitClient {
     return res.text();
   }
 
+  /**
+   * Download one book file's bytes through the reader route
+   * (`GET /books/files/{fileId}/serve`: library access only, no download
+   * permission). The caller has already checked that the file belongs to an
+   * accessible book; `maxBytes` bounds the body while it is read.
+   */
+  async getBookFileContent(fileId: number, maxBytes: number): Promise<Uint8Array> {
+    assertRange(fileId, 1, Number.MAX_SAFE_INTEGER, "fileId");
+    const res = await this.authFetch(`/books/files/${fileId}/serve`, {}, maxBytes);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
   async listAnnotatedBooks(opts?: AnnotatedBooksOpts): Promise<AnnotatedBookSummary[]> {
     const limit = opts?.limit ?? 20;
     assertRange(limit, 1, 50, "limit");

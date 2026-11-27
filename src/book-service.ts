@@ -1,9 +1,17 @@
 import type { BookOrbitClient } from "./bookorbit-client.js";
+import { ResponseTooLargeError } from "./bookorbit-client.js";
 import { createHash } from "node:crypto";
+import { extractPdfText, PdfLimitError, PdfReadError } from "./pdf-text.js";
 import type { BookCache, CacheIdentity, CachedBook } from "./cache.js";
 import { resolveSections } from "./epub-structure.js";
 import { htmlToText } from "./html-to-text.js";
-import type { BookDetail, BookFile, ParsedBook, SectionWithSize } from "./types.js";
+import type {
+  BookDetail,
+  BookFile,
+  ParsedBook,
+  SectionWithSize,
+  TextFormat,
+} from "./types.js";
 
 export interface SearchHit {
   sectionIndex: number;
@@ -15,6 +23,8 @@ export interface SearchHit {
   snippet: string;
   charOffset: number;
   approxBookPercent: number;
+  /** PDF only: the 1-based page the hit is on. */
+  page?: number;
 }
 
 /** Where one section's text sits inside a get_book_text page. */
@@ -28,11 +38,15 @@ export interface BookTextSectionMark {
   chapterOffset: number;
   /** True when the section started on an earlier page. */
   continued: boolean;
+  /** PDF only: the pages the section covers. */
+  pageStart?: number;
+  pageEnd?: number;
 }
 
 export interface BookTextPage {
   bookId: number;
   fileId: number;
+  format: TextFormat;
   title: string;
   author: string;
   text: string;
@@ -44,6 +58,8 @@ export interface BookTextPage {
   nextOffset: number | null;
   chapterCount: number;
   sections: BookTextSectionMark[];
+  /** PDF only: pages with no text among this page's sections. */
+  emptyPages?: number[];
 }
 
 /** Sections are joined with a blank line in get_book_text's coordinates. */
@@ -52,6 +68,8 @@ export const BOOK_TEXT_SEPARATOR = "\n\n";
 const SNIPPET_CONTEXT = 140;
 /** Part of the cache identity; bump it whenever the extraction or fingerprint changes. */
 const PARSER_VERSION = "toc-v3";
+/** The same for PDF text extraction (pdf.js), versioned separately. */
+const PDF_PARSER_VERSION = "pdf-v1";
 const MAX_HITS_PER_SECTION = 5;
 
 /**
@@ -78,6 +96,29 @@ export const EPUB_BUILD_LIMITS: Readonly<EpubBuildLimits> = Object.freeze({
   maxTextChars: 32_000_000,
 });
 
+/**
+ * Bounds on one PDF text build. The whole file is held in memory while
+ * pdf.js parses it, so the download cap matches the EPUB build's 64 MiB of
+ * XHTML: a build holds at most that much source for either format. Text
+ * PDFs, even long illustrated ones, are usually well under it; larger files
+ * are mostly page scans, which have no text to extract. 2,000 pages matches
+ * the EPUB section cap (without an outline each page is a section), and 10
+ * million characters allows 5,000 per page, above a dense printed page.
+ * Only one PDF is downloaded and parsed at a time.
+ */
+export interface PdfBuildLimits {
+  /** Bytes downloaded from /books/files/{id}/serve (also checked against sizeBytes first). */
+  maxPdfBytes: number;
+  maxPages: number;
+  /** Total characters of extracted text, page markers included. */
+  maxTextChars: number;
+}
+export const PDF_BUILD_LIMITS: Readonly<PdfBuildLimits> = Object.freeze({
+  maxPdfBytes: 64 * 1024 * 1024,
+  maxPages: 2000,
+  maxTextChars: 10_000_000,
+});
+
 /** Orchestrates the client, EPUB structure resolution, extraction, and cache. */
 export class BookService {
   private inflight = new Map<string, Promise<CachedBook>>();
@@ -85,34 +126,45 @@ export class BookService {
   private waitingFetches: Array<() => void> = [];
 
   private readonly limits: EpubBuildLimits;
+  private readonly pdfLimits: PdfBuildLimits;
+  /** PDF builds run one at a time, bounding memory to one document. */
+  private pdfQueue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly client: BookOrbitClient,
     private readonly cache: BookCache,
     /** Overrides for tests; production uses `EPUB_BUILD_LIMITS`. */
     limits: Partial<EpubBuildLimits> = {},
+    /** Overrides for tests; production uses `PDF_BUILD_LIMITS`. */
+    pdfLimits: Partial<PdfBuildLimits> = {},
   ) {
     this.limits = { ...EPUB_BUILD_LIMITS, ...limits };
+    this.pdfLimits = { ...PDF_BUILD_LIMITS, ...pdfLimits };
   }
 
   /** Resolve the live book before using cached content or an in-flight build. */
   private async getContent(bookId: number, fileId?: number): Promise<CachedBook> {
     const book = await this.client.getBook(bookId);
-    const file = selectEpub(book, fileId);
+    const { file, format } = selectTextFile(book, fileId);
     const namespace = await this.client.getCacheNamespace();
     const identity: CacheIdentity = {
       namespace,
       bookId,
       fileId: file.id,
       fingerprint: fileFingerprint(book, file),
-      parserVersion: PARSER_VERSION,
+      parserVersion: format === "pdf" ? PDF_PARSER_VERSION : PARSER_VERSION,
     };
     const key = JSON.stringify(identity);
     const existing = this.inflight.get(key);
     if (existing) return existing;
     const content = (async () => {
       const cached = await this.cache.read(identity);
-      return cached ?? this.buildParsedBook(identity);
+      if (cached) return cached;
+      const built =
+        format === "pdf"
+          ? await this.serializePdf(() => this.buildPdf(identity, book, file))
+          : await this.buildEpub(identity);
+      return this.publish(identity, built);
     })().finally(() => this.inflight.delete(key));
     this.inflight.set(key, content);
     return content;
@@ -174,21 +226,34 @@ export class BookService {
       if (sectionEnd > start || (text.length === 0 && at >= start)) {
         const from = Math.max(0, start - at);
         pieces.push(text.slice(from, end - at));
+        const section = parsed.sections[index];
         sections.push({
           chapter: index,
-          label: parsed.sections[index].label,
+          label: section.label,
           textOffset: Math.max(at, start) - start,
           chapterOffset: from,
           continued: from > 0,
+          ...(parsed.format === "pdf"
+            ? { pageStart: section.pageStart, pageEnd: section.pageEnd }
+            : {}),
         });
       }
       at = sectionEnd;
     }
     const text = pieces.join("");
     const hasMore = start + text.length < totalChars;
+    const emptyPages =
+      parsed.format === "pdf"
+        ? (parsed.emptyPages ?? []).filter((page) =>
+            sections.some(
+              (mark) => page >= (mark.pageStart ?? 0) && page <= (mark.pageEnd ?? 0),
+            ),
+          )
+        : undefined;
     return {
       bookId,
       fileId: parsed.fileId,
+      format: parsed.format,
       title: parsed.title,
       author: parsed.author,
       text,
@@ -199,6 +264,7 @@ export class BookService {
       nextOffset: hasMore ? start + text.length : null,
       chapterCount: parsed.sections.length,
       sections,
+      ...(emptyPages ? { emptyPages } : {}),
     };
   }
 
@@ -209,7 +275,7 @@ export class BookService {
     maxResults = 20,
     caseSensitive = false,
     fileId?: number,
-  ): Promise<SearchHit[]> {
+  ): Promise<{ fileId: number; format: TextFormat; hits: SearchHit[] }> {
     const { parsed, texts } = await this.getContent(bookId, fileId);
     const needle = caseSensitive ? query : query.toLowerCase();
     const hits: SearchHit[] = [];
@@ -234,13 +300,16 @@ export class BookService {
           snippet: makeSnippet(text, at, query.length),
           charOffset: at,
           approxBookPercent: percent(charsBefore + at, parsed.totalChars),
+          ...(parsed.format === "pdf"
+            ? { page: pdfPageAt(text, at, section.pageStart ?? 1) }
+            : {}),
         });
         from = at + Math.max(needle.length, 1);
         inSection++;
       }
       charsBefore += section.charCount;
     }
-    return hits;
+    return { fileId: parsed.fileId, format: parsed.format, hits };
   }
 
   // --- build ---------------------------------------------------------------
@@ -258,7 +327,66 @@ export class BookService {
     }
   }
 
-  private async buildParsedBook(identity: CacheIdentity): Promise<CachedBook> {
+  /** Run one PDF build after any earlier one finishes, failed or not. */
+  private serializePdf<T>(build: () => Promise<T>): Promise<T> {
+    const run = this.pdfQueue.then(build, build);
+    this.pdfQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Download the PDF through the reader route and extract its text locally. */
+  private async buildPdf(
+    identity: CacheIdentity,
+    book: BookDetail,
+    file: BookFile,
+  ): Promise<CachedBook> {
+    const { bookId, fileId } = identity;
+    const limits = this.pdfLimits;
+    const overDownload = () =>
+      tooLarge(
+        bookId,
+        `over the ${limits.maxPdfBytes}-byte download limit (${formatMiB(limits.maxPdfBytes)})`,
+        "PDF",
+      );
+    if (file.sizeBytes != null && file.sizeBytes > limits.maxPdfBytes)
+      throw overDownload();
+    let data: Uint8Array;
+    try {
+      data = await this.client.getBookFileContent(fileId, limits.maxPdfBytes);
+    } catch (error) {
+      if (error instanceof ResponseTooLargeError) throw overDownload();
+      throw error;
+    }
+    let extracted;
+    try {
+      extracted = await extractPdfText(data, limits);
+    } catch (error) {
+      if (error instanceof PdfLimitError) throw tooLarge(bookId, error.detail, "PDF");
+      if (error instanceof PdfReadError)
+        throw new Error(`Book ${bookId}'s PDF could not be read: ${error.message}.`, {
+          cause: error,
+        });
+      throw error;
+    }
+    const parsed: ParsedBook = {
+      bookId,
+      fileId,
+      format: "pdf",
+      title: book.title || "Unknown title",
+      author:
+        (book.authors ?? [])
+          .map((author) => author.name)
+          .filter(Boolean)
+          .join(", ") || "Unknown author",
+      sections: extracted.sections,
+      totalChars: extracted.totalChars,
+      pageCount: extracted.pageCount,
+      emptyPages: extracted.emptyPages,
+    };
+    return { parsed, texts: extracted.texts };
+  }
+
+  private async buildEpub(identity: CacheIdentity): Promise<CachedBook> {
     const { bookId, fileId } = identity;
     const info = await this.client.getEpubInfo(bookId, fileId);
     const sections = resolveSections(info);
@@ -327,20 +455,27 @@ export class BookService {
     const parsed: ParsedBook = {
       bookId,
       fileId,
+      format: "epub",
       title: info.metadata.title ?? "Unknown title",
       author: info.metadata.creator ?? "Unknown author",
       sections: measured,
       totalChars,
     };
-    // Re-read the live book before publishing: a file replaced (or access lost)
-    // while the spine was being fetched would otherwise cache mixed content.
+    return { parsed, texts: sectionTexts };
+  }
+
+  /**
+   * Re-read the live book before publishing: a file replaced (or access lost)
+   * while it was being fetched would otherwise cache mixed or stale content.
+   */
+  private async publish(identity: CacheIdentity, book: CachedBook): Promise<CachedBook> {
+    const { bookId, fileId } = identity;
     const live = await this.client.getBook(bookId);
     const liveFile = live.files.find((file) => file.id === fileId);
     if (!liveFile || fileFingerprint(live, liveFile) !== identity.fingerprint)
       throw new Error(
         `Book ${bookId} changed while its text was being extracted; try again.`,
       );
-    const book = { parsed, texts: sectionTexts };
     await this.cache.write(identity, book);
     return book;
   }
@@ -368,10 +503,21 @@ function fileFingerprint(book: BookDetail, file: BookFile): string {
     .digest("hex");
 }
 
-function tooLarge(bookId: number, detail: string): Error {
+function tooLarge(bookId: number, detail: string, kind: "EPUB" | "PDF" = "EPUB"): Error {
   return new Error(
-    `Book ${bookId}'s EPUB is too large to extract: ${detail}. Its text is not available through this server.`,
+    `Book ${bookId}'s ${kind} is too large to extract: ${detail}. Its text is not available through this server.`,
   );
+}
+
+/** The page of a PDF hit: the nearest `[Page N]` line at or before it. */
+function pdfPageAt(text: string, at: number, fallback: number): number {
+  const marker = /\[Page (\d+)\]\n/g;
+  let page = fallback;
+  for (const match of text.matchAll(marker)) {
+    if (match.index > at) break;
+    page = Number(match[1]);
+  }
+  return page;
 }
 
 function formatMiB(bytes: number): string {
@@ -396,23 +542,41 @@ function makeSnippet(text: string, at: number, matchLen: number): string {
   return `${prefix}${text.slice(start, end).replace(/\s+/g, " ").trim()}${suffix}`;
 }
 
-function selectEpub(book: BookDetail, fileId?: number): BookFile {
+/** The literal formats with text extraction; every other format is unsupported. */
+function textFormat(file: BookFile): TextFormat | undefined {
+  const format = file.format?.toLowerCase();
+  return format === "epub" || format === "pdf" ? format : undefined;
+}
+
+/**
+ * Pick the file to read. An explicit fileId must belong to the book and be a
+ * literal EPUB or PDF. Otherwise EPUB wins: the primary EPUB, else the sole
+ * EPUB; several EPUBs need a fileId. With no EPUB the same rules apply to
+ * PDF: the primary PDF, else the sole PDF.
+ */
+function selectTextFile(
+  book: BookDetail,
+  fileId?: number,
+): { file: BookFile; format: TextFormat } {
   if (fileId !== undefined) {
     const file = book.files.find((file) => file.id === fileId);
     if (!file) throw new Error(`File ${fileId} does not belong to book ${book.id}.`);
-    if (file.format?.toLowerCase() !== "epub")
+    const format = textFormat(file);
+    if (!format)
       throw new Error(
-        `File ${fileId} is not an EPUB file (format: ${file.format ?? "unknown"}).`,
+        `File ${fileId} is not an EPUB or PDF file (format: ${file.format ?? "unknown"}).`,
       );
-    return file;
+    return { file, format };
   }
-  const epubs = book.files.filter((file) => file.format?.toLowerCase() === "epub");
-  const primary = epubs.find((file) => file.role?.toLowerCase() === "primary");
-  if (primary) return primary;
-  if (epubs.length === 1) return epubs[0];
-  if (epubs.length === 0)
-    throw new Error(`Book ${book.id} has no EPUB file available for text reading.`);
-  throw new Error(
-    `Book ${book.id} has multiple EPUB files. Choose a fileId from: ${epubs.map((file) => file.id).join(", ")}.`,
-  );
+  for (const format of ["epub", "pdf"] as const) {
+    const files = book.files.filter((file) => textFormat(file) === format);
+    if (files.length === 0) continue;
+    const primary = files.find((file) => file.role?.toLowerCase() === "primary");
+    if (primary) return { file: primary, format };
+    if (files.length === 1) return { file: files[0], format };
+    throw new Error(
+      `Book ${book.id} has multiple ${format.toUpperCase()} files. Choose a fileId from: ${files.map((file) => file.id).join(", ")}.`,
+    );
+  }
+  throw new Error(`Book ${book.id} has no EPUB or PDF file available for text reading.`);
 }

@@ -5,6 +5,7 @@ import { once } from "node:events";
 import {
   BookOrbitClient,
   RESPONSE_LIMITS,
+  ResponseTooLargeError,
   type ClientConfig,
 } from "../src/bookorbit-client.js";
 
@@ -172,4 +173,22 @@ test("Node's fetch: a streamed SSE body passes through the size guard", async (t
   ).authFetch("/metadata-fetch/stream");
   assert.equal(res.headers.get("content-type"), "text/event-stream");
   assert.equal(await res.text(), ": comment\n\n");
+});
+
+test("book file content comes from the reader serve route, capped by the caller's limit", async () => {
+  const bytes = new Uint8Array([37, 80, 68, 70, 45, 1, 2, 3]);
+  const { api, calls } = client(() => new Response(bytes));
+  assert.deepEqual(await api.getBookFileContent(77, 100), bytes);
+  assert.deepEqual(
+    calls.map((call) => call.path),
+    ["/books/files/77/serve"],
+  );
+  const big = chunked(100_000);
+  const { api: capped } = client(() => big.response);
+  await assert.rejects(capped.getBookFileContent(77, 50_000), ResponseTooLargeError);
+  assert.ok(big.state.pulled < 1000, "the body stops being read at the cap");
+  const declared = client(
+    () => new Response("x", { headers: { "content-length": "999" } }),
+  );
+  await assert.rejects(declared.api.getBookFileContent(77, 998), ResponseTooLargeError);
 });

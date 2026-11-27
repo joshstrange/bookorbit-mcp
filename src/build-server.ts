@@ -11,7 +11,7 @@ export const SERVER_INSTRUCTIONS =
   "BookOrbit library tools. Take every ID (bookId, fileId, seriesId, authorId, collectionId, scopeId) " +
   "from a discovery result: search_library, search_books or query_books, or the list_* tools; never guess one. " +
   "Typical read flow: get_book → list_chapters → get_chapter (follow nextOffset), or search_in_book for passages, or get_book_text to read it all. " +
-  "Text tools need an EPUB file. request_book and any tool whose description starts with WRITE change server " +
+  "Text tools read an EPUB or PDF file. request_book and any tool whose description starts with WRITE change server " +
   "state: call them only on the user's explicit request. get_server_info checks the connection.";
 
 /**

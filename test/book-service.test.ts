@@ -9,9 +9,12 @@ import { BookCache } from "../src/cache.js";
 import {
   BookService,
   EPUB_BUILD_LIMITS,
+  PDF_BUILD_LIMITS,
   type EpubBuildLimits,
+  type PdfBuildLimits,
 } from "../src/book-service.js";
-import type { BookOrbitClient } from "../src/bookorbit-client.js";
+import { makePdf } from "./pdf-fixture.js";
+import { ResponseTooLargeError, type BookOrbitClient } from "../src/bookorbit-client.js";
 import type { EpubInfo } from "../src/types.js";
 
 const info: EpubInfo = JSON.parse(
@@ -36,10 +39,29 @@ const epub = (id = 901, role = "PRIMARY") => ({
   contentVersion: "2026-10-01T00:00:00.000Z" as string | null,
 });
 
+const pdfFile = (id = 950, role = "PRIMARY") => ({
+  ...epub(id, role),
+  format: "PDF",
+  filename: `${id}.pdf`,
+});
+const syntheticPdf = makePdf({
+  pages: [
+    ["Synthetic front matter."],
+    ["Chapter one text about lighthouses."],
+    [],
+    ["Chapter two text about lighthouses again."],
+  ],
+  outline: [
+    { title: "One", page: 2 },
+    { title: "Two", page: 4 },
+  ],
+});
+
 async function freshService(
   t: TestContext,
   dir?: string,
   limits?: Partial<EpubBuildLimits>,
+  pdfLimits?: Partial<PdfBuildLimits>,
 ) {
   dir ??= await mkdtemp(join(tmpdir(), "bookorbit-test-"));
   t.after(() => rm(dir!, { recursive: true, force: true }));
@@ -57,7 +79,13 @@ async function freshService(
     onFetch: undefined as (() => void) | undefined,
     failPath: undefined as string | undefined,
     body: undefined as string | undefined,
+    pdf: syntheticPdf,
+    pdfDelay: 0,
+    pdfActive: 0,
+    pdfPeak: 0,
+    onPdfFetch: undefined as (() => void) | undefined,
   };
+  const pdfFetches: Array<{ fileId: number; maxBytes: number }> = [];
   const fileFetches: Array<{ bookId: number; fileId: number | undefined; path: string }> =
     [];
   const infoRequests: Array<{ bookId: number; fileId: number | undefined }> = [];
@@ -66,7 +94,31 @@ async function freshService(
     async getBook(id: number) {
       state.bookCalls++;
       if (state.denied) throw new Error("403 forbidden");
-      return { id, files: state.files, updatedAt: state.updatedAt };
+      return {
+        id,
+        title: "Synthetic PDF Title",
+        authors: [
+          { id: 1, name: "Synthetic Author" },
+          { id: 2, name: "Second Author" },
+        ],
+        files: state.files,
+        updatedAt: state.updatedAt,
+      };
+    },
+    async getBookFileContent(fileId: number, maxBytes: number) {
+      pdfFetches.push({ fileId, maxBytes });
+      state.onPdfFetch?.();
+      state.pdfActive++;
+      state.pdfPeak = Math.max(state.pdfPeak, state.pdfActive);
+      try {
+        if (state.pdf.length === 0)
+          throw new ResponseTooLargeError("/books/files/950/serve", maxBytes);
+        if (state.pdfDelay)
+          await new Promise((resolve) => setTimeout(resolve, state.pdfDelay));
+        return state.pdf;
+      } finally {
+        state.pdfActive--;
+      }
     },
     async getCacheNamespace() {
       return state.namespace;
@@ -97,9 +149,10 @@ async function freshService(
   return {
     dir,
     cache,
-    service: new BookService(client, cache, limits),
+    service: new BookService(client, cache, limits, pdfLimits),
     state,
     fileFetches,
+    pdfFetches,
     infoFetches,
     infoRequests,
   };
@@ -169,8 +222,26 @@ test("explicit file selection is forwarded by every content operation", async (t
 
 for (const [label, files, selection, error] of [
   ["foreign file", [epub()], 999, /belong/i],
-  ["non-EPUB file", [{ ...epub(), format: "PDF" }], 901, /EPUB/i],
-  ["no EPUB", [{ ...epub(), format: "PDF" }], undefined, /no EPUB/i],
+  ["non-EPUB/PDF file", [{ ...epub(), format: "MOBI" }], 901, /not an EPUB or PDF/i],
+  ["no EPUB or PDF", [{ ...epub(), format: "MOBI" }], undefined, /no EPUB or PDF/i],
+  [
+    "ambiguous EPUBs alongside a PDF",
+    [epub(901, "ALTERNATIVE"), epub(902, "ALTERNATIVE"), pdfFile()],
+    undefined,
+    /multiple EPUB.*fileId/i,
+  ],
+  [
+    "ambiguous PDFs",
+    [pdfFile(950, "ALTERNATIVE"), pdfFile(951, "ALTERNATIVE")],
+    undefined,
+    /multiple PDF.*fileId/i,
+  ],
+  [
+    "a format containing pdf",
+    [{ ...epub(), format: "pdf-x" }],
+    901,
+    /not an EPUB or PDF/i,
+  ],
   [
     "ambiguous alternatives",
     [epub(901, "ALTERNATIVE"), epub(902, "ALTERNATIVE")],
@@ -179,10 +250,11 @@ for (const [label, files, selection, error] of [
   ],
 ] as const) {
   test(`rejects ${label} before fetching content`, async (t) => {
-    const { service, state, fileFetches } = await freshService(t);
+    const { service, state, fileFetches, pdfFetches } = await freshService(t);
     state.files = [...files];
     await assert.rejects(service.getParsedBook(327, selection), error);
     assert.equal(fileFetches.length, 0);
+    assert.equal(pdfFetches.length, 0);
   });
 }
 
@@ -350,7 +422,7 @@ test("cold builds fetch no more than four spine files at once", async (t) => {
 
 test("search results retain text offsets and percentages", async (t) => {
   const { service } = await freshService(t);
-  const hits = await service.searchInBook(327, "the", 5);
+  const { hits } = await service.searchInBook(327, "the", 5);
   assert.ok(hits.length > 0 && hits.length <= 5);
   for (const hit of hits) {
     const text = await service.getSectionText(327, hit.sectionIndex);
@@ -567,4 +639,169 @@ test("getBookText past the end returns no text and no next offset", async (t) =>
   assert.equal(end.hasMore, false);
   assert.equal(end.nextOffset, null);
   assert.deepEqual(end.sections, []);
+});
+
+// --- PDF -------------------------------------------------------------------
+
+test("a PDF-only book is downloaded once through the serve route and cached", async (t) => {
+  const { service, state, pdfFetches, infoFetches } = await freshService(t);
+  state.files = [pdfFile()];
+  const parsed = await service.getParsedBook(327);
+  assert.equal(parsed.format, "pdf");
+  assert.equal(parsed.fileId, 950);
+  assert.equal(parsed.title, "Synthetic PDF Title");
+  assert.equal(parsed.author, "Synthetic Author, Second Author");
+  assert.equal(parsed.pageCount, 4);
+  assert.deepEqual(parsed.emptyPages, [3]);
+  assert.deepEqual(
+    parsed.sections.map((s) => [s.label, s.pageStart, s.pageEnd]),
+    [
+      ["Page 1", 1, 1],
+      ["One", 2, 3],
+      ["Two", 4, 4],
+    ],
+  );
+  assert.deepEqual(pdfFetches, [{ fileId: 950, maxBytes: PDF_BUILD_LIMITS.maxPdfBytes }]);
+  assert.deepEqual(infoFetches, [], "the EPUB reader routes are never used for a PDF");
+  const text = await service.getSectionText(327, 1);
+  assert.match(text, /^\[Page 2\]\nChapter one text about lighthouses\./);
+  // A cache hit re-authorizes but does not download again.
+  assert.deepEqual((await service.getParsedBook(327)).sections, parsed.sections);
+  assert.equal(pdfFetches.length, 1);
+});
+
+test("EPUB is preferred over PDF; a sole or primary PDF is the fallback; fileId picks a PDF", async (t) => {
+  const { service, state, pdfFetches } = await freshService(t);
+  state.files = [pdfFile(950), epub(902, "ALTERNATIVE")];
+  assert.equal((await service.getParsedBook(327)).format, "epub");
+  assert.equal(pdfFetches.length, 0);
+  assert.equal((await service.getParsedBook(327, 950)).format, "pdf");
+  state.files = [pdfFile(951, "ALTERNATIVE"), pdfFile(952)];
+  assert.equal((await service.getParsedBook(327)).fileId, 952, "primary PDF");
+  state.files = [pdfFile(953, "ALTERNATIVE"), { ...epub(954), format: "MOBI" }];
+  assert.equal((await service.getParsedBook(327)).fileId, 953, "sole PDF");
+});
+
+test("lowercase pdf formats and roles are read", async (t) => {
+  const { service, state } = await freshService(t);
+  state.files = [{ ...pdfFile(), format: "pdf", role: "primary" }];
+  assert.equal((await service.getParsedBook(327)).format, "pdf");
+});
+
+test("PDF build limits default to the documented values", () => {
+  assert.deepEqual(PDF_BUILD_LIMITS, {
+    maxPdfBytes: 64 * 1024 * 1024,
+    maxPages: 2000,
+    maxTextChars: 10_000_000,
+  });
+});
+
+test("a PDF whose recorded size is over the download limit is refused before downloading", async (t) => {
+  const { service, state, pdfFetches } = await freshService(t, undefined, undefined, {
+    maxPdfBytes: 1000,
+  });
+  state.files = [{ ...pdfFile(), sizeBytes: 1001 }];
+  await assert.rejects(
+    service.getParsedBook(327),
+    /Book 327's PDF is too large to extract: .*1000-byte download limit/,
+  );
+  assert.equal(pdfFetches.length, 0);
+});
+
+test("the download limit is passed to the client, and page and text limits name the limit", async (t) => {
+  const { service, state, pdfFetches, dir } = await freshService(
+    t,
+    undefined,
+    undefined,
+    {
+      maxPdfBytes: 50_000,
+      maxPages: 3,
+    },
+  );
+  state.files = [pdfFile()];
+  await assert.rejects(
+    service.getParsedBook(327),
+    /Book 327's PDF is too large to extract: 4 pages, over the 3-page limit/,
+  );
+  assert.equal(pdfFetches[0].maxBytes, 50_000);
+  assert.ok(!(await diskFiles(dir)).some((path) => path.endsWith("book.json")));
+});
+
+test("an unreadable PDF fails with a clear error and is not cached", async (t) => {
+  const { service, state, dir } = await freshService(t);
+  state.files = [pdfFile()];
+  state.pdf = new TextEncoder().encode("this is not a PDF");
+  await assert.rejects(service.getParsedBook(327), /Book 327's PDF could not be read/);
+  assert.ok(!(await diskFiles(dir)).some((path) => path.endsWith("book.json")));
+});
+
+test("a PDF replaced while it is extracted is discarded, not published", async (t) => {
+  const { service, state, dir } = await freshService(t);
+  state.files = [pdfFile()];
+  state.onPdfFetch = () => {
+    state.files = [{ ...state.files[0], fileHash: "synthetic-hash-2" }];
+  };
+  await assert.rejects(
+    service.getParsedBook(327),
+    /changed while its text was being extracted; try again/,
+  );
+  assert.ok(!(await diskFiles(dir)).some((path) => path.endsWith("book.json")));
+});
+
+test("PDF builds run one at a time, and concurrent callers of one PDF share a build", async (t) => {
+  const { service, state, pdfFetches } = await freshService(t);
+  state.files = [pdfFile(950), pdfFile(951, "ALTERNATIVE")];
+  state.pdfDelay = 20;
+  await Promise.all([
+    service.getParsedBook(327, 950),
+    service.getParsedBook(327, 950),
+    service.getParsedBook(327, 951),
+  ]);
+  assert.equal(state.pdfPeak, 1);
+  assert.deepEqual(pdfFetches.map((f) => f.fileId).sort(), [950, 951]);
+});
+
+test("PDF search hits carry the page they are on", async (t) => {
+  const { service, state } = await freshService(t);
+  state.files = [pdfFile()];
+  const { hits, format } = await service.searchInBook(327, "lighthouses", 10);
+  assert.equal(format, "pdf");
+  assert.deepEqual(
+    hits.map((hit) => [hit.sectionIndex, hit.page]),
+    [
+      [1, 2],
+      [2, 4],
+    ],
+  );
+  const epubBook = await freshService(t);
+  const { hits: epubHits } = await epubBook.service.searchInBook(327, "the", 1);
+  assert.equal(epubHits[0].page, undefined);
+});
+
+test("getBookText pages a PDF with page ranges on each section mark", async (t) => {
+  const { service, state } = await freshService(t);
+  state.files = [pdfFile()];
+  const page = await service.getBookText(327, 0, 100_000);
+  assert.equal(page.format, "pdf");
+  assert.equal(page.hasMore, false);
+  assert.match(page.text, /\[Page 1\][\s\S]*\[Page 4\]/);
+  assert.deepEqual(
+    page.sections.map((s) => [s.chapter, s.pageStart, s.pageEnd]),
+    [
+      [0, 1, 1],
+      [1, 2, 3],
+      [2, 4, 4],
+    ],
+  );
+  assert.deepEqual(page.emptyPages, [3]);
+});
+
+test("a PDF download cut off at the byte limit is reported as too large", async (t) => {
+  const { service, state } = await freshService(t);
+  state.files = [{ ...pdfFile(), sizeBytes: null }];
+  state.pdf = new Uint8Array();
+  await assert.rejects(
+    service.getParsedBook(327),
+    /Book 327's PDF is too large to extract: over the 67108864-byte download limit \(64 MiB\)/,
+  );
 });

@@ -11,6 +11,12 @@ import { BookService } from "../src/book-service.js";
 import { BookCache } from "../src/cache.js";
 import { registerTools } from "../src/tools.js";
 import { buildServer } from "../src/build-server.js";
+import { makePdf } from "./pdf-fixture.js";
+
+const pdfBytes = makePdf({
+  pages: [["Synthetic PDF opening."], ["Synthetic PDF body text."]],
+  outline: [{ title: "Body", page: 2 }],
+});
 
 const file = {
   id: 69,
@@ -126,7 +132,23 @@ async function setup(t: TestContext, replaceBetweenReads = false) {
             ? "2026-10-02T00:00:00Z"
             : detail.updatedAt,
       };
-    } else if (path === "/auth/me") body = { id: 1 };
+    } else if (path === "/books/328")
+      body = {
+        ...detail,
+        id: 328,
+        files: [
+          {
+            ...file,
+            id: 80,
+            format: "pdf",
+            filename: "s.pdf",
+            sizeBytes: pdfBytes.length,
+          },
+        ],
+      };
+    else if (path === "/books/files/80/serve")
+      return new Response(pdfBytes, { headers: { "Content-Type": "application/pdf" } });
+    else if (path === "/auth/me") body = { id: 1 };
     else if (path === "/epub/327/info")
       body = replaceBetweenReads
         ? {
@@ -428,4 +450,39 @@ test("initialize returns short server instructions covering IDs, the read flow a
   const names = new Set(tools.map((tool) => tool.name));
   for (const name of instructions.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [])
     assert.ok(names.has(name), `instructions name an unknown tool: ${name}`);
+});
+
+test("MCP PDF text is downloaded through the reader serve route and paged whole", async (t) => {
+  const { client, requests } = await setup(t);
+  const chapters = payload(
+    await client.callTool({ name: "list_chapters", arguments: { bookId: 328 } }),
+  );
+  assert.equal(chapters.format, "pdf");
+  assert.equal(chapters.fileId, 80);
+  assert.deepEqual(
+    chapters.chapters.map((c: { label: string }) => c.label),
+    ["Page 1", "Body"],
+  );
+  let offset: number | null = 0;
+  let whole = "";
+  while (offset !== null) {
+    const page = payload(
+      await client.callTool({
+        name: "get_book_text",
+        arguments: { bookId: 328, offset, maxChars: 16 },
+      }),
+    );
+    whole += page.text;
+    offset = page.nextOffset;
+  }
+  assert.equal(
+    whole,
+    "[Page 1]\nSynthetic PDF opening.\n\n[Page 2]\nSynthetic PDF body text.",
+  );
+  assert.equal(
+    requests.filter((request) => request.path === "/books/files/80/serve").length,
+    1,
+  );
+  assert.ok(!requests.some((request) => request.path.startsWith("/epub/")));
+  assert.ok(!requests.some((request) => request.path.includes("/download")));
 });

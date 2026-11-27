@@ -38,6 +38,7 @@ import {
   LIBRARY_STAT_KINDS,
   METADATA_FACET_KINDS,
   USER_STAT_KINDS,
+  type TextFormat,
 } from "./types.js";
 
 /** Default cap on chapter text returned per call (~6k tokens). */
@@ -60,8 +61,35 @@ const includeLocators = z
   .describe(
     "Also return each section's spineHref (its EPUB spine file) and startAnchor/endAnchor " +
       "(the fragment IDs bounding it; null means the file's start or end). Use them to match " +
-      "annotation CFI or spine locations to MCP chapters. Default false.",
+      "annotation CFI or spine locations to MCP chapters. EPUB only: PDF sections always " +
+      "carry pageStart/pageEnd instead. Default false.",
   );
+
+/** File selection shared by the text tools. */
+const textFileId = z
+  .number()
+  .int()
+  .positive()
+  .optional()
+  .describe(
+    "Select an EPUB or PDF file from get_book. Default: the primary EPUB, else the sole EPUB; " +
+      "with no EPUB, the primary or sole PDF. Required when several files qualify.",
+  );
+
+/** PDF page fields for one section, or nothing for EPUB. */
+function pages(
+  parsed: { format: TextFormat; emptyPages?: number[] },
+  section: { pageStart?: number; pageEnd?: number },
+) {
+  if (parsed.format !== "pdf") return {};
+  const start = section.pageStart ?? 0;
+  const end = section.pageEnd ?? 0;
+  return {
+    pageStart: section.pageStart,
+    pageEnd: section.pageEnd,
+    emptyPages: (parsed.emptyPages ?? []).filter((page) => page >= start && page <= end),
+  };
+}
 
 /** A section's EPUB locators; `chapter` remains the MCP section index. */
 function locators(section: {
@@ -90,7 +118,7 @@ export function registerTools(
       description:
         "Search the BookOrbit library by title, author, or series. Returns matching " +
         "books with their bookId and available formats. Use this first to find the " +
-        "book (and confirm it has an EPUB) before reading its text.",
+        "book (and confirm it has an EPUB or PDF) before reading its text.",
       inputSchema: {
         query: z
           .string()
@@ -119,6 +147,7 @@ export function registerTools(
             libraryName: b.libraryName,
             formats: b.formats,
             hasEpub: b.formats?.map((f) => f.toLowerCase()).includes("epub") ?? false,
+            hasPdf: b.formats?.map((f) => f.toLowerCase()).includes("pdf") ?? false,
           })),
         );
       }),
@@ -132,7 +161,7 @@ export function registerTools(
       title: "Get book details",
       description:
         "Get full metadata for one book by bookId, including its files and formats. " +
-        "Use to confirm an EPUB is available and to read the description/series info. " +
+        "Use to pick an EPUB or PDF file for the text tools and to read the description/series info. " +
         "linkedBooks lists other editions or formats of the same work (possibly in other " +
         "libraries, each with hasEpub), e.g. the EPUB edition of an audiobook. genreRefs/tagRefs " +
         "give the genre and tag ids for get_genre and get_genre_books.",
@@ -189,6 +218,7 @@ export function registerTools(
             filename: f.filename,
           })),
           hasEpub: (b.files ?? []).some((f) => f.format?.toLowerCase() === "epub"),
+          hasPdf: (b.files ?? []).some((f) => f.format?.toLowerCase() === "pdf"),
         });
       }),
   );
@@ -201,17 +231,13 @@ export function registerTools(
       title: "List chapters",
       description:
         "List a book's chapters/sections with their sizes (character and word counts) " +
-        "but NO text. Parses and caches the EPUB on first call. Use this to see the " +
-        "book's structure and pick which chapter to read with get_chapter. EPUB only.",
+        "but NO text. Extracts and caches the EPUB or PDF text on first call. Use this to see " +
+        "the book's structure and pick which chapter to read with get_chapter. A PDF's outline " +
+        "entries become chapters (one per page without an outline), with pageStart/pageEnd; " +
+        "emptyPages lists pages with no text (scanned images that would need OCR). Other " +
+        "formats are not supported.",
       inputSchema: {
-        fileId: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe(
-            "Select an EPUB file from get_book; required for ambiguous alternate editions.",
-          ),
+        fileId: textFileId,
         bookId: z
           .number()
           .int()
@@ -223,20 +249,26 @@ export function registerTools(
     async ({ bookId, fileId, includeLocators }) =>
       guard(async () => {
         const parsed = await service.getParsedBook(bookId, fileId);
+        const pdf = parsed.format === "pdf";
         return ok({
           bookId: parsed.bookId,
           fileId: parsed.fileId,
+          format: parsed.format,
 
           title: parsed.title,
           author: parsed.author,
           totalChars: parsed.totalChars,
+          ...(pdf
+            ? { pageCount: parsed.pageCount, emptyPages: parsed.emptyPages ?? [] }
+            : {}),
           chapterCount: parsed.sections.length,
           chapters: parsed.sections.map((s) => ({
             chapter: s.index,
             label: s.label,
             charCount: s.charCount,
             wordCount: s.wordCount,
-            ...(includeLocators ? locators(s) : {}),
+            ...(pdf ? { pageStart: s.pageStart, pageEnd: s.pageEnd } : {}),
+            ...(includeLocators && !pdf ? locators(s) : {}),
           })),
         });
       }),
@@ -251,16 +283,11 @@ export function registerTools(
       description:
         "Return the plain text of one chapter/section by its index (from list_chapters). " +
         "Output is capped (default ~24000 chars); if the chapter is longer, use offset " +
-        "with the returned nextOffset to page through it. Read only what you need.",
+        "with the returned nextOffset to page through it. Read only what you need. " +
+        "PDF text starts each page with a [Page N] line; pageStart/pageEnd and emptyPages " +
+        "describe the chapter's pages.",
       inputSchema: {
-        fileId: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe(
-            "Select an EPUB file from get_book; required for ambiguous alternate editions.",
-          ),
+        fileId: textFileId,
         bookId: z.number().int().positive().describe("The book's id."),
         chapter: z.number().int().min(0).describe("Chapter index from list_chapters."),
         offset: z
@@ -300,9 +327,11 @@ export function registerTools(
         return ok({
           bookId,
           fileId: parsed.fileId,
+          format: parsed.format,
           chapter,
           label: section.label,
-          ...(includeLocators ? locators(section) : {}),
+          ...pages(parsed, section),
+          ...(includeLocators && parsed.format !== "pdf" ? locators(section) : {}),
           text,
           offset: start,
           returnedChars: text.length,
@@ -328,14 +357,7 @@ export function registerTools(
         "page). Offsets are this tool's own; get_chapter offsets are per chapter. For focused " +
         "reading use list_chapters and get_chapter, or search_in_book.",
       inputSchema: {
-        fileId: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe(
-            "Select an EPUB file from get_book; required for ambiguous alternate editions.",
-          ),
+        fileId: textFileId,
         bookId: z.number().int().positive().describe("The book's id."),
         offset: z
           .number()
@@ -360,7 +382,7 @@ export function registerTools(
           maxChars ?? DEFAULT_MAX_CHARS,
           fileId,
         );
-        return ok({ ...page, format: "epub" });
+        return ok(page);
       }),
   );
 
@@ -373,16 +395,10 @@ export function registerTools(
       description:
         "Keyword search inside one book's text. Returns short snippets with the chapter " +
         "index, character offset, and approximate position (percent through the book). " +
-        "Use the returned chapter + offset with get_chapter to read the surrounding text.",
+        "Use the returned chapter + offset with get_chapter to read the surrounding text. " +
+        "PDF hits also give the page they are on.",
       inputSchema: {
-        fileId: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe(
-            "Select an EPUB file from get_book; required for ambiguous alternate editions.",
-          ),
+        fileId: textFileId,
         bookId: z.number().int().positive().describe("The book's id."),
         query: z
           .string()
@@ -407,7 +423,7 @@ export function registerTools(
     },
     async ({ bookId, fileId, query, maxResults, caseSensitive, includeLocators }) =>
       guard(async () => {
-        const hits = await service.searchInBook(
+        const { hits, ...file } = await service.searchInBook(
           bookId,
           query,
           maxResults ?? 20,
@@ -416,6 +432,7 @@ export function registerTools(
         );
         return ok({
           bookId,
+          ...file,
           query,
           hitCount: hits.length,
           hits: hits.map(({ spineHref, startAnchor, endAnchor, ...hit }) =>

@@ -11,6 +11,17 @@ import { BookService } from "../src/book-service.js";
 import { registerTools } from "../src/tools.js";
 import type { BookOrbitClient } from "../src/bookorbit-client.js";
 import type { EpubInfo } from "../src/types.js";
+import { makePdf } from "./pdf-fixture.js";
+
+/** Book 500 is a PDF-only book; every other id is the EPUB sample. */
+const PDF_BOOK = 500;
+const samplePdf = makePdf({
+  pages: [["Opening page."], ["The harbor chapter."], [], ["The harbor returns."]],
+  outline: [
+    { title: "Harbor", page: 2 },
+    { title: "Return", page: 4 },
+  ],
+});
 
 const info: EpubInfo = JSON.parse(
   readFileSync(
@@ -62,16 +73,38 @@ function stubClient() {
         authors: [{ id: 1, name: "Test Author", sortName: null }],
         libraryId: 1,
         updatedAt: "2026-07-10",
-        files: [
-          {
-            id: 69,
-            format: "epub",
-            role: "primary",
-            sizeBytes: 1000,
-            filename: "sample.epub",
-          },
-        ],
+        files:
+          id === PDF_BOOK
+            ? [
+                {
+                  id: 70,
+                  format: "pdf",
+                  role: "primary",
+                  sizeBytes: samplePdf.length,
+                  filename: "sample.pdf",
+                },
+                {
+                  id: 71,
+                  format: "mobi",
+                  role: "alternative",
+                  sizeBytes: 10,
+                  filename: "sample.mobi",
+                },
+              ]
+            : [
+                {
+                  id: 69,
+                  format: "epub",
+                  role: "primary",
+                  sizeBytes: 1000,
+                  filename: "sample.epub",
+                },
+              ],
       };
+    },
+    async getBookFileContent(fileId: number) {
+      assert.equal(fileId, 70);
+      return samplePdf;
     },
     async searchBooks(_q: string) {
       return [
@@ -904,4 +937,79 @@ test("list_libraries trims config and attaches per-library stats", async () => {
   assert.ok(!("organizationMode" in lib));
   assert.equal(lib.stats.totalBooks, 170);
   assert.equal(lib.stats.formatCounts.epub, 168);
+});
+
+test("the text tools read a PDF: outline sections, pages, empty pages and page hits", async () => {
+  const { call } = await setup();
+  const { data: toc } = await call("list_chapters", { bookId: PDF_BOOK });
+  assert.equal(toc.format, "pdf");
+  assert.equal(toc.fileId, 70);
+  assert.equal(toc.pageCount, 4);
+  assert.deepEqual(toc.emptyPages, [3]);
+  assert.deepEqual(
+    toc.chapters.map((c: Record<string, unknown>) => [
+      c.chapter,
+      c.label,
+      c.pageStart,
+      c.pageEnd,
+    ]),
+    [
+      [0, "Page 1", 1, 1],
+      [1, "Harbor", 2, 3],
+      [2, "Return", 4, 4],
+    ],
+  );
+  const { data: chapter } = await call("get_chapter", { bookId: PDF_BOOK, chapter: 1 });
+  assert.equal(chapter.format, "pdf");
+  assert.equal(chapter.pageStart, 2);
+  assert.equal(chapter.pageEnd, 3);
+  assert.deepEqual(chapter.emptyPages, [3]);
+  assert.match(chapter.text, /^\[Page 2\]\nThe harbor chapter\./);
+  const { data: search } = await call("search_in_book", {
+    bookId: PDF_BOOK,
+    query: "harbor",
+  });
+  assert.equal(search.format, "pdf");
+  assert.deepEqual(
+    search.hits.map((hit: { sectionIndex: number; page: number }) => [
+      hit.sectionIndex,
+      hit.page,
+    ]),
+    [
+      [1, 2],
+      [2, 4],
+    ],
+  );
+  const { data: whole } = await call("get_book_text", { bookId: PDF_BOOK });
+  assert.equal(whole.format, "pdf");
+  assert.equal(whole.sections[1].pageStart, 2);
+  assert.deepEqual(whole.emptyPages, [3]);
+});
+
+test("EPUB locators are not added to PDF sections", async () => {
+  const { call } = await setup();
+  const { data: toc } = await call("list_chapters", {
+    bookId: PDF_BOOK,
+    includeLocators: true,
+  });
+  assert.ok(toc.chapters.every(hasNoLocators));
+  const { data: epubToc } = await call("list_chapters", { bookId: 327 });
+  assert.equal(epubToc.format, "epub");
+  assert.ok(epubToc.chapters.every((c: Record<string, unknown>) => !("pageStart" in c)));
+});
+
+test("a non-EPUB/PDF fileId is refused", async () => {
+  const { call } = await setup();
+  const { res } = await call("list_chapters", { bookId: PDF_BOOK, fileId: 71 });
+  assert.equal(res.isError, true);
+  assert.match(res.content[0].text as string, /not an EPUB or PDF file \(format: mobi\)/);
+});
+
+test("get_book and search_books flag PDF availability", async () => {
+  const { call } = await setup();
+  const { data: book } = await call("get_book", { bookId: PDF_BOOK });
+  assert.equal(book.hasEpub, false);
+  assert.equal(book.hasPdf, true);
+  const { data: results } = await call("search_books", { query: "sample" });
+  assert.equal(results[0].hasPdf, false);
 });
