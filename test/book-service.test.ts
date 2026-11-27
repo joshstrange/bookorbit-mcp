@@ -46,6 +46,7 @@ async function freshService(t: TestContext, dir?: string) {
     active: 0,
     peak: 0,
     delay: 0,
+    onFetch: undefined as (() => void) | undefined,
   };
   const fileFetches: Array<{ bookId: number; fileId: number | undefined; path: string }> =
     [];
@@ -67,6 +68,7 @@ async function freshService(t: TestContext, dir?: string) {
     },
     async getEpubFile(bookId: number, path: string, fileId?: number) {
       fileFetches.push({ bookId, fileId, path });
+      state.onFetch?.();
       state.active++;
       state.peak = Math.max(state.peak, state.active);
       try {
@@ -124,7 +126,8 @@ test("cached operations reauthorize without refetching XHTML", async (t) => {
   await service.getParsedBook(327);
   await service.getSectionText(327, 0);
   await service.searchInBook(327, "the", 5);
-  assert.equal(state.bookCalls, 4);
+  // Four authorizations plus the build's re-check before publishing.
+  assert.equal(state.bookCalls, 5);
   assert.equal(fileFetches.length, count);
 });
 
@@ -208,6 +211,33 @@ test("files without fileHash or contentVersion still cache", async (t) => {
   assert.equal(infoFetches.length, 1);
 });
 
+test("a book that changes mid-build is discarded, not published", async (t) => {
+  const { service, state, dir, infoFetches } = await freshService(t);
+  state.onFetch = () => {
+    state.files = [{ ...state.files[0], fileHash: "synthetic-hash-2" }];
+  };
+  await assert.rejects(
+    service.getParsedBook(327),
+    /changed while its text was being extracted; try again/,
+  );
+  assert.ok(!(await diskFiles(dir)).some((path) => path.endsWith("book.json")));
+  state.onFetch = undefined;
+  const parsed = await service.getParsedBook(327);
+  assert.ok(parsed.sections.length > 0);
+  assert.equal(infoFetches.length, 2);
+  await service.getParsedBook(327);
+  assert.equal(infoFetches.length, 2, "the consistent rebuild is cached");
+});
+
+test("losing access mid-build publishes nothing", async (t) => {
+  const { service, state, dir } = await freshService(t);
+  state.onFetch = () => {
+    state.denied = true;
+  };
+  await assert.rejects(service.getParsedBook(327), /403/);
+  assert.ok(!(await diskFiles(dir)).some((path) => path.endsWith("book.json")));
+});
+
 test("expires cached content after 24 hours", async (t) => {
   const { service, state, infoFetches } = await freshService(t);
   await service.getParsedBook(327);
@@ -268,7 +298,7 @@ test("concurrent requests deduplicate the same identity but authorize each calle
     Array.from({ length: 5 }, () => service.getParsedBook(327)),
   );
   assert.equal(infoFetches.length, 1);
-  assert.equal(state.bookCalls, 5);
+  assert.equal(state.bookCalls, 6, "five authorizations and one re-check");
   assert.ok(books.every((book) => book.fileId === 901));
 });
 
@@ -344,7 +374,12 @@ test("metadata revisions and namespaces each get their own in-flight build", asy
   const revised = service.getParsedBook(327);
   while (infoFetches.length < 2) await new Promise((resolve) => setTimeout(resolve, 1));
   state.namespace = "server-b-user-b";
-  await Promise.all([first, revised, service.getParsedBook(327)]);
+  await Promise.all([
+    // The first build's book changed under it, so its re-check discards it.
+    assert.rejects(first, /changed while its text was being extracted/),
+    revised,
+    service.getParsedBook(327),
+  ]);
   assert.equal(infoFetches.length, 3);
 });
 
@@ -355,7 +390,8 @@ test("an in-flight build does not bypass a second caller's authorization", async
   while (infoFetches.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
   state.denied = true;
   await assert.rejects(service.getParsedBook(327), /403/);
-  await authorized;
+  // The build's own re-check sees the revocation too, so nothing is published.
+  await assert.rejects(authorized, /403/);
 });
 
 test("keeps book 327 in EPUB endpoint routes and selects file 69 separately", async (t) => {

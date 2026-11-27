@@ -169,6 +169,14 @@ export class BookService {
       sections: measured,
       totalChars,
     };
+    // Re-read the live book before publishing: a file replaced (or access lost)
+    // while the spine was being fetched would otherwise cache mixed content.
+    const live = await this.client.getBook(bookId);
+    const liveFile = live.files.find((file) => file.id === fileId);
+    if (!liveFile || fileFingerprint(live, liveFile) !== identity.fingerprint)
+      throw new Error(
+        `Book ${bookId} changed while its text was being extracted; try again.`,
+      );
     const book = { parsed, texts: sectionTexts };
     await this.cache.write(identity, book);
     return book;

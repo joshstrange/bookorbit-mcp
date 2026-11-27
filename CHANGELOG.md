@@ -5,6 +5,7 @@
 Hardening ideas from PR #3 by cheloveq.
 
 - Text cache fingerprint includes each EPUB file's `fileHash` and `contentVersion` (BookOrbit's file `updatedAt`), so a file replaced in place with the same book `updatedAt`, size and name is re-extracted. The parser version is bumped, so existing caches rebuild once.
+- After a text cache build, the book detail is read again and its fingerprint recomputed before publishing. A book that changed (or became inaccessible) while its text was extracted is discarded with "the book changed while its text was being extracted; try again", so mixed content is never cached.
 
 ## 0.4.0 — 2026-11-27
 

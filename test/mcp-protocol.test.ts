@@ -342,17 +342,18 @@ test("MCP EPUB text retains explicit book and file identity for coverless books"
   );
 });
 
-test("a chapter label and text come from one authorized source snapshot", async (t) => {
+test("a book replaced between reads is refused instead of mixing snapshots", async (t) => {
   const { client, requests } = await setup(t, true);
-  const data = payload(
-    await client.callTool({
-      name: "get_chapter",
-      arguments: { bookId: 327, fileId: 69, chapter: 0 },
-    }),
-  );
-  assert.equal(data.label, "Old chapter");
-  assert.equal(data.text, "Old passage");
-  assert.equal(requests.filter((request) => request.path === "/books/327").length, 1);
+  const result = await client.callTool({
+    name: "get_chapter",
+    arguments: { bookId: 327, fileId: 69, chapter: 0 },
+  });
+  assert.equal(result.isError, true);
+  const text = (result.content as Array<{ text: string }>)[0].text;
+  assert.match(text, /changed while its text was being extracted; try again/);
+  assert.doesNotMatch(text, /Old passage/);
+  // One authorization read, one re-check after the build.
+  assert.equal(requests.filter((request) => request.path === "/books/327").length, 2);
 });
 
 test("collapsed query cards retain series navigation, group counts and underlying book totals", async (t) => {
