@@ -73,6 +73,9 @@ async function setup(
     path: string,
     init: RequestInit,
   ) => Response | Promise<Response> | undefined,
+  auth: { username: string; password: string } | { token: string } = {
+    token: "test-session",
+  },
 ) {
   const calls: Array<{ path: string; method: string; body?: unknown }> = [];
   const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -99,7 +102,8 @@ async function setup(
   }) as typeof fetch;
   const api = new BookOrbitClient({
     baseUrl: "https://test.invalid",
-    token: "test-session",
+    ...auth,
+    retryDelayMs: 0,
     fetchImpl,
   });
   const server = new McpServer({ name: "requests-test", version: "0.3.0" });
@@ -603,5 +607,36 @@ test("a target book that already has an ebook is refused once, with a hint", asy
   const text = (out.content as Array<{ text: string }>)[0].text;
   assert.match(text, /SUBMIT_TARGET_BOOK_HAS_MEDIUM/);
   assert.match(text, /Hint: .*targetBookId/);
+  assert.equal(calls.filter((call) => call.path === "/book-requests").length, 1);
+});
+
+test("a request refused with 401 whose re-login fails is reported as not submitted", async (t) => {
+  const credentials = {
+    accessToken: "synthetic-access",
+    refreshToken: "synthetic-refresh",
+    accessTokenExpiresAt: "2099-01-01T00:00:00.000Z",
+    refreshTokenExpiresAt: "2099-02-01T00:00:00.000Z",
+    sessionId: 1,
+    user: { id: 12 },
+  };
+  const { client, calls } = await setup(
+    t,
+    (path, init) => {
+      if (path === "/auth/login") return json(credentials);
+      if (path === "/auth/refresh") return json({ message: "down" }, 503);
+      if (path === "/book-requests" && init.method === "POST")
+        return json({ statusCode: 401, message: "Unauthorized" }, 401);
+      return undefined;
+    },
+    { username: "synthetic-user", password: "synthetic-password" },
+  );
+  const out = await client.callTool({
+    name: "request_book",
+    arguments: { providerKey: "openLibrary", providerId: "OL123W" },
+  });
+  assert.equal(out.isError, true);
+  const text = (out.content as Array<{ text: string }>)[0].text;
+  assert.match(text, /not submitted/i);
+  assert.doesNotMatch(text, /Could not confirm/);
   assert.equal(calls.filter((call) => call.path === "/book-requests").length, 1);
 });

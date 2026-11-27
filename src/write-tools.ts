@@ -87,6 +87,8 @@ function statusNote(error: BookOrbitError | WriteNotConfirmedError): string {
   const refusedFirst =
     error instanceof BookOrbitError &&
     ([401, 403, 404, 429].includes(error.status) ||
+      // DTO validation 400s carry no errorCode and are refused before any write.
+      (error.status === 400 && !error.errorCode) ||
       STATUS_PRE_WRITE_CODES.has(error.errorCode ?? ""));
   return refusedFirst
     ? "BookOrbit refuses this before writing, so no book should have changed."

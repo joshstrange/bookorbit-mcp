@@ -182,3 +182,46 @@ test("a login failure before set_read_status is sent does not claim books may ha
   assert.doesNotMatch(out.text, /may already have changed/);
   assert.ok(!paths.includes(PATH), "the write must not be sent");
 });
+
+const loginCredentials = {
+  accessToken: "synthetic-access",
+  refreshToken: "synthetic-refresh",
+  accessTokenExpiresAt: "2099-01-01T00:00:00.000Z",
+  refreshTokenExpiresAt: "2099-02-01T00:00:00.000Z",
+  sessionId: 1,
+  user: { id: 12 },
+};
+
+test("a write refused with 401 whose re-login fails is reported as not applied", async () => {
+  const paths: string[] = [];
+  const client = new BookOrbitClient({
+    baseUrl: "https://bookorbit.invalid",
+    username: "synthetic-user",
+    password: "synthetic-password",
+    retryDelayMs: 0,
+    fetchImpl: (async (input: string | URL | Request) => {
+      const path = new URL(String(input)).pathname.replace("/api/v1", "");
+      paths.push(path);
+      if (path === "/auth/login") return json(loginCredentials);
+      if (path === "/auth/refresh") return json({ message: "down" }, 503);
+      return json({ statusCode: 401, message: "Unauthorized" }, 401);
+    }) as typeof fetch,
+  });
+  const { call } = tools(client);
+  const out = await call("set_read_status", { bookIds: [1], status: "read" });
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /not applied/i);
+  assert.doesNotMatch(out.text, /may or may not|may already have changed/);
+  assert.equal(paths.filter((path) => path === PATH).length, 1);
+});
+
+test("a DTO validation 400 without an errorCode says no book changed", async () => {
+  const { client } = recordingClient(() =>
+    json({ statusCode: 400, message: "bookIds must be an array" }, 400),
+  );
+  const { call } = tools(client);
+  const out = await call("set_read_status", { bookIds: [1], status: "read" });
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /no book should have changed/);
+  assert.doesNotMatch(out.text, /may already have changed/);
+});

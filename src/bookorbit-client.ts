@@ -246,6 +246,29 @@ export class BookOrbitError extends Error {
  * A write whose outcome is unknown: the request was sent, but the response was a
  * 5xx, a timeout or a lost connection. Writes are never retried automatically.
  */
+/**
+ * A write BookOrbit refused (401) whose re-authentication then failed: the
+ * write was never applied, so callers must not report an uncertain outcome.
+ */
+export class WriteNotSentError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "WriteNotSentError";
+  }
+}
+
+/** Errors raised by authentication instead of sending (or re-sending) a request. */
+const authFailures = new WeakSet<object>();
+function markAuthFailure(error: unknown): never {
+  if (typeof error === "object" && error !== null) authFailures.add(error);
+  throw error;
+}
+function authFailureDetail(error: unknown): string {
+  return error instanceof BookOrbitError
+    ? `BookOrbit error (${error.status}) on ${error.path}: ${error.message}`
+    : (error as Error).message;
+}
+
 export class WriteNotConfirmedError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
@@ -580,6 +603,11 @@ export class BookOrbitClient {
         body: JSON.stringify(body),
       });
     } catch (error) {
+      if (typeof error === "object" && error !== null && authFailures.has(error))
+        throw new WriteNotSentError(
+          `Book request was not submitted: authentication failed before BookOrbit accepted it (${authFailureDetail(error)}). Search again or retry when BookOrbit is reachable.`,
+          { cause: error },
+        );
       if (error instanceof BookOrbitError && error.status < 500) throw error;
       throw new Error(
         "Could not confirm book request submission. Check BookOrbit Requests before retrying.",
@@ -1365,11 +1393,11 @@ export class BookOrbitClient {
   }
 
   private async authFetch(path: string, init: RequestInit = {}): Promise<Response> {
-    await this.ensureAuthentication();
+    await this.ensureAuthentication().catch(markAuthFailure);
     const token = this.accessToken;
     let res = await this.send(path, init);
     if (res.status === 401 && this.canReauthenticate) {
-      await this.authenticate(token);
+      await this.authenticate(token).catch(markAuthFailure);
       res = await this.send(path, init);
     }
     if (!res.ok) {
@@ -1413,6 +1441,11 @@ export class BookOrbitClient {
             },
       );
     } catch (error) {
+      if (typeof error === "object" && error !== null && authFailures.has(error))
+        throw new WriteNotSentError(
+          `${what[0].toUpperCase()}${what.slice(1)} was not applied: authentication failed before BookOrbit accepted it (${authFailureDetail(error)}).`,
+          { cause: error },
+        );
       if (error instanceof BookOrbitError && error.status < 500) throw error;
       const detail =
         error instanceof BookOrbitError
