@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { loadConfig } from "./config.js";
+import { authNotice, loadConfig } from "./config.js";
 import { BookOrbitClient } from "./bookorbit-client.js";
 import { BookCache } from "./cache.js";
 import { BookService } from "./book-service.js";
@@ -24,6 +24,8 @@ function loadDotEnv(): void {
 async function main(): Promise<void> {
   loadDotEnv();
   const config = loadConfig();
+  const notice = authNotice(config);
+  if (notice) console.error(notice);
 
   const client = new BookOrbitClient(config.client);
   const cache = new BookCache(config.cacheDir);

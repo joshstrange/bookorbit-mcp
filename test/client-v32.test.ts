@@ -414,7 +414,7 @@ test("password-login-disabled failure explains the native-token alternative", as
   );
   await assert.rejects(
     c.searchBooks("synthetic"),
-    /Password login is disabled.*BOOKORBIT_TOKEN/,
+    /Password login is disabled.*BOOKORBIT_API_KEY.*BOOKORBIT_TOKEN/,
   );
 });
 

@@ -136,6 +136,11 @@ export interface ReadingSessionOpts {
 
 export interface ClientConfig {
   baseUrl: string;
+  /**
+   * BookOrbit API key (`bok_...`). Takes precedence over `token` and the
+   * password; sent only as `Authorization: Bearer`, never refreshed.
+   */
+  apiKey?: string;
   username?: string;
   password?: string;
   /** Static Bearer token (dev only; not auto-refreshed). */
@@ -189,11 +194,21 @@ export class BookOrbitClient {
     this.normalizedBaseUrl = url.toString().replace(/\/+$/, "");
     this.apiBase = `${this.normalizedBaseUrl}/api/v1`;
     this.fetchImpl = config.fetchImpl ?? fetch;
-    this.accessToken = config.token ?? null;
+    this.accessToken = config.apiKey ?? config.token ?? null;
+  }
+
+  /** Which credential this client uses (never the credential itself). */
+  get authMode(): "api_key" | "token" | "password" {
+    if (this.config.apiKey) return "api_key";
+    if (this.config.token) return "token";
+    return "password";
   }
 
   private get canReauthenticate(): boolean {
-    return Boolean(this.config.username && this.config.password);
+    return (
+      this.authMode === "password" &&
+      Boolean(this.config.username && this.config.password)
+    );
   }
 
   async searchBooks(query: string, limit?: number): Promise<BookSearchResult[]> {
@@ -850,10 +865,10 @@ export class BookOrbitClient {
   }
 
   private async ensureAuthentication(): Promise<void> {
-    if (this.config.token) return;
+    if (this.authMode !== "password") return;
     if (!this.canReauthenticate)
       throw new BookOrbitError(
-        "Configure BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD, or BOOKORBIT_TOKEN.",
+        "Configure BOOKORBIT_API_KEY, BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD, or BOOKORBIT_TOKEN.",
         401,
         "/auth/login",
       );
@@ -888,13 +903,15 @@ export class BookOrbitClient {
     await this.ensureAuthentication();
     const token = this.accessToken;
     let res = await this.rawFetch(path, init);
-    if (res.status === 401 && !this.config.token && this.canReauthenticate) {
+    if (res.status === 401 && this.canReauthenticate) {
       await this.authenticate(token);
       res = await this.rawFetch(path, init);
     }
     if (!res.ok) {
       const error = await this.extractError(res, path);
-      if (res.status === 401 && this.config.token)
+      if (res.status === 401 && this.authMode === "api_key")
+        throw this.apiKeyError(error);
+      if (res.status === 401 && this.authMode === "token")
         throw new BookOrbitError(
           `${error.message}. Replace BOOKORBIT_TOKEN or configure BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD for automatic refresh.`,
           error.status,
@@ -963,9 +980,24 @@ export class BookOrbitClient {
     if (credentials.user) this.sessionUser = credentials.user;
   }
 
+  /** A key is never re-authenticated: a 401 means the key itself must change. */
+  private apiKeyError(error: BookOrbitError): BookOrbitError {
+    const remedy =
+      error.errorCode === "API_KEYS_DISABLED"
+        ? "API keys are turned off on this BookOrbit server; ask an admin to allow them, or configure BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD."
+        : "The API key is invalid, expired or revoked (or its owner lost the api_keys permission); create a new key in BookOrbit and replace BOOKORBIT_API_KEY.";
+    return new BookOrbitError(
+      `${error.message}. ${remedy}`,
+      error.status,
+      error.path,
+      error.errorCode,
+      error.retryAfterSeconds,
+    );
+  }
+
   private loginDisabledError(error: BookOrbitError): BookOrbitError {
     return new BookOrbitError(
-      `${error.message}. Password login is disabled on this server; enable password login or configure an existing native session token with BOOKORBIT_TOKEN.`,
+      `${error.message}. Password login is disabled on this server; enable password login, configure a BookOrbit API key with BOOKORBIT_API_KEY, or configure an existing native session token with BOOKORBIT_TOKEN.`,
       error.status,
       error.path,
       error.errorCode,

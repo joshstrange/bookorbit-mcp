@@ -6,6 +6,7 @@
 - External metadata providers (BookOrbit v3.6+): `search_requestable_books`, `request_book` and community-rating query rules accept external provider keys alongside the built-ins, and external candidates and provider statuses are no longer dropped.
 - Query grammar: `moreThanAgo`, the `authorGender`, `storyGuide` and `originalPublishedYear` fields, the `originalPublishedYear` sort, and validated `format` values including `djvu`, `epub:plain` and `epub:readalong`.
 - Linked editions: `get_book` returns `linkedBooks`, `linkSelf`, `linkGroupId`, `linkIsLead`, `editionName` and `originalPublishedYear`; book cards carry `linked` and `editionName`; `collapseLinked` on `query_books`, `get_smart_scope_books`, `get_series_books` and `get_author_books`.
+- API key auth (BookOrbit v3.8+): `BOOKORBIT_API_KEY` is validated at startup, sent only as `Authorization: Bearer`, and never refreshed or re-authenticated; a 401 reports an invalid, expired or revoked key. Precedence is API key, then `BOOKORBIT_TOKEN`, then username and password, with ignored variable names on stderr. A `bok_` value in `BOOKORBIT_TOKEN` is rejected.
 - New pass-through fields: author `gender`/`workCount`, book `providerIds`/`providerLinks`, series volume counts and `workCount`, attempt `rating`, session `sessionType`/`device`, annotation `starredAt`.
 
 ## 0.3.0 — 2026-10-02

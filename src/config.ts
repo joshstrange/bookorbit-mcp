@@ -2,34 +2,83 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ClientConfig } from "./bookorbit-client.js";
 
+export type AuthMode = "api_key" | "token" | "password";
+
 export interface AppConfig {
   client: ClientConfig;
   cacheDir: string;
+  /** The one auth method in use; see `loadConfig` for the precedence. */
+  authMode: AuthMode;
+  /** Configured auth variables that lose to a higher-precedence method (names only). */
+  ignoredAuthVariables: string[];
 }
 
-/** Build config from environment variables, validating required fields. */
+/** BookOrbit API key shape: `bok_`, a 43-character base62 secret and a 6-character checksum. */
+export const API_KEY_PATTERN = /^bok_[0-9A-Za-z]{49}$/;
+
+/**
+ * Build config from environment variables, validating required fields.
+ *
+ * Exactly one auth method is used. Precedence: `BOOKORBIT_API_KEY`, then
+ * `BOOKORBIT_TOKEN`, then `BOOKORBIT_USERNAME` + `BOOKORBIT_PASSWORD`. The
+ * losing variables are not passed to the client and are reported by name.
+ * Error messages never include a credential value.
+ */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const baseUrl = env.BOOKORBIT_URL?.trim();
   if (!baseUrl) {
     throw new Error("BOOKORBIT_URL is required (e.g. https://bookorbit.example.com).");
   }
 
+  const apiKey = env.BOOKORBIT_API_KEY?.trim() || undefined;
   const username = env.BOOKORBIT_USERNAME?.trim() || undefined;
   const password = env.BOOKORBIT_PASSWORD || undefined;
   const token = env.BOOKORBIT_TOKEN?.trim() || undefined;
 
-  if (!token && !(username && password)) {
+  if (apiKey && !API_KEY_PATTERN.test(apiKey)) {
     throw new Error(
-      "Provide BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD (recommended), " +
-        "or a static BOOKORBIT_TOKEN.",
+      "BOOKORBIT_API_KEY is not a valid BookOrbit API key: expected bok_ followed by " +
+        "49 letters and digits (53 characters). Copy the whole key from BookOrbit.",
+    );
+  }
+  if (token?.startsWith("bok_")) {
+    throw new Error(
+      "BOOKORBIT_TOKEN holds a BookOrbit API key (bok_...). Set it as BOOKORBIT_API_KEY " +
+        "instead; BOOKORBIT_TOKEN is for session JWTs only.",
     );
   }
 
   const cacheDir = env.CACHE_DIR?.trim() || join(homedir(), ".cache", "bookorbit-mcp");
+  const present = (names: string[]) => names.filter((name) => env[name]?.trim());
+  const passwordVars = ["BOOKORBIT_USERNAME", "BOOKORBIT_PASSWORD"];
 
+  if (apiKey) {
+    return {
+      client: { baseUrl, apiKey },
+      cacheDir,
+      authMode: "api_key",
+      ignoredAuthVariables: present(["BOOKORBIT_TOKEN", ...passwordVars]),
+    };
+  }
+  if (token) {
+    return {
+      client: { baseUrl, token },
+      cacheDir,
+      authMode: "token",
+      ignoredAuthVariables: present(passwordVars),
+    };
+  }
+  if (!(username && password)) {
+    throw new Error(
+      "Provide BOOKORBIT_API_KEY, or BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD, " +
+        "or a static BOOKORBIT_TOKEN.",
+    );
+  }
   return {
-    client: { baseUrl, username, password, token },
+    client: { baseUrl, username, password },
     cacheDir,
+    authMode: "password",
+    ignoredAuthVariables: [],
   };
 }
 
@@ -49,4 +98,19 @@ export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpConfig
     );
   }
   return { host, port };
+}
+
+const AUTH_VARIABLE: Record<AuthMode, string> = {
+  api_key: "BOOKORBIT_API_KEY",
+  token: "BOOKORBIT_TOKEN",
+  password: "BOOKORBIT_USERNAME/BOOKORBIT_PASSWORD",
+};
+
+/** A stderr notice when lower-precedence auth variables are set; names only, never values. */
+export function authNotice(config: AppConfig): string | undefined {
+  if (!config.ignoredAuthVariables.length) return undefined;
+  return (
+    `bookorbit-mcp: authenticating with ${AUTH_VARIABLE[config.authMode]}; ` +
+    `ignoring ${config.ignoredAuthVariables.join(", ")}.`
+  );
 }

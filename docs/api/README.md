@@ -8,7 +8,7 @@ The live `GET /api/docs-json` identified v3.2.0 and **655 paths** during the aud
 
 ## Base URL, authentication, and paging
 
-Library endpoints use `<BOOKORBIT_URL>/api/v1/...`. Configure the instance base URL, without `/api/v1`; the client strips a trailing slash. Bearer authentication is required unless a page explicitly says otherwise. See [authentication.md](authentication.md) for native login, rotating refresh tokens, and static-session requirements.
+Library endpoints use `<BOOKORBIT_URL>/api/v1/...`. Configure the instance base URL, without `/api/v1`; the client strips a trailing slash. Bearer authentication is required unless a page explicitly says otherwise. See [authentication.md](authentication.md) for API keys, native login, rotating refresh tokens, and static-session requirements.
 
 MCP pages are **one-based**. Upstream browse and `/books/query` pages are **zero-based**. Upstream annotations, book sessions, and reading attempts are **one-based**. Bookmarks return an upstream array; the MCP slices it locally. Pages below describe HTTP conventions and explicitly identify MCP shaping where they differ.
 
@@ -18,7 +18,7 @@ All examples are synthetic placeholders. Nullable fields stay nullable, series i
 
 | Reference                               | Contracts                                                                     |
 | --------------------------------------- | ----------------------------------------------------------------------------- |
-| [Authentication](authentication.md)     | Native password login, body refresh, active-session static JWTs               |
+| [Authentication](authentication.md)     | API keys, native password login, body refresh, active-session static JWTs     |
 | [Global search](search.md)              | `/search` groups, matched fields, limits                                      |
 | [Structured query](query.md)            | Read-only `/books/query`, nested filters, sorting, zero-based wire pagination |
 | [Custom metadata](custom-metadata.md)   | Active fields for `custom:<id>` rules/sorts                                   |

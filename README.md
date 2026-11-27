@@ -107,13 +107,18 @@ Use BookOrbit **v3.2.0** with an account that can access the desired libraries. 
 
 Set environment variables, or use a gitignored local `.env` (see `.env.example`):
 
-| Variable             | Required    | Notes                                                                                   |
-| -------------------- | ----------- | --------------------------------------------------------------------------------------- |
-| `BOOKORBIT_URL`      | yes         | Base URL, for example `https://bookorbit.example.com`; trailing slash is accepted.      |
-| `BOOKORBIT_USERNAME` | recommended | Use with password for automatic login and refresh.                                      |
-| `BOOKORBIT_PASSWORD` | recommended | Account password.                                                                       |
-| `BOOKORBIT_TOKEN`    | alternative | Static active-session JWT bearer token with a session ID (`sid`); no automatic refresh. |
-| `CACHE_DIR`          | optional    | Extracted text cache; default `~/.cache/bookorbit-mcp`.                                 |
+| Variable             | Required    | Notes                                                                                              |
+| -------------------- | ----------- | -------------------------------------------------------------------------------------------------- |
+| `BOOKORBIT_URL`      | yes         | Base URL, for example `https://bookorbit.example.com`; trailing slash is accepted.                 |
+| `BOOKORBIT_API_KEY`  | alternative | BookOrbit API key (`bok_…`, v3.8+). Sent as a bearer token; no login or refresh. Takes precedence. |
+| `BOOKORBIT_USERNAME` | recommended | Use with password for automatic login and refresh.                                                 |
+| `BOOKORBIT_PASSWORD` | recommended | Account password.                                                                                  |
+| `BOOKORBIT_TOKEN`    | alternative | Static active-session JWT bearer token with a session ID (`sid`); no automatic refresh.            |
+| `CACHE_DIR`          | optional    | Extracted text cache; default `~/.cache/bookorbit-mcp`.                                            |
+
+Configure one method. If several are set, `BOOKORBIT_API_KEY` wins, then `BOOKORBIT_TOKEN`, then username and password; the server names the ignored variables (never their values) on stderr.
+
+An **API key** avoids storing a password, which suits the container. The key is validated at startup (`bok_` plus 49 letters and digits), sent only as `Authorization: Bearer`, and never refreshed; a 401 means the key is invalid, expired or revoked and must be replaced. A **read** key cannot use `list_currently_reading`, the batch-based `get_dashboard_widget` kinds, `search_requestable_books` or `request_book`, because those use POST routes BookOrbit does not mark read-safe. Use a **write** key with the `book_request_access` permission for the request tools (and `library_edit_metadata` for the planned rating write). BookOrbit's App Attest routes refuse every key; the MCP does not use them.
 
 Password authentication uses BookOrbit's **native-client** login with device label `bookorbit-mcp`. Access and rotating refresh tokens, including expiries, remain in memory. Concurrent refreshes share one request; authenticated HTTP requests time out after 30 seconds. A static bearer token must still belong to an active session; it is not a long-lived API key. See [authentication](docs/api/authentication.md).
 
@@ -156,7 +161,7 @@ BOOKORBIT_URL=https://bookorbit.example.com BOOKORBIT_USERNAME=... BOOKORBIT_PAS
 | `MCP_HTTP_HOST` | `0.0.0.0` | Listen address. |
 | `MCP_HTTP_PORT` | `8000`    | Listen port.    |
 
-The `BOOKORBIT_*` and `CACHE_DIR` variables work as above. HTTP mode reads only the process environment; it does not load `.env`.
+The `BOOKORBIT_URL`, `BOOKORBIT_API_KEY`, `BOOKORBIT_USERNAME`, `BOOKORBIT_PASSWORD`, `BOOKORBIT_TOKEN` and `CACHE_DIR` variables work as above; `BOOKORBIT_API_KEY` keeps a password out of the container. HTTP mode reads only the process environment; it does not load `.env`.
 
 | Route                 | Behavior                                                                                                         |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------- |
