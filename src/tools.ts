@@ -314,6 +314,57 @@ export function registerTools(
   );
 
   server.registerTool(
+    "get_book_text",
+    {
+      annotations: READ_ONLY_ANNOTATIONS,
+
+      title: "Get whole-book text",
+      description:
+        "Page through a book's entire text in reading order, for reading it all the way through. " +
+        "Output is capped (default ~24000 chars); continue with offset = nextOffset until " +
+        "hasMore is false, and nothing is skipped. Sections are joined with a blank line; " +
+        "sections lists each chapter in the page with textOffset (where it begins in text), " +
+        "chapterOffset (the get_chapter offset there) and continued (it began on an earlier " +
+        "page). Offsets are this tool's own; get_chapter offsets are per chapter. For focused " +
+        "reading use list_chapters and get_chapter, or search_in_book.",
+      inputSchema: {
+        fileId: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe(
+            "Select an EPUB file from get_book; required for ambiguous alternate editions.",
+          ),
+        bookId: z.number().int().positive().describe("The book's id."),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("Start character offset in the whole book (default 0)."),
+        maxChars: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_ALLOWED_CHARS)
+          .optional()
+          .describe(`Max characters to return (default ${DEFAULT_MAX_CHARS}).`),
+      },
+    },
+    async ({ bookId, fileId, offset, maxChars }) =>
+      guard(async () => {
+        const page = await service.getBookText(
+          bookId,
+          offset ?? 0,
+          maxChars ?? DEFAULT_MAX_CHARS,
+          fileId,
+        );
+        return ok({ ...page, format: "epub" });
+      }),
+  );
+
+  server.registerTool(
     "search_in_book",
     {
       annotations: READ_ONLY_ANNOTATIONS,

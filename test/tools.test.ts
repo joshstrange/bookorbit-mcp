@@ -515,6 +515,43 @@ test("get_chapter paginates a long chapter via nextOffset", async () => {
   assert.notEqual(first.data.text, second.data.text);
 });
 
+test("get_book_text pages through the whole book and marks chapter starts", async () => {
+  const { call } = await setup();
+  const { data: toc } = await call("list_chapters", { bookId: 327 });
+  const first = await call("get_book_text", { bookId: 327, maxChars: 400 });
+  assert.equal(first.data.bookId, 327);
+  assert.equal(first.data.fileId, toc.fileId);
+  assert.equal(first.data.format, "epub");
+  assert.equal(first.data.offset, 0);
+  assert.equal(first.data.returnedChars, 400);
+  assert.equal(first.data.hasMore, true);
+  assert.equal(first.data.nextOffset, 400);
+  assert.equal(first.data.chapterCount, toc.chapterCount);
+  assert.equal(first.data.totalChars, toc.totalChars + 2 * (toc.chapterCount - 1));
+  assert.deepEqual(first.data.sections[0], {
+    chapter: 0,
+    label: toc.chapters[0].label,
+    textOffset: 0,
+    chapterOffset: 0,
+    continued: false,
+  });
+  const second = await call("get_book_text", {
+    bookId: 327,
+    offset: first.data.nextOffset,
+    maxChars: 400,
+  });
+  assert.equal(second.data.offset, 400);
+  assert.notEqual(second.data.text, first.data.text);
+  const defaults = await call("get_book_text", { bookId: 327 });
+  assert.equal(defaults.data.returnedChars, Math.min(24_000, defaults.data.totalChars));
+});
+
+test("get_book_text caps maxChars like get_chapter", async () => {
+  const { call } = await setup();
+  await assert.rejects(call("get_book_text", { bookId: 327, maxChars: 50_001 }));
+  await assert.rejects(call("get_book_text", { bookId: 327, offset: -1 }));
+});
+
 test("get_chapter reports an out-of-range chapter as an error", async () => {
   const { call } = await setup();
   const { res } = await call("get_chapter", { bookId: 327, chapter: 9999 });

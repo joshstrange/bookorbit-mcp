@@ -38,7 +38,7 @@ try {
     "set_read_status",
     "update_collection",
   ];
-  assert.equal(tools.length, 60);
+  assert.equal(tools.length, 61);
   assert.deepEqual(
     tools
       .filter((tool) => tool.annotations?.readOnlyHint !== true)
@@ -78,6 +78,7 @@ try {
     const chapters = await check("list_chapters", args);
     if (chapters.chapterCount)
       await check("get_chapter", { ...args, chapter: 0, maxChars: 64 });
+    await check("get_book_text", { ...args, maxChars: 64 });
     await check("search_in_book", { ...args, query: "the", maxResults: 1 });
     await check("get_annotations", { bookId, pageSize: 1 });
     await check("get_bookmarks", { bookId, pageSize: 1 });

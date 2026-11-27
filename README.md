@@ -2,21 +2,24 @@
 
 An [MCP](https://modelcontextprotocol.io) server for finding books, reading EPUB text, and inspecting your library and reading history in a self-hosted [BookOrbit](https://github.com/bookorbit/bookorbit) instance.
 
-MCP **v0.4.0** targets **BookOrbit v3.10.0**. It exposes **60 tools**: 52 read-only tools and 8 write tools, the beta `request_book` and the [writes](#writes) to your own reading state and collections. Read-only describes the operation: `query_books`, `get_genre_books`, `get_library_facets` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent. Every write's description starts with `WRITE:`.
+MCP **v0.4.0** targets **BookOrbit v3.10.0**. It exposes **61 tools**: 53 read-only tools and 8 write tools, the beta `request_book` and the [writes](#writes) to your own reading state and collections. Read-only describes the operation: `query_books`, `get_genre_books`, `get_library_facets` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent. Every write's description starts with `WRITE:`.
 
 ## How it works
 
 Find a book, inspect its chapter list, and fetch the sections you need. BookOrbit supplies EPUB structure and internal XHTML through `/epub/{bookId}/info` and `/epub/{bookId}/file/{path}`; this server extracts and caches text locally.
 
-Three controls keep results bounded:
+Four controls keep results bounded:
 
 1. `list_chapters` returns labels and character/word counts, without body text.
 2. `get_chapter` caps output at about 24,000 characters by default and provides `offset` / `nextOffset` for long chapters.
-3. `search_in_book` returns snippets with a chapter index and offset for a follow-up fetch.
+3. `get_book_text` pages through the whole book in reading order with the same cap and `offset` / `nextOffset`, marking where each chapter starts.
+4. `search_in_book` returns snippets with a chapter index and offset for a follow-up fetch.
 
-The three text tools accept `fileId`. When omitted, the server selects a primary EPUB, then a sole alternative EPUB. If several alternatives remain, select an EPUB file ID from `get_book`. Only literal EPUB files are supported for text extraction.
+The four text tools accept `fileId`. When omitted, the server selects a primary EPUB, then a sole alternative EPUB. If several alternatives remain, select an EPUB file ID from `get_book`. Only literal EPUB files are supported for text extraction.
 
-With `includeLocators: true`, the three text tools also return each section's `spineHref` (its EPUB spine file) and `startAnchor` / `endAnchor` (the fragment IDs bounding it; `null` is the start or end of the file). They help relate an annotation's CFI or spine position to an MCP chapter; `chapter` stays the MCP section index.
+`get_book_text` joins sections with a blank line (`\n\n`), so its `offset`, `nextOffset` and `totalChars` count those separators and differ from `get_chapter`'s per-chapter offsets. Each page's `sections` lists the chapters it contains with `textOffset` (where the chapter's text begins in this page's `text`), `chapterOffset` (the matching `get_chapter` offset) and `continued` (the chapter began on an earlier page). Concatenating every page's `text` reproduces the whole book exactly. Each page re-checks access and reads one cache snapshot, like the other text tools.
+
+With `includeLocators: true`, `list_chapters`, `get_chapter` and `search_in_book` also return each section's `spineHref` (its EPUB spine file) and `startAnchor` / `endAnchor` (the fragment IDs bounding it; `null` is the start or end of the file). They help relate an annotation's CFI or spine position to an MCP chapter; `chapter` stays the MCP section index.
 
 ## Tools
 
@@ -34,6 +37,7 @@ Tool errors keep BookOrbit's status, path and message. Known failures add a one-
 | `get_book(bookId)`                                                                             | Metadata plus library, author, series, and file IDs, memberships, read status, rating, custom metadata, genre/tag IDs (`genreRefs`/`tagRefs`), provider IDs/links, and linked editions (other formats or editions of the same work). |
 | `list_chapters(bookId, fileId?, includeLocators?)`                                             | Chapter labels and sizes; builds the text cache on first use.                                                                                                                                                                        |
 | `get_chapter(bookId, chapter, offset?, maxChars?, fileId?, includeLocators?)`                  | One EPUB section as paginated plain text.                                                                                                                                                                                            |
+| `get_book_text(bookId, offset?, maxChars?, fileId?)`                                           | The whole book's text in reading order, paged (default 24,000, maximum 50,000 characters) with `nextOffset`; `sections` marks each chapter in the page.                                                                              |
 | `search_in_book(bookId, query, maxResults?, caseSensitive?, fileId?, includeLocators?)`        | Keyword search within one EPUB (query up to 500 characters), returning snippets and locations.                                                                                                                                       |
 | `list_custom_metadata_fields()`                                                                | Active field IDs, labels, types, and library enablement for `custom:<id>` query rules and sorts.                                                                                                                                     |
 
@@ -137,7 +141,7 @@ Collections: only the owner (or a superuser) can change one; **another user's pu
 
 See [server info](docs/api/server-info.md).
 
-**Typical flow:** `search_library` → `get_book` → `list_chapters` → `get_chapter` / `search_in_book`.
+**Typical flow:** `search_library` → `get_book` → `list_chapters` → `get_chapter` / `search_in_book`, or `get_book_text` to read the whole book.
 
 The server also sends this guidance as MCP `instructions` at `initialize`: take IDs from discovery tools (`search_library`, `search_books`, `query_books`), follow the read flow, and call `request_book` or any `WRITE:` tool only on the user's explicit request.
 

@@ -511,3 +511,60 @@ test("one failed spine fetch stops scheduling the remaining fetches", async (t) 
     `fetched ${fileFetches.length} files after a failure`,
   );
 });
+
+test("getBookText pages the whole book with exact continuation and section marks", async (t) => {
+  const { service, state } = await freshService(t);
+  const parsed = await service.getParsedBook(327);
+  const texts = await Promise.all(
+    parsed.sections.map((section) => service.getSectionText(327, section.index)),
+  );
+  const whole = texts.join("\n\n");
+  let offset: number | null = 0;
+  let joined = "";
+  const starts = new Map<number, number>();
+  let pages = 0;
+  while (offset !== null) {
+    const page = await service.getBookText(327, offset, 700);
+    pages++;
+    assert.equal(page.offset, offset);
+    assert.equal(page.totalChars, whole.length);
+    assert.ok(page.returnedChars <= 700);
+    assert.equal(page.text, whole.slice(offset, offset + 700));
+    for (const mark of page.sections) {
+      // Each mark points into this page's text and back into get_chapter's coordinates.
+      assert.equal(mark.label, parsed.sections[mark.chapter].label);
+      const n = Math.min(20, texts[mark.chapter].length - mark.chapterOffset);
+      assert.equal(
+        page.text.slice(mark.textOffset, mark.textOffset + n),
+        texts[mark.chapter].slice(mark.chapterOffset, mark.chapterOffset + n),
+      );
+      assert.equal(mark.continued, mark.chapterOffset > 0);
+      if (!mark.continued) starts.set(mark.chapter, offset + mark.textOffset);
+    }
+    joined += page.text;
+    offset = page.nextOffset;
+    assert.equal(page.hasMore, offset !== null);
+  }
+  assert.equal(joined, whole, "no characters lost or duplicated");
+  assert.ok(pages > 2);
+  // Every section start is marked exactly where the section begins.
+  let at = 0;
+  for (const [index, text] of texts.entries()) {
+    assert.equal(starts.get(index), at, `section ${index} start`);
+    at += text.length + 2;
+  }
+  // One authorization per page plus the build's re-check; no second snapshot per page.
+  assert.equal(state.bookCalls, 1 + 1 + texts.length + pages);
+});
+
+test("getBookText past the end returns no text and no next offset", async (t) => {
+  const { service } = await freshService(t);
+  const first = await service.getBookText(327, 0, 10);
+  const end = await service.getBookText(327, first.totalChars + 50, 10);
+  assert.equal(end.offset, first.totalChars);
+  assert.equal(end.text, "");
+  assert.equal(end.returnedChars, 0);
+  assert.equal(end.hasMore, false);
+  assert.equal(end.nextOffset, null);
+  assert.deepEqual(end.sections, []);
+});

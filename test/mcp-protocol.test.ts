@@ -199,7 +199,7 @@ const WRITE_TOOLS = [
 test("MCP transport advertises the complete tool surface and validates arguments", async (t) => {
   const { client, requests } = await setup(t);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 60);
+  assert.equal(tools.length, 61);
   assert.equal(
     tools.some((tool) => tool.name === "get_reading_activity"),
     false,

@@ -17,6 +17,38 @@ export interface SearchHit {
   approxBookPercent: number;
 }
 
+/** Where one section's text sits inside a get_book_text page. */
+export interface BookTextSectionMark {
+  /** MCP section index, as list_chapters and get_chapter use it. */
+  chapter: number;
+  label: string;
+  /** Position in the page's `text` where this section's text begins. */
+  textOffset: number;
+  /** Offset within the section (get_chapter's offset) at `textOffset`. */
+  chapterOffset: number;
+  /** True when the section started on an earlier page. */
+  continued: boolean;
+}
+
+export interface BookTextPage {
+  bookId: number;
+  fileId: number;
+  title: string;
+  author: string;
+  text: string;
+  offset: number;
+  returnedChars: number;
+  /** Length of the whole joined text, separators included. */
+  totalChars: number;
+  hasMore: boolean;
+  nextOffset: number | null;
+  chapterCount: number;
+  sections: BookTextSectionMark[];
+}
+
+/** Sections are joined with a blank line in get_book_text's coordinates. */
+export const BOOK_TEXT_SEPARATOR = "\n\n";
+
 const SNIPPET_CONTEXT = 140;
 /** Part of the cache identity; bump it whenever the extraction or fingerprint changes. */
 const PARSER_VERSION = "toc-v3";
@@ -106,6 +138,68 @@ export class BookService {
 
   async getSectionText(bookId: number, index: number, fileId?: number): Promise<string> {
     return (await this.getContent(bookId, fileId)).texts[index] ?? "";
+  }
+
+  /**
+   * One page of the whole book's text, from one authorized cache snapshot.
+   * Sections are joined with BOOK_TEXT_SEPARATOR, and `sections` marks where
+   * each section that appears in the page begins, so pages can be stitched
+   * back together exactly and mapped onto get_chapter's coordinates.
+   */
+  async getBookText(
+    bookId: number,
+    offset: number,
+    maxChars: number,
+    fileId?: number,
+  ): Promise<BookTextPage> {
+    const { parsed, texts } = await this.getContent(bookId, fileId);
+    const separator = BOOK_TEXT_SEPARATOR.length;
+    const totalChars =
+      parsed.totalChars + separator * Math.max(0, parsed.sections.length - 1);
+    const start = Math.min(offset, totalChars);
+    const end = Math.min(totalChars, start + maxChars);
+    const pieces: string[] = [];
+    const sections: BookTextSectionMark[] = [];
+    // `at` is where the current section's text begins in the joined text.
+    let at = 0;
+    for (const [index, text] of texts.entries()) {
+      if (index > 0) {
+        const gap = at;
+        at += separator;
+        if (gap < end && at > start)
+          pieces.push(BOOK_TEXT_SEPARATOR.slice(Math.max(0, start - gap), end - gap));
+      }
+      if (at >= end) break;
+      const sectionEnd = at + text.length;
+      if (sectionEnd > start || (text.length === 0 && at >= start)) {
+        const from = Math.max(0, start - at);
+        pieces.push(text.slice(from, end - at));
+        sections.push({
+          chapter: index,
+          label: parsed.sections[index].label,
+          textOffset: Math.max(at, start) - start,
+          chapterOffset: from,
+          continued: from > 0,
+        });
+      }
+      at = sectionEnd;
+    }
+    const text = pieces.join("");
+    const hasMore = start + text.length < totalChars;
+    return {
+      bookId,
+      fileId: parsed.fileId,
+      title: parsed.title,
+      author: parsed.author,
+      text,
+      offset: start,
+      returnedChars: text.length,
+      totalChars,
+      hasMore,
+      nextOffset: hasMore ? start + text.length : null,
+      chapterCount: parsed.sections.length,
+      sections,
+    };
   }
 
   /** Case-insensitive keyword search across one book's cached section text. */
