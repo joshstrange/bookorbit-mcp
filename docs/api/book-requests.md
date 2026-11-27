@@ -12,6 +12,14 @@ The search performs:
 2. `GET /api/v1/metadata-fetch/stream?title=...&mediaKind=ebook&author=...&isbn=...&providers=...`: consume SSE candidate and `provider-status` events. Search is bounded to 5 results by default, maximum 20, and 2 MiB of streamed data. Early completion cancels the stream; incomplete searches/provider failures are reported.
 3. Read-only `POST /api/v1/book-requests/availability` with `{items:[{title,author?,isbn13?,providerKey,providerId,mediaKind:"ebook"}]}`. No request is created by this POST.
 
+## Provider keys
+
+Since BookOrbit v3.6, an admin can register external metadata providers. A provider key is either one of the 12 built-ins (`google`, `goodreads`, `amazon`, `hardcover`, `openLibrary`, `itunes`, `audible`, `audnexus`, `librofm`, `comicvine`, `ranobedb`, `kobo`) or an external key matching `^[a-z][a-z0-9-]{1,31}$` that is not reserved. Reserved keys are the built-ins (compared lowercased, so `openlibrary` is refused) and `googlebooks`, `duckduckgo`, `any`, `all`, `none`, `auto`, `autofill`, `fetched`, `file`, `manual`, `custom`, `unknown`, `builtin` and `external`. LubimyCzytac moved out of the server and can return as an external provider under `lubimyczytac`; Aladin is closed.
+
+The MCP accepts this syntax in `providers`, in candidate and `provider-status` events, and in `request_book`. Whether a key is registered and enabled is the server's decision; unknown keys in `providers` are dropped by BookOrbit, not rejected.
+
+`GET /metadata-fetch/lookup` accepts external provider IDs of up to 512 characters, but `POST /book-requests`, the availability DTO and the `provider_id` column cap them at 255. The MCP keeps 255 for candidates and `request_book`, so a longer ID is skipped as unusable instead of failing the availability check for the whole search.
+
 ## Submit the selected record
 
 `request_book(providerKey, providerId, language?, note?, targetLibraryId?, targetFolderId?)` rehydrates the choice with `GET /api/v1/metadata-fetch/lookup?provider=...&id=...`, checks its provider identity, and submits canonical metadata through `POST /api/v1/book-requests`.

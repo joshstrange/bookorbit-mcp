@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isMetadataProviderKey } from "./metadata-providers.js";
 
 /** Public query vocabulary audited against BookOrbit v3.2.0 query.ts and query validators. */
 const fieldOperators: Record<string, readonly string[]> = {
@@ -155,16 +156,8 @@ export interface QueryRule {
   operator: string;
   value?: string | number | string[] | number[];
   valueTo?: string | number;
-  provider?:
-    | "any"
-    | "hardcover"
-    | "goodreads"
-    | "google"
-    | "openLibrary"
-    | "itunes"
-    | "ranobedb"
-    | "amazon"
-    | "audible";
+  /** "any", a built-in provider key, or an external provider's key. */
+  provider?: string;
 }
 export interface GroupRule {
   type: "group";
@@ -231,17 +224,11 @@ const ruleSchema = z
       .optional(),
     valueTo: z.union([z.string(), z.number().finite()]).optional(),
     provider: z
-      .enum([
-        "any",
-        "hardcover",
-        "goodreads",
-        "google",
-        "openLibrary",
-        "itunes",
-        "ranobedb",
-        "amazon",
-        "audible",
-      ])
+      .string()
+      .refine(
+        (v) => v === "any" || isMetadataProviderKey(v),
+        "Unknown rating provider: use any, a built-in key such as openLibrary, or an external provider's lowercase key",
+      )
       .optional(),
   })
   .strict()

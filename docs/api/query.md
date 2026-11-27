@@ -30,7 +30,7 @@ MCP defaults are page **1**, size **25** (maximum **100**), and sort `[{ "field"
 }
 ```
 
-`filter` is a group with `type: "group"`, `join: "AND" | "OR"`, and nested `rules`. Each leaf has `type: "rule"`, `field`, `operator`, and optional `value` / `valueTo`. Values use strings, numbers, or arrays; no-value predicates such as `isTrue` omit `value`. Operators are field-specific. Community rating rules also accept a provider. Custom fields use `custom:<positive field ID>`; discover IDs and types with `list_custom_metadata_fields`.
+`filter` is a group with `type: "group"`, `join: "AND" | "OR"`, and nested `rules`. Each leaf has `type: "rule"`, `field`, `operator`, and optional `value` / `valueTo`. Values use strings, numbers, or arrays; no-value predicates such as `isTrue` omit `value`. Operators are field-specific. Community rating rules also accept a `provider`: `any`, a built-in provider key (case-sensitive, such as `openLibrary`), or an external provider's lowercase key; see [provider keys](book-requests.md#provider-keys). Custom fields use `custom:<positive field ID>`; discover IDs and types with `list_custom_metadata_fields`.
 
 `sort` is an ordered array of `{ field, dir: "asc" | "desc" }`, with up to five tiers. Root queries reject `collectionOrder`, which requires a collection scope. `q` has maximum length 200. `randomSeed` is an integer from 0 through 2,147,483,647; reuse it across pages when sorting by `random`. `collapseSeries` controls grouping at the server.
 

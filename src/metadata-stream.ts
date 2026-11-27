@@ -1,9 +1,9 @@
 import { z } from "zod";
 import {
-  METADATA_PROVIDERS,
   metadataCandidateSchema,
   type RequestMetadataCandidate,
 } from "./book-request-schema.js";
+import { metadataProviderKeySchema } from "./metadata-providers.js";
 
 /** Read a bounded metadata SSE stream, including UTF-8/chunk boundaries and provider status events. */
 export async function readMetadataStream(response: Response, limit: number) {
@@ -13,7 +13,7 @@ export async function readMetadataStream(response: Response, limit: number) {
   )
     throw new Error("BookOrbit metadata search did not return an SSE stream.");
   const statusSchema = z.object({
-    provider: z.enum(METADATA_PROVIDERS),
+    provider: metadataProviderKeySchema,
     outcome: z.enum(["timeout", "throttled", "failed"]),
   });
   const reader = response.body.getReader();

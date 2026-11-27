@@ -1,23 +1,10 @@
 import { z } from "zod";
+import {
+  PROVIDER_KEY_DESCRIPTION,
+  metadataProviderKeySchema as provider,
+} from "./metadata-providers.js";
 
-/** Metadata-provider vocabulary and request DTO bounds audited against BookOrbit v3.2.0. */
-export const METADATA_PROVIDERS = [
-  "google",
-  "goodreads",
-  "amazon",
-  "hardcover",
-  "openLibrary",
-  "itunes",
-  "audible",
-  "audnexus",
-  "librofm",
-  "comicvine",
-  "ranobedb",
-  "kobo",
-  "lubimyczytac",
-  "aladin",
-] as const;
-const provider = z.enum(METADATA_PROVIDERS);
+/** Request DTO bounds audited against BookOrbit v3.10.0. */
 const id = z.number().int().positive();
 export const searchRequestInputShape = {
   query: z
@@ -28,15 +15,22 @@ export const searchRequestInputShape = {
     .describe("Book title to search in external metadata providers."),
   author: z.string().trim().min(1).max(255).optional(),
   isbn: z.string().trim().min(1).max(30).optional(),
-  providers: z.array(provider).min(1).max(METADATA_PROVIDERS.length).optional(),
+  providers: z
+    .array(provider)
+    .min(1)
+    .max(20)
+    .optional()
+    .describe(`Limit the search to these provider keys. ${PROVIDER_KEY_DESCRIPTION}`),
   limit: z.number().int().min(1).max(20).default(5),
 };
 export const searchRequestInputSchema = z.object(searchRequestInputShape);
 export type SearchRequestInput = z.input<typeof searchRequestInputSchema>;
 export const requestBookInputShape = {
   providerKey: provider.describe(
-    "providerKey from the selected search_requestable_books result.",
+    `providerKey from the selected search_requestable_books result. ${PROVIDER_KEY_DESCRIPTION}`,
   ),
+  // Lookup accepts external IDs up to 512 characters, but the create and availability DTOs
+  // (and the provider_id column) cap them at 255, so a longer ID could never be requested.
   providerId: z
     .string()
     .trim()

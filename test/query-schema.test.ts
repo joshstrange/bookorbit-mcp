@@ -127,3 +127,20 @@ test("community provider ids retain the upstream case-sensitive vocabulary", () 
     false,
   );
 });
+
+test("community rating rules accept external provider keys but not reserved ones", () => {
+  const withProvider = (provider: string) =>
+    queryBooksInputSchema.safeParse({
+      filter: {
+        ...group,
+        rules: [
+          { type: "rule", field: "communityRating", operator: "gte", value: 4, provider },
+        ],
+      },
+    }).success;
+  assert.equal(withProvider("example-catalog"), true);
+  assert.equal(withProvider("lubimyczytac"), true);
+  assert.equal(withProvider("any"), true);
+  assert.equal(withProvider("external"), false);
+  assert.equal(withProvider("Example_Catalog"), false);
+});

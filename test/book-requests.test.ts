@@ -423,3 +423,86 @@ test("expired selection metadata requires a new search before submitting a spars
   assert.match((out.content as Array<{ text: string }>)[0].text, /Search again/);
   assert.equal(calls.filter((call) => call.path === "/book-requests").length, 0);
 });
+
+test("external metadata providers are searchable, reported and requestable", async (t) => {
+  const external = { ...candidate, provider: "example-catalog", providerId: "ext-1" };
+  const events = [
+    `event: provider-status\ndata: ${JSON.stringify({ provider: "example-catalog", outcome: "timeout" })}\n\n`,
+    `data: ${JSON.stringify(external)}\n\n`,
+    `data: ${JSON.stringify({ ...candidate, provider: "openlibrary", providerId: "x" })}\n\n`,
+    `data: ${JSON.stringify({ ...candidate, provider: "Not_A_Key", providerId: "y" })}\n\n`,
+  ].join("");
+  const { client, calls } = await setup(t, (path) => {
+    if (path.startsWith("/metadata-fetch/stream?")) return stream(events);
+    if (path.startsWith("/metadata-fetch/lookup?")) return json(external);
+  });
+  const out = data(
+    await client.callTool({
+      name: "search_requestable_books",
+      arguments: { query: "Orbit", providers: ["example-catalog", "hardcover"] },
+    }),
+  );
+  const search = calls.find((call) => call.path.startsWith("/metadata-fetch/stream?"))!;
+  assert.equal(
+    new URLSearchParams(search.path.split("?")[1]).get("providers"),
+    "example-catalog,hardcover",
+  );
+  assert.equal(out.count, 1);
+  assert.equal(out.results[0].providerKey, "example-catalog");
+  assert.ok(out.warnings.includes("example-catalog: timeout"));
+  const made = data(
+    await client.callTool({
+      name: "request_book",
+      arguments: { providerKey: "example-catalog", providerId: "ext-1" },
+    }),
+  );
+  assert.equal(made.requestId, 101);
+  const lookup = calls.find((call) => call.path.startsWith("/metadata-fetch/lookup?"))!;
+  assert.equal(lookup.path, "/metadata-fetch/lookup?provider=example-catalog&id=ext-1");
+  const submit = calls.find((call) => call.path === "/book-requests")!;
+  assert.equal((submit.body as { providerKey: string }).providerKey, "example-catalog");
+});
+
+test("provider keys follow the upstream built-in and external key syntax", async (t) => {
+  const { client, calls } = await setup(t);
+  for (const providerKey of [
+    "any",
+    "openlibrary",
+    "external",
+    "Example",
+    "x",
+    "a".repeat(33),
+  ]) {
+    const result = await client.callTool({
+      name: "request_book",
+      arguments: { providerKey, providerId: "id" },
+    });
+    assert.equal(result.isError, true, providerKey);
+  }
+  assert.equal(calls.length, 0);
+  const tools = (await client.listTools()).tools;
+  const description = JSON.stringify(
+    tools.find((tool) => tool.name === "request_book")?.inputSchema,
+  );
+  assert.match(description, /openLibrary/);
+  assert.match(description, /external/i);
+});
+
+test("provider IDs longer than the request DTO allows are skipped, not sent to availability", async (t) => {
+  const long = { ...candidate, provider: "example-catalog", providerId: "x".repeat(300) };
+  const { client, calls } = await setup(t, (path) =>
+    path.startsWith("/metadata-fetch/stream?")
+      ? stream(`data: ${JSON.stringify(long)}\n\ndata: ${JSON.stringify(candidate)}\n\n`)
+      : undefined,
+  );
+  const out = data(
+    await client.callTool({
+      name: "search_requestable_books",
+      arguments: { query: "Orbit" },
+    }),
+  );
+  assert.equal(out.count, 1);
+  assert.equal(out.results[0].providerId, "OL123W");
+  const availability = calls.find((call) => call.path === "/book-requests/availability")!;
+  assert.equal((availability.body as { items: unknown[] }).items.length, 1);
+});
