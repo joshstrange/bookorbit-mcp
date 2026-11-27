@@ -53,6 +53,29 @@ const MAX_LIBRARY_IDS = 100;
 /** A search phrase, not a passage; longer queries would only slow the scan. */
 const MAX_SEARCH_QUERY_CHARS = 500;
 
+/** Opt-in EPUB locators, so a model can relate annotation CFI/spine positions to MCP sections. */
+const includeLocators = z
+  .boolean()
+  .optional()
+  .describe(
+    "Also return each section's spineHref (its EPUB spine file) and startAnchor/endAnchor " +
+      "(the fragment IDs bounding it; null means the file's start or end). Use them to match " +
+      "annotation CFI or spine locations to MCP chapters. Default false.",
+  );
+
+/** A section's EPUB locators; `chapter` remains the MCP section index. */
+function locators(section: {
+  spineHref: string;
+  startAnchor: string | null;
+  endAnchor: string | null;
+}) {
+  return {
+    spineHref: section.spineHref,
+    startAnchor: section.startAnchor,
+    endAnchor: section.endAnchor,
+  };
+}
+
 export function registerTools(
   server: McpServer,
   client: BookOrbitClient,
@@ -194,9 +217,10 @@ export function registerTools(
           .int()
           .positive()
           .describe("The book's id (from search_books)."),
+        includeLocators,
       },
     },
-    async ({ bookId, fileId }) =>
+    async ({ bookId, fileId, includeLocators }) =>
       guard(async () => {
         const parsed = await service.getParsedBook(bookId, fileId);
         return ok({
@@ -212,6 +236,7 @@ export function registerTools(
             label: s.label,
             charCount: s.charCount,
             wordCount: s.wordCount,
+            ...(includeLocators ? locators(s) : {}),
           })),
         });
       }),
@@ -251,9 +276,10 @@ export function registerTools(
           .max(MAX_ALLOWED_CHARS)
           .optional()
           .describe(`Max characters to return (default ${DEFAULT_MAX_CHARS}).`),
+        includeLocators,
       },
     },
-    async ({ bookId, fileId, chapter, offset, maxChars }) =>
+    async ({ bookId, fileId, chapter, offset, maxChars, includeLocators }) =>
       guard(async () => {
         const {
           parsed,
@@ -276,6 +302,7 @@ export function registerTools(
           fileId: parsed.fileId,
           chapter,
           label: section.label,
+          ...(includeLocators ? locators(section) : {}),
           text,
           offset: start,
           returnedChars: text.length,
@@ -324,9 +351,10 @@ export function registerTools(
           .boolean()
           .optional()
           .describe("Match case exactly (default false)."),
+        includeLocators,
       },
     },
-    async ({ bookId, fileId, query, maxResults, caseSensitive }) =>
+    async ({ bookId, fileId, query, maxResults, caseSensitive, includeLocators }) =>
       guard(async () => {
         const hits = await service.searchInBook(
           bookId,
@@ -335,7 +363,14 @@ export function registerTools(
           caseSensitive ?? false,
           fileId,
         );
-        return ok({ bookId, query, hitCount: hits.length, hits });
+        return ok({
+          bookId,
+          query,
+          hitCount: hits.length,
+          hits: hits.map(({ spineHref, startAnchor, endAnchor, ...hit }) =>
+            includeLocators ? { ...hit, spineHref, startAnchor, endAnchor } : hit,
+          ),
+        });
       }),
   );
 

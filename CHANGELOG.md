@@ -11,6 +11,7 @@ Hardening ideas from PR #3 by cheloveq.
 - Response size limits: every BookOrbit response body is counted while it is read (and a larger declared `Content-Length` is refused up front): 16 MiB for JSON and other API responses, 32 MiB for EPUB spine files and `get_book_cover`/`get_author_image` images. A larger response is a clear error and is not retried. The metadata SSE stream stays incremental under its own 2 MiB bound.
 - Redirects are refused (`redirect: "error"`) on every upstream request, including login, refresh and `/health`, so a token or password never follows a `Location` header. The error says "BookOrbit redirected …; set BOOKORBIT_URL to the final https URL" and is not retried as a network failure.
 - A `BOOKORBIT_API_KEY` that is set but empty or whitespace is ignored with a one-line stderr warning (`BOOKORBIT_API_KEY is set but empty; ignoring it.`), falling back to `BOOKORBIT_TOKEN` or the password as before; with no other method the startup error says so.
+- Chapter locators: `list_chapters`, `get_chapter` and `search_in_book` take `includeLocators` (default false) to add each section's `spineHref`, `startAnchor` and `endAnchor`, so annotation CFI/spine positions can be matched to MCP chapters. `chapter` (and a hit's `sectionIndex`) stays the MCP section index.
 
 ## 0.4.0 — 2026-11-27
 

@@ -536,6 +536,72 @@ test("search_in_book returns re-fetchable locations", async () => {
   assert.match(hit.snippet, /the/i);
 });
 
+const LOCATOR_KEYS = ["spineHref", "startAnchor", "endAnchor"];
+const hasLocators = (entry: Record<string, unknown>) =>
+  LOCATOR_KEYS.every((key) => key in entry);
+const hasNoLocators = (entry: Record<string, unknown>) =>
+  LOCATOR_KEYS.every((key) => !(key in entry));
+
+test("chapter locators are omitted unless includeLocators is set", async () => {
+  const { call } = await setup();
+  const { data: toc } = await call("list_chapters", { bookId: 327 });
+  assert.ok(toc.chapters.every(hasNoLocators));
+  const { data: chapter } = await call("get_chapter", { bookId: 327, chapter: 0 });
+  assert.ok(hasNoLocators(chapter));
+  const { data: search } = await call("search_in_book", { bookId: 327, query: "the" });
+  assert.ok(search.hits.length > 0 && search.hits.every(hasNoLocators));
+});
+
+test("includeLocators adds each section's spine file and anchor range", async () => {
+  const { call } = await setup();
+  const { data: toc } = await call("list_chapters", {
+    bookId: 327,
+    includeLocators: true,
+  });
+  assert.ok(toc.chapters.every(hasLocators));
+  // The bundled spine file holds several TOC sections, split by anchors.
+  const bundled = toc.chapters.filter((c: { spineHref: string }) =>
+    c.spineHref.endsWith("bundle.xhtml"),
+  );
+  assert.ok(bundled.length >= 2);
+  assert.equal(bundled[0].startAnchor, null, "the first section starts the file");
+  assert.equal(bundled[1].startAnchor, "ch002");
+  assert.equal(bundled[0].endAnchor, bundled[1].startAnchor);
+  assert.equal(bundled.at(-1).endAnchor, null);
+  // `chapter` stays the MCP section index.
+  assert.deepEqual(
+    toc.chapters.map((c: { chapter: number }) => c.chapter),
+    toc.chapters.map((_: unknown, i: number) => i),
+  );
+
+  const target = bundled[1];
+  const { data: chapter } = await call("get_chapter", {
+    bookId: 327,
+    chapter: target.chapter,
+    includeLocators: true,
+  });
+  assert.equal(chapter.chapter, target.chapter);
+  assert.deepEqual(
+    LOCATOR_KEYS.map((key) => chapter[key]),
+    LOCATOR_KEYS.map((key) => target[key]),
+  );
+
+  const { data: search } = await call("search_in_book", {
+    bookId: 327,
+    query: "the",
+    maxResults: 50,
+    includeLocators: true,
+  });
+  assert.ok(search.hits.length > 0);
+  for (const hit of search.hits) {
+    const section = toc.chapters[hit.sectionIndex];
+    assert.deepEqual(
+      LOCATOR_KEYS.map((key) => hit[key]),
+      LOCATOR_KEYS.map((key) => section[key]),
+    );
+  }
+});
+
 test("list_annotated_books returns books with counts", async () => {
   const { call } = await setup();
   const { data } = await call("list_annotated_books", {});

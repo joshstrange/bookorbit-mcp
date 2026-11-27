@@ -8,6 +8,10 @@ import type { BookDetail, BookFile, ParsedBook, SectionWithSize } from "./types.
 export interface SearchHit {
   sectionIndex: number;
   label: string;
+  /** The section's EPUB locators; the search tool returns them only on request. */
+  spineHref: string;
+  startAnchor: string | null;
+  endAnchor: string | null;
   snippet: string;
   charOffset: number;
   approxBookPercent: number;
@@ -130,6 +134,9 @@ export class BookService {
         hits.push({
           sectionIndex: section.index,
           label: section.label,
+          spineHref: section.spineHref,
+          startAnchor: section.startAnchor,
+          endAnchor: section.endAnchor,
           snippet: makeSnippet(text, at, query.length),
           charOffset: at,
           approxBookPercent: percent(charsBefore + at, parsed.totalChars),

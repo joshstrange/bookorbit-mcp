@@ -118,7 +118,7 @@ body.
 
 ## MCP sections and cache
 
-A null or absent TOC falls back to whole readable spine sections. Flattened TOC anchor ranges remain the chapter model; BookOrbit TTS spine/block coordinates and annotation indices are separate.
+A null or absent TOC falls back to whole readable spine sections. With `includeLocators: true`, `list_chapters`, `get_chapter` and `search_in_book` hits add each section's `spineHref`, `startAnchor` and `endAnchor` (the TOC fragment where the section starts, and the next section's fragment in the same file where it ends; `null` for a file boundary). They are omitted by default, and the section count is capped (see build limits below), so the listing stays bounded. Flattened TOC anchor ranges remain the chapter model; BookOrbit TTS spine/block coordinates and annotation indices are separate.
 
 Every text call authorizes current book access before using disk content. Cache isolation includes server, authenticated user, book, file, parser version, and metadata fingerprint. The fingerprint covers the book's `updatedAt` and the selected file's ID, format, role, size, filename, `fileHash` and `contentVersion` (the file row's `updatedAt`, from [book detail](books.md#single-book)); the last two catch a file replaced in place. A 24-hour expiry or invalid/missing sections triggers a rebuild; after a build the book detail is read again, and if its fingerprint changed (or access was lost) the build is discarded with "Book {id} changed while its text was being extracted; try again." instead of publishing mixed content; complete generations are published atomically, with at most four concurrent XHTML requests across builds. Legacy per-book caches are ignored.
 
