@@ -195,10 +195,14 @@ export interface ClientConfig {
   fetchImpl?: typeof fetch;
   /** Injectable for tests; defaults to `RETRY_DELAY_MS`. */
   retryDelayMs?: number;
+  /** How long a rejected password login (401/403/429) is not retried; default 60 s. */
+  loginCooldownMs?: number;
 }
 
 /** Delay before the single retry of a read. */
 export const RETRY_DELAY_MS = 300;
+/** Default cooldown after BookOrbit rejects the password login. */
+export const LOGIN_COOLDOWN_MS = 60_000;
 const RETRY_STATUSES = new Set([502, 503, 504]);
 /**
  * The only POSTs that may be retried: they read without changing state.
@@ -291,6 +295,7 @@ export class BookOrbitClient {
   private sessionId: number | null = null;
   private sessionUser: { id: number } | null = null;
   private authInFlight: Promise<void> | null = null;
+  private loginFailure: { error: BookOrbitError; until: number } | undefined;
   private identityInFlight: Promise<string> | null = null;
   private readonly normalizedBaseUrl: string;
   /** Short-lived selection metadata only, never request/ownership state. */
@@ -1559,13 +1564,41 @@ export class BookOrbitClient {
     );
   }
 
-  private login(): Promise<void> {
-    return this.authRequest("/auth/login", {
-      username: this.config.username,
-      password: this.config.password,
-      clientKind: "native",
-      deviceLabel: "bookorbit-mcp",
-    });
+  /**
+   * Password login. A rejected login (401/403/429) is remembered for a cooldown
+   * (Retry-After for a 429, otherwise ~60 s) and fails fast until then, so
+   * repeated tool calls with a bad password can't trip BookOrbit's account lockout.
+   */
+  private async login(): Promise<void> {
+    const failure = this.loginFailure;
+    if (failure && Date.now() < failure.until) {
+      const seconds = Math.ceil((failure.until - Date.now()) / 1000);
+      throw new BookOrbitError(
+        `${failure.error.message}. Not retrying the login for ${seconds} s, to avoid locking the BookOrbit account; check BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD (or use BOOKORBIT_API_KEY)`,
+        failure.error.status,
+        "/auth/login",
+        failure.error.errorCode,
+        failure.error.retryAfterSeconds,
+      );
+    }
+    try {
+      await this.authRequest("/auth/login", {
+        username: this.config.username,
+        password: this.config.password,
+        clientKind: "native",
+        deviceLabel: "bookorbit-mcp",
+      });
+      this.loginFailure = undefined;
+    } catch (error) {
+      if (error instanceof BookOrbitError && [401, 403, 429].includes(error.status)) {
+        const cooldownMs =
+          error.status === 429 && error.retryAfterSeconds
+            ? error.retryAfterSeconds * 1000
+            : (this.config.loginCooldownMs ?? LOGIN_COOLDOWN_MS);
+        this.loginFailure = { error, until: Date.now() + cooldownMs };
+      }
+      throw error;
+    }
   }
 
   private refresh(): Promise<void> {
@@ -1600,6 +1633,10 @@ export class BookOrbitClient {
       errorMeta = parsed.errorMeta;
     } catch {
       /* Non-JSON HTTP errors still retain status and path. */
+    }
+    if (retryAfterSeconds == null) {
+      const header = Number(res.headers.get("retry-after"));
+      if (Number.isInteger(header) && header > 0) retryAfterSeconds = header;
     }
     if (errorCode) message += ` (${errorCode})`;
     if (retryAfterSeconds != null)

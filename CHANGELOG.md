@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Password login cooldown: after BookOrbit rejects the login (401/403/429), the client fails fast for 60 s (or Retry-After) instead of retrying the login on every tool call.
+- HTTP mode: a failure building the per-request server is a JSON-RPC 500 instead of a hung request; oversized uploads are closed after their 413.
+- Writes refused with 401 whose re-login fails are reported as not applied; DTO-validation 400s on `set_read_status` no longer get the partial-write note.
 - BookOrbit v3.7+ App Attest: `list_currently_reading` and the guarded `get_dashboard_widget` kinds now use `POST /dashboard/widgets/batch`; a failed widget is a tool error. `get_smart_scope_books` uses `POST /smart-scopes/{id}/books/query` and gains optional `filter` and `sort`. Removed `get_reading_activity` (no unguarded route) and the `highlights` widget kind (use `list_annotations`). 42 tools.
 - External metadata providers (BookOrbit v3.6+): `search_requestable_books`, `request_book` and community-rating query rules accept external provider keys alongside the built-ins, and external candidates and provider statuses are no longer dropped.
 - Query grammar: `moreThanAgo`, the `authorGender`, `storyGuide` and `originalPublishedYear` fields, the `originalPublishedYear` sort, and validated `format` values including `djvu`, `epub:plain` and `epub:readalong`.
