@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server for finding books, reading EPUB text, and inspecting your library and reading history in a self-hosted [BookOrbit](https://github.com/bookorbit/bookorbit) instance.
 
-MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **53 tools**: 52 read-only tools and one beta request-write tool, `request_book`. Read-only describes the operation: `query_books`, `get_genre_books`, `get_library_facets` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent.
+MCP **v0.3.0** targets **BookOrbit v3.2.0**. It exposes **54 tools**: 52 read-only tools and 2 write tools, the beta `request_book` and the [writes](#writes) to your own reading state. Read-only describes the operation: `query_books`, `get_genre_books`, `get_library_facets` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent. Every write's description starts with `WRITE:`.
 
 ## How it works
 
@@ -20,7 +20,7 @@ The three text tools accept `fileId`. When omitted, the server selects a primary
 
 All tool parameters marked `?` are optional. MCP page numbers start at **1**. Browse, genre/tag and query requests translate this to BookOrbit's zero-based pages; reading history translates it to offset/limit; annotations, sessions, reading attempts and book requests keep their upstream one-based pages; bookmarks and grouped progress are paged locally. New paginated tools default to 25 results with a maximum of 100.
 
-Tool errors keep BookOrbit's status, path and message. Known failures add a one-line `Hint:` with the fix: App Attest routes, API key limits (`API_KEY_READ_ONLY`, `API_KEY_ROUTE_FORBIDDEN`, `API_KEYS_DISABLED`, invalid keys), missing permissions and library access, merged books (with the surviving `bookId`), request destination and `targetBookId` refusals, and 404s on an ID (which discovery tool lists valid IDs).
+Tool errors keep BookOrbit's status, path and message. Known failures add a one-line `Hint:` with the fix: App Attest routes, API key limits (`API_KEY_READ_ONLY`, `API_KEY_ROUTE_FORBIDDEN`, `API_KEYS_DISABLED`, invalid keys), missing permissions and library access, merged books (with the surviving `bookId`), request destination and `targetBookId` refusals, reading-date refusals, demo-restricted accounts, unknown book IDs, and 404s on an ID (which discovery tool lists valid IDs).
 
 ### Find and read
 
@@ -100,6 +100,16 @@ Language is unrestricted unless you provide `language`; the selected edition's l
 
 Follow up with `list_my_book_requests` or `get_book_request`: statuses, `statusReason` and `failureCode` are passed through as strings, so values added upstream parse. An import BookOrbit v3.10 holds for review as another edition (`edition_mismatch` on the review endpoints) shows here as status `needs_review`. See [beta request API](docs/api/book-requests.md) for routes, permissions, and examples.
 
+### Writes
+
+| Tool                                                        | What it does                                                                                                                                                                                                                       | Annotations                           |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `set_read_status(bookIds, status, startedAt?, finishedAt?)` | Set your read status (`unread`, `want_to_read`, `reading`, `on_hold`, `rereading`, `read`, `skimmed`, `abandoned`) on 1–50 books, with optional `YYYY-MM-DD` dates. Closes or starts reading attempts; see the side effects below. | destructive, idempotent, closed-world |
+
+These change BookOrbit state; call them only when the user asks. Each takes explicit book IDs (never a query selection), drops duplicates and accepts at most 50. A password login or a **write** API key is required. Writes are **never retried**: after a 5xx, a timeout or a lost connection the tool says the outcome is unconfirmed, and you should read the state back before trying again. BookOrbit answers these writes with `204` and no per-book result, so each tool returns the IDs it sent and a note on how to confirm.
+
+`set_read_status` side effects: `unread` or `want_to_read` on a book in progress closes its active attempt as **abandoned** (history is kept); `read`, `skimmed` or `abandoned` closes an active attempt with that outcome; `read` on a book already read **rewrites that read's dates** instead of adding a reread; no reading sessions are created. `finishedAt` goes only with `read`, `skimmed` or `abandoned`, and `unread`/`want_to_read` take no dates. The write is **not atomic**: after an error some books may already have changed, so check them with `get_book` or `get_reading_attempts` instead of retrying blindly. See [reading-state writes](docs/api/reading-state-writes.md).
+
 ### Images
 
 | Tool                                | What it does                             |
@@ -138,11 +148,11 @@ Set environment variables, or use a gitignored local `.env` (see `.env.example`)
 
 Configure one method. If several are set, `BOOKORBIT_API_KEY` wins, then `BOOKORBIT_TOKEN`, then username and password; the server names the ignored variables (never their values) on stderr.
 
-An **API key** avoids storing a password, which suits the container. The key is validated at startup (`bok_` plus 49 letters and digits), sent only as `Authorization: Bearer`, and never refreshed; a 401 means the key is invalid, expired or revoked and must be replaced. A **read** key cannot use `list_currently_reading`, the batch-based `get_dashboard_widget` kinds, `search_requestable_books` or `request_book`, because those use POST routes BookOrbit does not mark read-safe. Use a **write** key with the `book_request_access` permission for the request tools (and `library_edit_metadata` for the planned rating write). BookOrbit's App Attest routes refuse every key; the MCP does not use them.
+An **API key** avoids storing a password, which suits the container. The key is validated at startup (`bok_` plus 49 letters and digits), sent only as `Authorization: Bearer`, and never refreshed; a 401 means the key is invalid, expired or revoked and must be replaced. A **read** key cannot use `list_currently_reading`, the batch-based `get_dashboard_widget` kinds, `search_requestable_books`, `request_book` or any [write tool](#writes), because those use POST, PATCH or DELETE routes BookOrbit does not mark read-safe. The [write tools](#writes) need a **write** key; the request tools also need the `book_request_access` permission (and the planned rating write `library_edit_metadata`). BookOrbit's App Attest routes refuse every key; the MCP does not use them.
 
 Password authentication uses BookOrbit's **native-client** login with device label `bookorbit-mcp`. Access and rotating refresh tokens, including expiries, remain in memory. Concurrent refreshes share one request; authenticated HTTP requests time out after 30 seconds. A static bearer token must still belong to an active session; it is not a long-lived API key. See [authentication](docs/api/authentication.md).
 
-Reads are retried **once**, after 300 ms, on a 502/503/504 or a network error: every `GET` except `/auth/*`, plus the read-only query POSTs (`/books/query`, `/smart-scopes/{id}/books/query`, `/genres|tags/{id}/books/query`, `/libraries/{id}/books/facets`, `/dashboard/widgets/batch`). A timed-out `GET` is retried; a timed-out POST is not. Login, refresh, `/auth/me`, request availability, `POST /book-requests` and every other write are never retried. Each attempt has its own 30-second timeout.
+Reads are retried **once**, after 300 ms, on a 502/503/504 or a network error: every `GET` except `/auth/*`, plus the read-only query POSTs (`/books/query`, `/smart-scopes/{id}/books/query`, `/genres|tags/{id}/books/query`, `/libraries/{id}/books/facets`, `/dashboard/widgets/batch`). A timed-out `GET` is retried; a timed-out POST is not. Login, refresh, `/auth/me`, request availability, `POST /book-requests`, `POST /books/bulk-set-status` and every other write are never retried. Each attempt has its own 30-second timeout.
 
 ## Install and use
 
@@ -225,6 +235,6 @@ Chapters follow flattened TOC entries and fragment ranges. A missing/null TOC fa
 
 Text caches are separated by server, authenticated user, book, EPUB file, and parser version. Each text call verifies current book access before returning cached content. Metadata changes, a 24-hour expiry, missing sections, or corrupt cache data trigger rebuilding. Builds fetch at most four spine files concurrently and publish atomically; old unscoped caches are ignored. Discovery, annotations, bookmarks, reading state, and statistics remain live and uncached.
 
-Text extraction is EPUB-only. This release adds no conversion, local parsing of other formats, audiobook content tools, PDF/comic content tools, administrative request workflows, podcast tools (disabled upstream in v3.2), exports, RAG/embeddings, admin tools, integration mutations, or library writes. Existing metadata and progress inspection remains available for other formats.
+Text extraction is EPUB-only. This release adds no conversion, local parsing of other formats, audiobook content tools, PDF/comic content tools, administrative request workflows, podcast tools (disabled upstream in v3.2), exports, RAG/embeddings, admin tools, integration mutations, or library metadata writes; the only writes are book requests and your own [reading state](#writes). Existing metadata and progress inspection remains available for other formats.
 
 The [API audit](docs/api/README.md) records upstream versions, sources, and the difference between HTTP responses and MCP shaping.

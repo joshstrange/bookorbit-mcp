@@ -184,23 +184,32 @@ function payload(result: Awaited<ReturnType<Client["callTool"]>>) {
   return JSON.parse(first.text!);
 }
 
+/** Exactly the tools that change BookOrbit state (`readOnlyHint: false`). */
+const WRITE_TOOLS = ["request_book", "set_read_status"];
+
 test("MCP transport advertises the complete tool surface and validates arguments", async (t) => {
   const { client, requests } = await setup(t);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 53);
+  assert.equal(tools.length, 54);
   assert.equal(
     tools.some((tool) => tool.name === "get_reading_activity"),
     false,
   );
-  assert.ok(
+  assert.deepEqual(
     tools
-      .filter((tool) => tool.name !== "request_book")
-      .every((tool) => tool.annotations?.readOnlyHint === true),
+      .filter((tool) => tool.annotations?.readOnlyHint === false)
+      .map((tool) => tool.name)
+      .sort(),
+    [...WRITE_TOOLS].sort(),
   );
-  assert.equal(
-    tools.find((tool) => tool.name === "request_book")?.annotations?.readOnlyHint,
-    false,
-  );
+  for (const tool of tools) {
+    assert.equal(typeof tool.annotations?.readOnlyHint, "boolean", tool.name);
+    assert.equal(
+      /^WRITE:/.test(tool.description ?? ""),
+      WRITE_TOOLS.includes(tool.name),
+      tool.name,
+    );
+  }
   assert.ok(
     tools.find((tool) => tool.name === "get_chapter")!.inputSchema.properties!.fileId,
   );
@@ -225,7 +234,7 @@ test("tools/list marks external-provider tools open-world and request_book non-i
   const request = tools.find((tool) => tool.name === "request_book")!.annotations!;
   assert.equal(request.destructiveHint, false);
   assert.equal(request.idempotentHint, false);
-  for (const tool of tools.filter((candidate) => candidate.name !== "request_book")) {
+  for (const tool of tools.filter((candidate) => !WRITE_TOOLS.includes(candidate.name))) {
     assert.equal(tool.annotations?.readOnlyHint, true, tool.name);
     assert.equal(tool.annotations?.destructiveHint, false, tool.name);
   }

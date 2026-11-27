@@ -21,6 +21,12 @@ import {
 import { z } from "zod";
 import * as schemas from "./api-schemas.js";
 import {
+  parseWriteInput,
+  setReadStatusInputSchema,
+  uniqueIds,
+  type SetReadStatusInput,
+} from "./write-schema.js";
+import {
   libraryFacetsInputSchema,
   queryBooksInputSchema,
   smartScopeBooksInputSchema,
@@ -225,6 +231,17 @@ export class BookOrbitError extends Error {
   ) {
     super(message);
     this.name = "BookOrbitError";
+  }
+}
+
+/**
+ * A write whose outcome is unknown: the request was sent, but the response was a
+ * 5xx, a timeout or a lost connection. Writes are never retried automatically.
+ */
+export class WriteNotConfirmedError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "WriteNotConfirmedError";
   }
 }
 
@@ -611,6 +628,33 @@ export class BookOrbitClient {
   async getBookRequest(id: number): Promise<BookRequestItem> {
     assertRange(id, 1, Number.MAX_SAFE_INTEGER, "requestId");
     return this.getJson(`/book-requests/${id}`, bookRequestItemSchema);
+  }
+
+  // --- writes (never retried; see `isRetryableRequest`) -------------------
+
+  /**
+   * Set the user's read status (and optional dates) on explicit books via
+   * POST /books/bulk-set-status. BookOrbit answers 204 with no per-book result,
+   * and the write is not atomic: books are committed one by one.
+   */
+  async setReadStatus(
+    input: SetReadStatusInput,
+  ): Promise<{ httpStatus: number; bookIds: number[] }> {
+    const opts = parseWriteInput(setReadStatusInputSchema, input);
+    const bookIds = uniqueIds(opts.bookIds);
+    const res = await this.sendWrite(
+      "/books/bulk-set-status",
+      "POST",
+      {
+        bookIds,
+        status: opts.status,
+        ...(opts.startedAt !== undefined && { startedAt: opts.startedAt }),
+        ...(opts.finishedAt !== undefined && { finishedAt: opts.finishedAt }),
+      },
+      "the read status change",
+    );
+    await res.body?.cancel().catch(() => undefined);
+    return { httpStatus: res.status, bookIds };
   }
 
   // --- discovery / browse (live, uncached) ---------------------------------
@@ -1226,6 +1270,37 @@ export class BookOrbitClient {
       throw error;
     }
     return res;
+  }
+
+  /**
+   * Send one write. Authentication happens first, so a login failure is not
+   * mistaken for a sent write. A 4xx means BookOrbit refused the request; a 5xx,
+   * timeout or network failure leaves the outcome unknown. Never retried.
+   */
+  private async sendWrite(
+    path: string,
+    method: "POST" | "PATCH" | "DELETE",
+    body: unknown,
+    what: string,
+  ): Promise<Response> {
+    await this.ensureAuthentication();
+    try {
+      return await this.authFetch(path, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      if (error instanceof BookOrbitError && error.status < 500) throw error;
+      const detail =
+        error instanceof BookOrbitError
+          ? `BookOrbit error (${error.status}) on ${error.path}: ${error.message}`
+          : (error as Error).message;
+      throw new WriteNotConfirmedError(
+        `Could not confirm ${what}; BookOrbit may or may not have applied it (${detail}).`,
+        { cause: error },
+      );
+    }
   }
 
   /**

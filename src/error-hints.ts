@@ -11,7 +11,7 @@ const CODE_HINTS: Record<string, string> = {
   API_KEY_ROUTE_FORBIDDEN:
     "API keys cannot call this route (it needs a signed-in session or App Attest); configure BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD instead of BOOKORBIT_API_KEY to use this tool.",
   API_KEY_READ_ONLY:
-    "BOOKORBIT_API_KEY is a read-only key and this tool uses a POST BookOrbit does not mark read-safe; create a key with write access, or use password login.",
+    "BOOKORBIT_API_KEY is a read-only key and this tool calls a BookOrbit write route (or a POST not marked read-safe); create a key with write access, or use password login.",
   SUBMIT_DESTINATION_REQUIRED:
     "Pass targetLibraryId (a library from list_libraries) because the request has no default destination.",
   SUBMIT_LIBRARY_FORBIDDEN:
@@ -20,6 +20,14 @@ const CODE_HINTS: Record<string, string> = {
     "That book already has an ebook file (any EPUB, MOBI, AZW, FB2, PDF, DjVu or comic counts), so targetBookId cannot add one; omit targetBookId to request a separate book.",
   SUBMIT_TARGET_BOOK_NOT_FOUND:
     "targetBookId must be a present book in a library you can reach; check it with get_book, or omit it.",
+  READING_DATES_INVALID_ORDER:
+    "The finish date fell before the start date (possibly an existing read's startedAt); pass both startedAt and finishedAt, after checking get_reading_attempts.",
+  READING_DATE_STARTED_IN_FUTURE:
+    "startedAt cannot be after today in the user's BookOrbit timezone; pass an earlier date or omit it.",
+  READING_DATE_FINISHED_IN_FUTURE:
+    "finishedAt cannot be after today in the user's BookOrbit timezone; pass an earlier date or omit it.",
+  READING_DATES_STATUS_CONFLICT:
+    "finishedAt goes only with read, skimmed or abandoned, and unread or want_to_read take no dates.",
   SUBMIT_DEFAULT_LIBRARY_UNREACHABLE:
     "The default destination is not reachable for this account; pass targetLibraryId from list_libraries.",
 };
@@ -87,10 +95,14 @@ export function remediationHint(error: BookOrbitError): string | undefined {
     )?.[1];
     if (permission)
       return `The account lacks the BookOrbit permission ${permission}; ask an admin to grant it (an API key must also be granted it).`;
+    if (/Demo-restricted account/i.test(error.message))
+      return "This BookOrbit account is demo-restricted and cannot make bulk edits; use a regular account.";
     if (/No (library access|access to this library)/i.test(error.message))
       return "This account or API key cannot reach that library; list_libraries shows the accessible ones.";
   }
 
+  if (error.status === 404 && /One or more books were not found/i.test(error.message))
+    return "At least one bookId does not exist; check the IDs with get_book, search_books or query_books.";
   if (error.status === 404)
     return NOT_FOUND_HINTS.find(([pattern]) => pattern.test(path))?.[1];
   return undefined;

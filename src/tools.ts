@@ -7,6 +7,7 @@ import { registerBookRequestTools } from "./book-request-tools.js";
 import { registerServerInfoTools } from "./server-info-tools.js";
 import { registerReadingStateTools } from "./reading-state-tools.js";
 import { registerBrowseTools } from "./browse-tools.js";
+import { registerWriteTools } from "./write-tools.js";
 import {
   EXTERNAL_READ_ANNOTATIONS,
   READ_ONLY_ANNOTATIONS,
@@ -1192,4 +1193,5 @@ export function registerTools(
   registerBrowseTools(server, client);
   registerBookRequestTools(server, client);
   registerServerInfoTools(server, client);
+  registerWriteTools(server, client);
 }

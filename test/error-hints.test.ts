@@ -33,6 +33,10 @@ test("known BookOrbit error codes get a one-line remediation hint", async () => 
     [400, "SUBMIT_DESTINATION_REQUIRED", /targetLibraryId.*list_libraries/],
     [400, "SUBMIT_TARGET_BOOK_HAS_MEDIUM", /already has an ebook.*omit targetBookId/],
     [400, "SUBMIT_TARGET_BOOK_NOT_FOUND", /targetBookId.*get_book/],
+    [400, "READING_DATES_INVALID_ORDER", /before the start date.*get_reading_attempts/],
+    [400, "READING_DATE_STARTED_IN_FUTURE", /startedAt.*after today/],
+    [400, "READING_DATE_FINISHED_IN_FUTURE", /finishedAt.*after today/],
+    [400, "READING_DATES_STATUS_CONFLICT", /read, skimmed or abandoned/],
   ];
   for (const [status, code, expected] of cases) {
     const hint = await hintOf(
@@ -58,6 +62,29 @@ test("permission and library denials name what is missing", async () => {
     (await hintOf(new BookOrbitError("No access to this library", 403, "/books/3"))) ??
       "",
     /list_libraries/,
+  );
+});
+
+test("bulk write refusals name the cause", async () => {
+  assert.match(
+    (await hintOf(
+      new BookOrbitError(
+        "Demo-restricted account cannot perform bulk edits",
+        403,
+        "/books/bulk-set-status",
+      ),
+    )) ?? "",
+    /demo-restricted/,
+  );
+  assert.match(
+    (await hintOf(
+      new BookOrbitError(
+        "One or more books were not found",
+        404,
+        "/books/bulk-set-status",
+      ),
+    )) ?? "",
+    /bookId.*get_book/,
   );
 });
 

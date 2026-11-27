@@ -21,6 +21,8 @@
 - Added the read-only `get_library_facets` (BookOrbit v3.5+): `POST /libraries/{id}/books/facets` with an optional `query_books` `q`/`filter`, returning the matching `total`, `libraryTotal` and per-format book counts. The facets POST joins the retry allowlist. 52 tools.
 - Added the read-only `list_reading_progress` (BookOrbit v3.6+, `GET /reading-progress`): text, narration, Kobo and KOReader positions for every file of a book (unread files included) or for one file, with exactly one of `bookId`/`fileId`. Percentages are 0–100, the same scale as `get_reading_progress`; files are paged locally (default 25, maximum 100). 53 tools.
 
+- Added the write tool `set_read_status` (`POST /books/bulk-set-status`): your read status on 1–50 de-duplicated book IDs (explicit IDs only, never a query selection), with optional `YYYY-MM-DD` `startedAt`/`finishedAt` or `null` to clear. Date order and BookOrbit's status/date conflicts are refused before sending. BookOrbit returns 204 with no per-book result, so the tool returns the IDs sent. The upstream write is not atomic: errors say whether BookOrbit refused before writing or some books may already have changed (check with `get_book` or `get_reading_attempts`). Never retried; a 5xx, timeout or lost connection is reported as unconfirmed. Annotated destructive, idempotent and closed-world. New hints for the reading-date error codes, demo-restricted accounts and unknown book IDs; the `API_KEY_READ_ONLY` hint now covers write routes. 54 tools.
+
 ## 0.3.0 — 2026-10-02
 
 - Added `search_requestable_books` for bounded external metadata search with provider identities, availability, destination defaults and partial-search warnings.

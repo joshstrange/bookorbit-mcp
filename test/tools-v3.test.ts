@@ -245,7 +245,11 @@ test("optional reads do not hide authorization or server failures", async () => 
 test("tool hints identify writes and search rejects server-invalid limits", async () => {
   const { configs, call } = setup();
   for (const [name, cfg] of configs)
-    assert.equal(cfg.annotations?.readOnlyHint, name !== "request_book", name);
+    assert.equal(
+      cfg.annotations?.readOnlyHint,
+      !String(cfg.description).startsWith("WRITE:"),
+      name,
+    );
   await assert.rejects(() => call("search_books", { query: "Book", limit: 21 }));
 });
 
