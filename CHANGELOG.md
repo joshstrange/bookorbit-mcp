@@ -14,6 +14,7 @@
 - Bounded retries: a `GET` outside `/auth/*` or an allowlisted read-only query POST (`/books/query`, `/smart-scopes/{id}/books/query`, `/genres|tags/{id}/books/query`, `/dashboard/widgets/batch`) is retried once after 300 ms on 502/503/504 or a network error. Timeouts are retried only for `GET`. Auth routes, request availability, `POST /book-requests` and writes are never retried.
 - New pass-through fields: author `gender`/`workCount`, book `providerIds`/`providerLinks`, series volume counts and `workCount`, attempt `rating`, session `sessionType`/`device`, annotation `starredAt`.
 - Reading history (BookOrbit v3.6+): `get_reading_history` (finished reads, completed only by default, with outcome, year/quarter, search, book and sort filters; MCP pages translated to BookOrbit's offset/limit, default 25, maximum 100), `get_reading_history_summary` (totals, records, goal) and `get_reading_history_marks` (a read's highlight and journal preview). They replace the removed `get_reading_activity` where possible; linked editions count as one work. 46 tools.
+- Genres and tags (BookOrbit v3.9+): `list_genres(kind)` pages the `/genres` or `/tags` index (MCP pages translated to zero-based), `get_genre` adds the per-library counts and similar names, and `get_genre_books` uses the read-only `POST /genres|tags/{id}/books/query` with the `query_books` grammar. `get_book` returns `genreRefs`/`tagRefs` (cards carry names only). 49 tools.
 
 ## 0.3.0 — 2026-10-02
 

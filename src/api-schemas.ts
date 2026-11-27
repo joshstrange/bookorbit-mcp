@@ -131,6 +131,8 @@ export const bookCardSchema = z
     ...metadata,
   })
   .passthrough();
+/** Book detail's genre/tag ids, in the same order as `genres`/`tags` (v3.9+). */
+const taxonomyRef = z.object({ id, name: z.string() }).passthrough();
 export const bookDetailSchema = z
   .object({
     id,
@@ -151,6 +153,8 @@ export const bookDetailSchema = z
     description: nullableString,
     genres: z.array(z.string()),
     tags: z.array(z.string()),
+    genreRefs: z.array(taxonomyRef).nullish(),
+    tagRefs: z.array(taxonomyRef).nullish(),
     linkedBooks: z.array(linkedBookSchema).nullish(),
     linkGroupId: id.nullish(),
     linkIsLead: z.boolean().nullish(),
@@ -599,4 +603,33 @@ export const readingHistoryMarksSchema = z
     journal: z.array(z.object({ id, body: z.string() }).passthrough()),
     journalCount: z.number(),
   })
+  .passthrough();
+
+/** GET /genres | /tags (v3.9+): one entry of the index; `totals` passes through. */
+export const taxonomySummarySchema = z
+  .object({
+    id,
+    name: z.string(),
+    bookCount: z.number(),
+    readCount: z.number(),
+    readingCount: z.number(),
+    libraryCount: z.number(),
+    lastAddedAt: nullableString,
+  })
+  .passthrough();
+export type TaxonomySummary = z.infer<typeof taxonomySummarySchema>;
+const taxonomyName = z
+  .object({ id, name: z.string(), bookCount: z.number() })
+  .passthrough();
+export const taxonomyDetailSchema = z
+  .object({
+    id,
+    kind: z.string(),
+    name: z.string(),
+    bookCount: z.number(),
+    libraries: z.array(taxonomyName),
+  })
+  .passthrough();
+export const taxonomySimilarSchema = z
+  .object({ items: z.array(taxonomyName) })
   .passthrough();

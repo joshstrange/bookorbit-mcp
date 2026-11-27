@@ -123,6 +123,7 @@ test("the retry allowlist is explicit: GETs outside /auth and the listed query P
     ["POST", "/smart-scopes/5/books/query"],
     ["POST", "/genres/4/books/query"],
     ["POST", "/tags/4/books/query"],
+    ["POST", "/tags/4/books/query?libraryId=2"],
     ["POST", "/dashboard/widgets/batch"],
   ];
   const refused: Array<[string, string]> = [

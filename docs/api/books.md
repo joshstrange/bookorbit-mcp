@@ -71,40 +71,41 @@ MCP `get_book` preserves library/author/series/file IDs, series memberships, col
 **Returns:** `application/json` — a single `BookDetailDto` object. Selected fields (the record
 is large; only the commonly used fields are listed):
 
-| Field                                     | Type                                | Description                                                       |
-| ----------------------------------------- | ----------------------------------- | ----------------------------------------------------------------- |
-| `id`                                      | number                              | Book id.                                                          |
-| `libraryId` / `libraryName`               | number / string                     | Owning library.                                                   |
-| `status`                                  | string                              | Processing status (e.g. `"ready"`).                               |
-| `folderPath`                              | string                              | On-disk folder for the book.                                      |
-| `addedAt`                                 | string                              | ISO 8601 timestamp the book was added.                            |
-| `updatedAt`                               | string \| null                      | ISO 8601 timestamp of last update.                                |
-| `title`                                   | string \| null                      | Title.                                                            |
-| `subtitle`                                | string \| null                      | Subtitle.                                                         |
-| `description`                             | string \| null                      | Description / blurb.                                              |
-| `isbn10` / `isbn13`                       | string \| null                      | ISBNs.                                                            |
-| `publisher`                               | string \| null                      | Publisher name.                                                   |
-| `publishedDate`                           | string \| null                      | Publication date string as stored.                                |
-| `publishedYear`                           | number \| null                      | Publication year.                                                 |
-| `language`                                | string \| null                      | BCP-47 / ISO language code.                                       |
-| `pageCount`                               | number \| null                      | Page count.                                                       |
-| `seriesId` / `seriesName` / `seriesIndex` | number/string/string \| null        | Primary series membership.                                        |
-| `seriesMemberships`                       | object[]                            | All series this book belongs to.                                  |
-| `rating`                                  | number \| null                      | The user's own rating.                                            |
-| `personalNote`                            | string \| null                      | The user's private note.                                          |
-| `personalNoteUpdatedAt`                   | string \| null                      | When the note was last edited.                                    |
-| `communityRatings`                        | object[]                            | Ratings sourced from external providers.                          |
-| `coverSource`                             | `"extracted"` \| `"custom"` \| null | Where the cover came from, or null if none.                       |
-| `providerIds`                             | object                              | External provider ids (Google Books, Goodreads, …).               |
-| `authors`                                 | object[]                            | `{ id, name, sortName }` per author.                              |
-| `genres`                                  | string[]                            | Genre names.                                                      |
-| `tags`                                    | string[]                            | Tag names.                                                        |
-| `files`                                   | object[]                            | Attached files — see below.                                       |
-| `readStatus`                              | object \| null                      | Per-user read status (`unread`/`reading`/`finished`, timestamps). |
-| `audioMetadata`                           | object \| null                      | Narrators, duration, chapters — present for audiobooks.           |
-| `comicMetadata`                           | object \| null                      | Comic-specific fields — present for CBZ/CBR/CB7.                  |
-| `collections`                             | object[]                            | `{ id, name }` collections containing this book.                  |
-| `lockedFields`                            | string[]                            | Metadata fields locked against auto-refresh.                      |
+| Field                                     | Type                                | Description                                                                  |
+| ----------------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------- |
+| `id`                                      | number                              | Book id.                                                                     |
+| `libraryId` / `libraryName`               | number / string                     | Owning library.                                                              |
+| `status`                                  | string                              | Processing status (e.g. `"ready"`).                                          |
+| `folderPath`                              | string                              | On-disk folder for the book.                                                 |
+| `addedAt`                                 | string                              | ISO 8601 timestamp the book was added.                                       |
+| `updatedAt`                               | string \| null                      | ISO 8601 timestamp of last update.                                           |
+| `title`                                   | string \| null                      | Title.                                                                       |
+| `subtitle`                                | string \| null                      | Subtitle.                                                                    |
+| `description`                             | string \| null                      | Description / blurb.                                                         |
+| `isbn10` / `isbn13`                       | string \| null                      | ISBNs.                                                                       |
+| `publisher`                               | string \| null                      | Publisher name.                                                              |
+| `publishedDate`                           | string \| null                      | Publication date string as stored.                                           |
+| `publishedYear`                           | number \| null                      | Publication year.                                                            |
+| `language`                                | string \| null                      | BCP-47 / ISO language code.                                                  |
+| `pageCount`                               | number \| null                      | Page count.                                                                  |
+| `seriesId` / `seriesName` / `seriesIndex` | number/string/string \| null        | Primary series membership.                                                   |
+| `seriesMemberships`                       | object[]                            | All series this book belongs to.                                             |
+| `rating`                                  | number \| null                      | The user's own rating.                                                       |
+| `personalNote`                            | string \| null                      | The user's private note.                                                     |
+| `personalNoteUpdatedAt`                   | string \| null                      | When the note was last edited.                                               |
+| `communityRatings`                        | object[]                            | Ratings sourced from external providers.                                     |
+| `coverSource`                             | `"extracted"` \| `"custom"` \| null | Where the cover came from, or null if none.                                  |
+| `providerIds`                             | object                              | External provider ids (Google Books, Goodreads, …).                          |
+| `authors`                                 | object[]                            | `{ id, name, sortName }` per author.                                         |
+| `genres`                                  | string[]                            | Genre names.                                                                 |
+| `tags`                                    | string[]                            | Tag names.                                                                   |
+| `genreRefs`, `tagRefs`                    | `{ id, name }[]`                    | Genre and tag ids in `genres`/`tags` order (v3.9+); see [genres](genres.md). |
+| `files`                                   | object[]                            | Attached files — see below.                                                  |
+| `readStatus`                              | object \| null                      | Per-user read status (`unread`/`reading`/`finished`, timestamps).            |
+| `audioMetadata`                           | object \| null                      | Narrators, duration, chapters — present for audiobooks.                      |
+| `comicMetadata`                           | object \| null                      | Comic-specific fields — present for CBZ/CBR/CB7.                             |
+| `collections`                             | object[]                            | `{ id, name }` collections containing this book.                             |
+| `lockedFields`                            | string[]                            | Metadata fields locked against auto-refresh.                                 |
 
 Each entry of `files` (`BookFileDto`):
 

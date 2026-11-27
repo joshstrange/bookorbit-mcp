@@ -6,6 +6,7 @@ import { registerDiscoveryTools } from "./discovery-tools.js";
 import { registerBookRequestTools } from "./book-request-tools.js";
 import { registerServerInfoTools } from "./server-info-tools.js";
 import { registerReadingStateTools } from "./reading-state-tools.js";
+import { registerBrowseTools } from "./browse-tools.js";
 import {
   EXTERNAL_READ_ANNOTATIONS,
   READ_ONLY_ANNOTATIONS,
@@ -104,7 +105,8 @@ export function registerTools(
         "Get full metadata for one book by bookId, including its files and formats. " +
         "Use to confirm an EPUB is available and to read the description/series info. " +
         "linkedBooks lists other editions or formats of the same work (possibly in other " +
-        "libraries, each with hasEpub), e.g. the EPUB edition of an audiobook.",
+        "libraries, each with hasEpub), e.g. the EPUB edition of an audiobook. genreRefs/tagRefs " +
+        "give the genre and tag ids for get_genre and get_genre_books.",
       inputSchema: {
         bookId: z.number().int().describe("The book's id (from search_books)."),
       },
@@ -138,6 +140,8 @@ export function registerTools(
           description: b.description,
           genres: b.genres,
           tags: b.tags,
+          genreRefs: (b.genreRefs ?? []).map(({ id, name }) => ({ id, name })),
+          tagRefs: (b.tagRefs ?? []).map(({ id, name }) => ({ id, name })),
           editionName: b.editionName ?? null,
           originalPublishedYear: b.originalPublishedYear ?? null,
           linkGroupId: b.linkGroupId ?? null,
@@ -1171,6 +1175,7 @@ export function registerTools(
   );
   registerDiscoveryTools(server, client);
   registerReadingStateTools(server, client);
+  registerBrowseTools(server, client);
   registerBookRequestTools(server, client);
   registerServerInfoTools(server, client);
 }

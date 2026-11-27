@@ -54,6 +54,9 @@ export interface BookDetail {
   description: string | null;
   genres: string[];
   tags: string[];
+  /** Genre/tag ids in `genres`/`tags` order (v3.9+); cards carry names only. */
+  genreRefs?: Array<{ id: number; name: string }> | null;
+  tagRefs?: Array<{ id: number; name: string }> | null;
   files: BookFile[];
   /** Other visible members of this book's linked-edition group; [] when not linked. */
   linkedBooks?: LinkedBookSummary[] | null;

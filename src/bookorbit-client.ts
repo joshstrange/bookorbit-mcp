@@ -53,6 +53,7 @@ import type {
   UserStatKind,
 } from "./types.js";
 import { UNGUARDED_WIDGET_KINDS } from "./types.js";
+import type { TaxonomySummary } from "./api-schemas.js";
 
 /** How similar/related books are looked up (GET /books/{id}/...). */
 export type RelatedKind = "similar" | "same_series" | "same_author";
@@ -134,6 +135,14 @@ export interface ReadingSessionOpts {
   format?: string;
 }
 
+/** Genres and tags are two route families (`/genres`, `/tags`) with identical shapes. */
+export type TaxonomyKind = "genre" | "tag";
+export interface TaxonomyOpts extends PageOpts {
+  q?: string;
+  sort?: "name" | "bookCount" | "readProgress" | "libraryCount" | "lastAddedAt";
+  order?: "asc" | "desc";
+  libraryId?: number;
+}
 /** A calendar year, optionally one of its quarters; neither means all time. */
 export interface ReadingPeriod {
   year?: number;
@@ -644,6 +653,57 @@ export class BookOrbitClient {
       ...query,
       sort,
     });
+  }
+
+  /** A page of genre or tag names with book and read counts (GET /genres | /tags). */
+  async listTaxonomy(
+    kind: TaxonomyKind,
+    opts?: TaxonomyOpts,
+  ): Promise<Paged<TaxonomySummary> & { totals?: unknown }> {
+    return this.getPage<TaxonomySummary>(
+      `/${taxonomySegment(kind)}${pageQuery(opts)}`,
+      schemas.taxonomySummarySchema,
+    );
+  }
+
+  /** One genre or tag with its per-library book counts. */
+  async getTaxonomy(
+    kind: TaxonomyKind,
+    id: number,
+  ): Promise<z.infer<typeof schemas.taxonomyDetailSchema>> {
+    assertRange(id, 1, Number.MAX_SAFE_INTEGER, "id");
+    return this.getJson(`/${taxonomySegment(kind)}/${id}`, schemas.taxonomyDetailSchema);
+  }
+
+  /** Up to 40 similarly named genres or tags (by name similarity, most books first). */
+  async getSimilarTaxonomy(
+    kind: TaxonomyKind,
+    id: number,
+  ): Promise<z.infer<typeof schemas.taxonomySimilarSchema>> {
+    assertRange(id, 1, Number.MAX_SAFE_INTEGER, "id");
+    return this.getJson(
+      `/${taxonomySegment(kind)}/${id}/similar`,
+      schemas.taxonomySimilarSchema,
+    );
+  }
+
+  /**
+   * A page of one genre's or tag's books via the read-only query POST, with the
+   * query_books grammar. An unknown id returns an empty page rather than a 404.
+   */
+  async getTaxonomyBooks(
+    kind: TaxonomyKind,
+    id: number,
+    input: QueryBooksInput,
+    libraryId?: number,
+  ): Promise<Paged<BookListItem>> {
+    assertRange(id, 1, Number.MAX_SAFE_INTEGER, "id");
+    if (libraryId != null)
+      assertRange(libraryId, 1, Number.MAX_SAFE_INTEGER, "libraryId");
+    return this.postBookQuery(
+      `/${taxonomySegment(kind)}/${id}/books/query${optionsQuery({ libraryId })}`,
+      queryBooksInputSchema.parse(input),
+    );
   }
 
   // --- reading state (live, uncached) --------------------------------------
@@ -1222,6 +1282,10 @@ export class BookOrbitClient {
       errorMeta,
     );
   }
+}
+
+function taxonomySegment(kind: TaxonomyKind): "genres" | "tags" {
+  return kind === "genre" ? "genres" : "tags";
 }
 
 function assertRange(value: number, min: number, max: number, name: string): void {

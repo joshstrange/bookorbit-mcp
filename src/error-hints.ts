@@ -41,6 +41,14 @@ const NOT_FOUND_HINTS: Array<[RegExp, string]> = [
   [/^\/series\/\d+/, "Use list_series or search_library to find valid series IDs."],
   [/^\/authors\/\d+/, "Use list_authors or search_library to find valid author IDs."],
   [/^\/libraries\/\d+/, "Use list_libraries to find valid library IDs."],
+  [
+    /^\/genres\/\d+/,
+    "Use list_genres (kind genre) or get_book's genreRefs to find valid genre IDs.",
+  ],
+  [
+    /^\/tags\/\d+/,
+    "Use list_genres (kind tag) or get_book's tagRefs to find valid tag IDs.",
+  ],
   [/^\/reading-history\/\d+/, "Use get_reading_history to find valid attemptId values."],
 ];
 
