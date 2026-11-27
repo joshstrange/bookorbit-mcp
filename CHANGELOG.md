@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Hardening ideas from PR #3 by cheloveq.
+
+- Text cache fingerprint includes each EPUB file's `fileHash` and `contentVersion` (BookOrbit's file `updatedAt`), so a file replaced in place with the same book `updatedAt`, size and name is re-extracted. The parser version is bumped, so existing caches rebuild once.
+
 ## 0.4.0 — 2026-11-27
 
 - Password login cooldown: after BookOrbit rejects the login (401/403/429), the client fails fast for 60 s (or Retry-After) instead of retrying the login on every tool call.

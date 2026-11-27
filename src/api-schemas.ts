@@ -43,6 +43,10 @@ export const bookFileSchema = z
     durationSeconds: nullableNumber.optional(),
     createdAt: z.string().optional(),
     mediaOverlay: z.unknown().optional(),
+    /** Per-file content hash; changes when the file is replaced in place. */
+    fileHash: nullableString.optional(),
+    /** The file row's updatedAt (ISO); BookOrbit's content cache key. */
+    contentVersion: nullableString.optional(),
   })
   .passthrough();
 export const bookDetailFileSchema = bookFileSchema.extend({

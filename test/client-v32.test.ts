@@ -345,6 +345,42 @@ test("book detail rejects missing user-visible identity metadata and author stri
   );
 });
 
+test("book detail files carry the optional fileHash and contentVersion fingerprints", async () => {
+  const file = {
+    ...card.files[0],
+    filename: "synthetic.epub",
+    absolutePath: "/synthetic/synthetic.epub",
+    durationSeconds: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  const book = {
+    ...card,
+    files: [{ ...file, fileHash: "abc123", contentVersion: "2026-01-02T00:00:00.000Z" }],
+    subtitle: null,
+    publisher: null,
+    description: null,
+    publishedYear: null,
+    language: null,
+    seriesName: null,
+    genres: [],
+    tags: [],
+    libraryId: 1,
+    updatedAt: null,
+    authors: [],
+  };
+  const parsed = await client(() => json(book)).getBook(1);
+  assert.equal(parsed.files[0].fileHash, "abc123");
+  assert.equal(parsed.files[0].contentVersion, "2026-01-02T00:00:00.000Z");
+  // Both are optional upstream, and fileHash may be null.
+  await client(() => json({ ...book, files: [{ ...file, fileHash: null }] })).getBook(1);
+  await client(() => json({ ...book, files: [file] })).getBook(1);
+  for (const bad of [{ fileHash: 7 }, { contentVersion: false }])
+    await assert.rejects(
+      client(() => json({ ...book, files: [{ ...file, ...bad }] })).getBook(1),
+      new RegExp(Object.keys(bad)[0]),
+    );
+});
+
 test("consumed progress and current resume fields reject malformed responses", async () => {
   await assert.rejects(
     client(() => json([{ fileId: "bad" }])).getReadingProgress(1),

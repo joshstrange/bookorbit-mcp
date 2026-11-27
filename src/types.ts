@@ -23,6 +23,10 @@ export interface BookFile {
   filename: string | null;
   absolutePath: string | null;
   durationSeconds: number | null;
+  /** Content hash of the file, when BookOrbit has one. */
+  fileHash?: string | null;
+  /** When the file's content last changed (the file row's updatedAt). */
+  contentVersion?: string | null;
 }
 
 /** Full book detail (GET /books/{id}) — only the fields we use are typed. */

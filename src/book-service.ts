@@ -14,6 +14,8 @@ export interface SearchHit {
 }
 
 const SNIPPET_CONTEXT = 140;
+/** Part of the cache identity; bump it whenever the extraction or fingerprint changes. */
+const PARSER_VERSION = "toc-v3";
 const MAX_HITS_PER_SECTION = 5;
 
 /** Orchestrates the client, EPUB structure resolution, extraction, and cache. */
@@ -32,24 +34,12 @@ export class BookService {
     const book = await this.client.getBook(bookId);
     const file = selectEpub(book, fileId);
     const namespace = await this.client.getCacheNamespace();
-    const fingerprint = createHash("sha256")
-      .update(
-        JSON.stringify({
-          updatedAt: book.updatedAt,
-          id: file.id,
-          format: file.format,
-          role: file.role,
-          sizeBytes: file.sizeBytes,
-          filename: file.filename,
-        }),
-      )
-      .digest("hex");
     const identity: CacheIdentity = {
       namespace,
       bookId,
       fileId: file.id,
-      fingerprint,
-      parserVersion: "toc-v2",
+      fingerprint: fileFingerprint(book, file),
+      parserVersion: PARSER_VERSION,
     };
     const key = JSON.stringify(identity);
     const existing = this.inflight.get(key);
@@ -183,6 +173,28 @@ export class BookService {
     await this.cache.write(identity, book);
     return book;
   }
+}
+
+/**
+ * Metadata that changes when the selected file's content may have changed.
+ * `fileHash` and `contentVersion` catch a file replaced in place, which keeps
+ * the book's updatedAt, the file ID and often its size and name.
+ */
+function fileFingerprint(book: BookDetail, file: BookFile): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        updatedAt: book.updatedAt,
+        id: file.id,
+        format: file.format,
+        role: file.role,
+        sizeBytes: file.sizeBytes,
+        filename: file.filename,
+        fileHash: file.fileHash ?? null,
+        contentVersion: file.contentVersion ?? null,
+      }),
+    )
+    .digest("hex");
 }
 
 function countWords(text: string): number {

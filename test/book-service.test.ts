@@ -28,6 +28,8 @@ const epub = (id = 901, role = "PRIMARY") => ({
   filename: `${id}.epub`,
   absolutePath: null,
   durationSeconds: null,
+  fileHash: "synthetic-hash-1" as string | null,
+  contentVersion: "2026-10-01T00:00:00.000Z" as string | null,
 });
 
 async function freshService(t: TestContext, dir?: string) {
@@ -169,7 +171,14 @@ for (const [label, files, selection, error] of [
   });
 }
 
-for (const field of ["updatedAt", "sizeBytes", "filename", "role"] as const) {
+for (const field of [
+  "updatedAt",
+  "sizeBytes",
+  "filename",
+  "role",
+  "fileHash",
+  "contentVersion",
+] as const) {
   test(`rebuilds when ${field} metadata changes`, async (t) => {
     const { service, state, infoFetches } = await freshService(t);
     await service.getParsedBook(327);
@@ -180,6 +189,24 @@ for (const field of ["updatedAt", "sizeBytes", "filename", "role"] as const) {
     assert.equal(infoFetches.length, 2);
   });
 }
+
+test("a file replaced in place (same updatedAt and size, new fileHash) is re-extracted", async (t) => {
+  const { service, state, infoFetches } = await freshService(t);
+  await service.getParsedBook(327);
+  state.files = [{ ...state.files[0], fileHash: "synthetic-hash-2" }];
+  await service.getParsedBook(327);
+  assert.equal(infoFetches.length, 2);
+  await service.getParsedBook(327);
+  assert.equal(infoFetches.length, 2, "the rebuilt cache is reused");
+});
+
+test("files without fileHash or contentVersion still cache", async (t) => {
+  const { service, state, infoFetches } = await freshService(t);
+  state.files = [{ ...epub(), fileHash: null, contentVersion: null }];
+  await service.getParsedBook(327);
+  await service.getParsedBook(327);
+  assert.equal(infoFetches.length, 1);
+});
 
 test("expires cached content after 24 hours", async (t) => {
   const { service, state, infoFetches } = await freshService(t);

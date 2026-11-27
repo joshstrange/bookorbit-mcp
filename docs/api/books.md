@@ -119,6 +119,8 @@ Each entry of `files` (`BookFileDto`):
 | `createdAt`       | string         | ISO 8601 timestamp.                                                 |
 | `filename`        | string \| null | Original filename.                                                  |
 | `durationSeconds` | number \| null | Audio duration, for audiobook files.                                |
+| `fileHash`        | string \| null | Optional content hash of the file.                                  |
+| `contentVersion`  | string         | Optional; the file row's `updatedAt` as ISO 8601.                   |
 
 **Example:**
 
