@@ -29,7 +29,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
+    "start:http": "node dist/http.js",
     "dev": "node --import tsx src/server.ts",
+    "dev:http": "node --import tsx src/http.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",

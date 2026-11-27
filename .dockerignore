@@ -1,0 +1,9 @@
+node_modules
+.env*
+dist
+.git
+.idea
+.worktrees
+.superpowers
+*.log
+.DS_Store

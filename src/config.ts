@@ -32,3 +32,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     cacheDir,
   };
 }
+
+export interface HttpConfig {
+  host: string;
+  port: number;
+}
+
+/** Listener settings for HTTP mode (`MCP_HTTP_HOST`, `MCP_HTTP_PORT`). */
+export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpConfig {
+  const host = env.MCP_HTTP_HOST?.trim() || "0.0.0.0";
+  const rawPort = env.MCP_HTTP_PORT?.trim() || "8000";
+  const port = Number(rawPort);
+  if (!/^\d+$/.test(rawPort) || port < 1 || port > 65535) {
+    throw new Error(
+      `MCP_HTTP_PORT must be an integer from 1 to 65535 (got "${rawPort}").`,
+    );
+  }
+  return { host, port };
+}

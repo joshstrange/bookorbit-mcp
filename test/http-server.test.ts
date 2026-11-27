@@ -1,0 +1,177 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { BookOrbitClient } from "../src/bookorbit-client.js";
+import { BookService } from "../src/book-service.js";
+import { BookCache } from "../src/cache.js";
+import { registerTools } from "../src/tools.js";
+import { buildServer } from "../src/build-server.js";
+import { createMcpHttpHandler } from "../src/http-server.js";
+
+const searchResult = {
+  id: 1,
+  title: "Synthetic Book",
+  seriesName: null,
+  authors: ["Synthetic Author"],
+  libraryId: 1,
+  libraryName: "Synthetic",
+  updatedAt: null,
+  formats: ["epub"],
+};
+
+const credentials = {
+  accessToken: "synthetic-access",
+  refreshToken: "synthetic-refresh",
+  accessTokenExpiresAt: "2099-01-01T00:00:00.000Z",
+  refreshTokenExpiresAt: "2099-02-01T00:00:00.000Z",
+  sessionId: 1,
+  user: { id: 12 },
+};
+
+function json(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/** A fake BookOrbit upstream that counts password logins. */
+function fakeUpstream() {
+  const stats = { logins: 0, searches: 0 };
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/v1/auth/login") {
+      stats.logins++;
+      // Resolve late so concurrent callers overlap on the in-flight login.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return json(credentials);
+    }
+    if (url.pathname === "/api/v1/books/search") {
+      stats.searches++;
+      return json([searchResult]);
+    }
+    throw new Error(`Unexpected upstream request: ${url.pathname}`);
+  }) as typeof fetch;
+  return { stats, fetchImpl };
+}
+
+async function startHttp(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), "bookorbit-http-"));
+  const upstream = fakeUpstream();
+  const client = new BookOrbitClient({
+    baseUrl: "https://synthetic.invalid",
+    username: "synthetic-user",
+    password: "synthetic-password",
+    fetchImpl: upstream.fetchImpl,
+  });
+  const service = new BookService(client, new BookCache(dir));
+  const server = createServer(createMcpHttpHandler(() => buildServer(client, service)));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  return { base, upstream, client, service };
+}
+
+async function connectClient(t: TestContext, base: string): Promise<Client> {
+  const mcp = new Client({ name: "http-test-client", version: "1" });
+  await mcp.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
+  t.after(() => mcp.close());
+  return mcp;
+}
+
+async function stdioToolNames(client: BookOrbitClient, service: BookService) {
+  const server = new McpServer({ name: "reference", version: "0" });
+  registerTools(server, client, service);
+  const mcp = new Client({ name: "reference-client", version: "1" });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  await mcp.connect(clientSide);
+  const { tools } = await mcp.listTools();
+  await mcp.close();
+  await server.close();
+  return tools.map((tool) => tool.name);
+}
+
+test("initialize then tools/list over HTTP lists the same tools as stdio", async (t) => {
+  const { base, client, service } = await startHttp(t);
+  const mcp = await connectClient(t, base);
+  assert.equal(mcp.getServerVersion()?.name, "bookorbit-mcp");
+  const { tools } = await mcp.listTools();
+  const expected = await stdioToolNames(client, service);
+  assert.ok(expected.length > 0);
+  assert.deepEqual(
+    tools.map((tool) => tool.name),
+    expected,
+  );
+});
+
+test("two concurrent tool calls share one BookOrbit login", async (t) => {
+  const { base, upstream } = await startHttp(t);
+  const mcp = await connectClient(t, base);
+  const results = await Promise.all([
+    mcp.callTool({ name: "search_books", arguments: { query: "one" } }),
+    mcp.callTool({ name: "search_books", arguments: { query: "two" } }),
+  ]);
+  for (const result of results) assert.notEqual(result.isError, true);
+  assert.equal(upstream.stats.searches, 2);
+  assert.equal(upstream.stats.logins, 1);
+});
+
+test("GET /mcp is 405", async (t) => {
+  const { base } = await startHttp(t);
+  const res = await fetch(`${base}/mcp`, {
+    headers: { accept: "text/event-stream" },
+  });
+  assert.equal(res.status, 405);
+  const body = await res.json();
+  assert.equal(body.jsonrpc, "2.0");
+  assert.equal(typeof body.error.code, "number");
+  const del = await fetch(`${base}/mcp`, { method: "DELETE" });
+  assert.equal(del.status, 405);
+  assert.equal((await del.json()).jsonrpc, "2.0");
+});
+
+test('GET /health is 200 {"ok":true}', async (t) => {
+  const { base } = await startHttp(t);
+  const res = await fetch(`${base}/health`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type") ?? "", /application\/json/);
+  assert.deepEqual(await res.json(), { ok: true });
+});
+
+test("unknown path is 404", async (t) => {
+  const { base } = await startHttp(t);
+  const res = await fetch(`${base}/nope`);
+  assert.equal(res.status, 404);
+  await res.arrayBuffer();
+});
+
+test("a 5 MiB body is 413", async (t) => {
+  const { base } = await startHttp(t);
+  const res = await fetch(`${base}/mcp`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "x" }).padEnd(
+      5 * 1024 * 1024,
+      " ",
+    ),
+  });
+  assert.equal(res.status, 413);
+  const body = await res.json();
+  assert.equal(body.jsonrpc, "2.0");
+});

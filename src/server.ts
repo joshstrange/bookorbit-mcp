@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { loadConfig } from "./config.js";
 import { BookOrbitClient } from "./bookorbit-client.js";
 import { BookCache } from "./cache.js";
 import { BookService } from "./book-service.js";
-import { registerTools } from "./tools.js";
+import { buildServer } from "./build-server.js";
 
 /** Load a local .env for convenience when running directly (best-effort). */
 function loadDotEnv(): void {
@@ -30,11 +29,7 @@ async function main(): Promise<void> {
   const cache = new BookCache(config.cacheDir);
   const service = new BookService(client, cache);
 
-  const server = new McpServer({
-    name: "bookorbit-mcp",
-    version: "0.3.0",
-  });
-  registerTools(server, client, service);
+  const server = buildServer(client, service);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

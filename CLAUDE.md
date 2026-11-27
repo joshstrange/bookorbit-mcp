@@ -6,6 +6,8 @@ BookOrbit MCP is a local, single-user MCP server for BookOrbit v3.2.0. It expose
 
 Use `package.json` for current commands. Required checks are `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build`; CI runs all five. Offline tests use synthetic fixtures. Keep real library metadata, credentials, and copyrighted book text out of committed fixtures and logs.
 
+HTTP mode (`src/http.ts` → `dist/http.js`, handler in `src/http-server.ts`) serves the same `buildServer()` surface as stdio over stateless Streamable HTTP on `POST /mcp` with one shared client/cache per process; the MCP gateway depends on its port 8000, `/mcp`, `/health`, env names and image name, so don't change them without coordinating.
+
 Live checks are `node --import tsx scripts/smoke.mts` and `node --import tsx scripts/mcp-check.mts`. They read a gitignored `.env`; the protocol check uses the built server. Report skipped live checks separately from offline test results.
 
 ## Architecture and invariants
