@@ -10,6 +10,8 @@ The MCP uses exactly one method. If more than one is configured, the first of th
 2. `BOOKORBIT_TOKEN`
 3. `BOOKORBIT_USERNAME` + `BOOKORBIT_PASSWORD`
 
+An empty or whitespace-only `BOOKORBIT_API_KEY` counts as not set: the server writes `bookorbit-mcp: BOOKORBIT_API_KEY is set but empty; ignoring it.` to stderr and uses the next method.
+
 ## API key
 
 `BOOKORBIT_API_KEY` holds a key created in BookOrbit (Settings → API keys, v3.8+). It is checked at startup against `^bok_[0-9A-Za-z]{49}$` (`bok_`, a 43-character base62 secret and a 6-character checksum); a malformed key stops startup with an error that does not repeat the key. A `bok_` value in `BOOKORBIT_TOKEN` is rejected with a hint to use `BOOKORBIT_API_KEY`.

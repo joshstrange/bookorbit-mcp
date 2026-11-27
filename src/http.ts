@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createServer } from "node:http";
-import { authNotice, loadConfig, loadHttpConfig } from "./config.js";
+import { configNotices, loadConfig, loadHttpConfig } from "./config.js";
 import { BookOrbitClient } from "./bookorbit-client.js";
 import { BookCache } from "./cache.js";
 import { BookService } from "./book-service.js";
@@ -14,8 +14,7 @@ import { createMcpHttpHandler } from "./http-server.js";
  */
 function main(): void {
   const config = loadConfig();
-  const notice = authNotice(config);
-  if (notice) console.error(notice);
+  for (const notice of configNotices(config)) console.error(notice);
   const { host, port } = loadHttpConfig();
 
   const client = new BookOrbitClient(config.client);

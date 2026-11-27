@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { authNotice, loadConfig, loadHttpConfig } from "../src/config.js";
+import { authNotice, configNotices, loadConfig, loadHttpConfig } from "../src/config.js";
 
 test("HTTP mode listens on 0.0.0.0:8000 by default", () => {
   assert.deepEqual(loadHttpConfig({}), { host: "0.0.0.0", port: 8000 });
@@ -120,4 +120,52 @@ test("the startup notice names ignored auth variables but never their values", (
     authNotice(loadConfig({ ...URL_ONLY, BOOKORBIT_API_KEY: FAKE_KEY })),
     undefined,
   );
+});
+
+const PASSWORD_ENV = {
+  ...URL_ONLY,
+  BOOKORBIT_USERNAME: "synthetic-user",
+  BOOKORBIT_PASSWORD: "synthetic-password",
+};
+
+test("an empty or whitespace BOOKORBIT_API_KEY is ignored with a one-line warning", () => {
+  for (const blank of ["", "   ", "\t\n"]) {
+    const config = loadConfig({ ...PASSWORD_ENV, BOOKORBIT_API_KEY: blank });
+    assert.equal(config.authMode, "password");
+    assert.equal(config.client.apiKey, undefined);
+    const notices = configNotices(config);
+    assert.deepEqual(notices, [
+      "bookorbit-mcp: BOOKORBIT_API_KEY is set but empty; ignoring it.",
+    ]);
+    assert.ok(notices.every((line) => !line.includes("\n")));
+    assert.ok(!notices.join().includes("synthetic-password"));
+  }
+  const token = loadConfig({
+    ...URL_ONLY,
+    BOOKORBIT_API_KEY: " ",
+    BOOKORBIT_TOKEN: "synthetic-jwt",
+  });
+  assert.equal(token.authMode, "token");
+  assert.equal(configNotices(token).length, 1);
+});
+
+test("an empty BOOKORBIT_API_KEY alone still asks for credentials", () => {
+  assert.throws(
+    () => loadConfig({ ...URL_ONLY, BOOKORBIT_API_KEY: "" }),
+    /Provide BOOKORBIT_API_KEY.*BOOKORBIT_API_KEY is set but empty\./,
+  );
+});
+
+test("startup notices combine the ignored-variables notice and are empty by default", () => {
+  assert.deepEqual(configNotices(loadConfig(PASSWORD_ENV)), []);
+  assert.deepEqual(
+    configNotices(loadConfig({ ...URL_ONLY, BOOKORBIT_API_KEY: FAKE_KEY })),
+    [],
+  );
+  const config = loadConfig({
+    ...URL_ONLY,
+    BOOKORBIT_API_KEY: FAKE_KEY,
+    BOOKORBIT_PASSWORD: "synthetic-password",
+  });
+  assert.deepEqual(configNotices(config), [authNotice(config)]);
 });

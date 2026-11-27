@@ -10,6 +10,7 @@ Hardening ideas from PR #3 by cheloveq.
 - Input bounds: `libraryIds` on `get_library_statistic` and `get_reading_statistic` take at most 100 IDs; the `search_in_book` query is at most 500 characters; BookQuery filters (`query_books`, `get_smart_scope_books`, `get_genre_books`, `get_library_facets`) take at most 50 entries per group and 200 rules and groups in total, still five groups deep. The MCP SDK stays at 1.29.0, so its `maxToolInputElements` option is not used yet.
 - Response size limits: every BookOrbit response body is counted while it is read (and a larger declared `Content-Length` is refused up front): 16 MiB for JSON and other API responses, 32 MiB for EPUB spine files and `get_book_cover`/`get_author_image` images. A larger response is a clear error and is not retried. The metadata SSE stream stays incremental under its own 2 MiB bound.
 - Redirects are refused (`redirect: "error"`) on every upstream request, including login, refresh and `/health`, so a token or password never follows a `Location` header. The error says "BookOrbit redirected …; set BOOKORBIT_URL to the final https URL" and is not retried as a network failure.
+- A `BOOKORBIT_API_KEY` that is set but empty or whitespace is ignored with a one-line stderr warning (`BOOKORBIT_API_KEY is set but empty; ignoring it.`), falling back to `BOOKORBIT_TOKEN` or the password as before; with no other method the startup error says so.
 
 ## 0.4.0 — 2026-11-27
 

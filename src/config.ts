@@ -11,6 +11,8 @@ export interface AppConfig {
   authMode: AuthMode;
   /** Configured auth variables that lose to a higher-precedence method (names only). */
   ignoredAuthVariables: string[];
+  /** Auth variables that are set but blank, and therefore ignored (names only). */
+  blankAuthVariables: string[];
 }
 
 /** BookOrbit API key shape: `bok_`, a 43-character base62 secret and a 6-character checksum. */
@@ -51,6 +53,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const cacheDir = env.CACHE_DIR?.trim() || join(homedir(), ".cache", "bookorbit-mcp");
   const present = (names: string[]) => names.filter((name) => env[name]?.trim());
   const passwordVars = ["BOOKORBIT_USERNAME", "BOOKORBIT_PASSWORD"];
+  // A blank key usually means a template or secret mount left it empty: warn, then fall back.
+  const blankAuthVariables =
+    env.BOOKORBIT_API_KEY !== undefined && !apiKey ? ["BOOKORBIT_API_KEY"] : [];
 
   if (apiKey) {
     return {
@@ -58,6 +63,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       cacheDir,
       authMode: "api_key",
       ignoredAuthVariables: present(["BOOKORBIT_TOKEN", ...passwordVars]),
+      blankAuthVariables,
     };
   }
   if (token) {
@@ -66,12 +72,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       cacheDir,
       authMode: "token",
       ignoredAuthVariables: present(passwordVars),
+      blankAuthVariables,
     };
   }
   if (!(username && password)) {
     throw new Error(
       "Provide BOOKORBIT_API_KEY, or BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD, " +
-        "or a static BOOKORBIT_TOKEN.",
+        "or a static BOOKORBIT_TOKEN." +
+        (blankAuthVariables.length ? " BOOKORBIT_API_KEY is set but empty." : ""),
     );
   }
   return {
@@ -79,7 +87,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     cacheDir,
     authMode: "password",
     ignoredAuthVariables: [],
+    blankAuthVariables,
   };
+}
+
+/** Every startup notice for stderr, one line each; names only, never values. */
+export function configNotices(config: AppConfig): string[] {
+  const notices = config.blankAuthVariables.map(
+    (name) => `bookorbit-mcp: ${name} is set but empty; ignoring it.`,
+  );
+  const notice = authNotice(config);
+  if (notice) notices.push(notice);
+  return notices;
 }
 
 export interface HttpConfig {

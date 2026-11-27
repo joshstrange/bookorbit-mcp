@@ -156,7 +156,7 @@ Set environment variables, or use a gitignored local `.env` (see `.env.example`)
 | `BOOKORBIT_TOKEN`    | alternative | Static active-session JWT bearer token with a session ID (`sid`); no automatic refresh.            |
 | `CACHE_DIR`          | optional    | Extracted text cache; default `~/.cache/bookorbit-mcp`.                                            |
 
-Configure one method. If several are set, `BOOKORBIT_API_KEY` wins, then `BOOKORBIT_TOKEN`, then username and password; the server names the ignored variables (never their values) on stderr.
+Configure one method. If several are set, `BOOKORBIT_API_KEY` wins, then `BOOKORBIT_TOKEN`, then username and password; the server names the ignored variables (never their values) on stderr. A `BOOKORBIT_API_KEY` that is set but empty or whitespace (for example an unfilled template or secret) is ignored with a one-line stderr warning, and the next configured method is used.
 
 An **API key** avoids storing a password, which suits the container. The key is validated at startup (`bok_` plus 49 letters and digits), sent only as `Authorization: Bearer`, and never refreshed; a 401 means the key is invalid, expired or revoked and must be replaced. A **read** key cannot use `list_currently_reading`, the batch-based `get_dashboard_widget` kinds, `search_requestable_books`, `request_book` or any [write tool](#writes), because those use POST, PATCH or DELETE routes BookOrbit does not mark read-safe. The [write tools](#writes) need a **write** key; the request tools also need the `book_request_access` permission, and `set_rating` needs `library_edit_metadata`. BookOrbit's App Attest routes refuse every key; the MCP does not use them.
 
