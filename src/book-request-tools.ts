@@ -81,7 +81,7 @@ export function registerBookRequestTools(
       title: "List my book requests",
       annotations: READ_ONLY_ANNOTATIONS,
       description:
-        "Follow up on requests: the book requests you made or subscribe to (an existing request request_book joined), newest first by default, with 1-based pagination (default 25, max 100). Filter by view, status, mediaKind or q (title/author). Each request has its requestId, status, statusReason and failureCode (open strings: new values such as edition_mismatch pass through), destination, matchedBookId once imported, and the latest download's status. viewCounts counts your requests per view under the same q/status/mediaKind filters. Requires the book_request_access permission.",
+        "Follow up on requests: the book requests you made or subscribe to (an existing request request_book joined), newest first by default, with 1-based pagination (default 25, max 100). Filter by view, status, mediaKind or q (title/author). Each request has its requestId, status, statusReason and failureCode (open strings, so new values pass through; an import held for review as another edition, edition_mismatch in BookOrbit v3.10, shows as status needs_review), destination, matchedBookId once imported, and the latest download's status. viewCounts counts your requests per view under the same q/status/mediaKind filters. Requires the book_request_access permission.",
       inputSchema: myBookRequestsInputShape,
     },
     async (opts) =>

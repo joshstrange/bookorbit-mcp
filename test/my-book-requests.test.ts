@@ -36,7 +36,7 @@ const item = {
   bookDockFileId: null,
   selfServe: false,
   fulfillerUserId: null,
-  statusReason: "edition_mismatch",
+  statusReason: "Synthetic reason",
   failureCode: null,
   failureMeta: null,
   subscribers: [{ userId: 4, username: "synthetic-friend", name: "Friend" }],
@@ -135,7 +135,7 @@ test("list_my_book_requests returns trimmed requests with per-view counts", asyn
   const request = data.requests[0];
   assert.equal(request.requestId, 55);
   assert.equal(request.status, "needs_review");
-  assert.equal(request.statusReason, "edition_mismatch");
+  assert.equal(request.statusReason, "Synthetic reason");
   assert.equal(request.seriesIndex, 2);
   assert.equal(request.subscriberCount, 1);
   assert.deepEqual(request.download, {
