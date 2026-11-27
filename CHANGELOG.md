@@ -18,6 +18,7 @@
 - Your book requests: `list_my_book_requests` (`GET /book-requests`, one-based pages with BookOrbit's `limit`, view/status/media/q filters and sorting, plus per-view counts from `/book-requests/view-counts`) and `get_book_request`. Statuses and reasons are validated as open strings; `requesterUserId` is never sent; the admin-only summary counts are not exposed. 51 tools.
 - `request_book` accepts an optional `targetBookId` to file the EPUB into an existing book that has no ebook-kind file (for example audiobook-only), and returns `targetBookId` (null when BookOrbit dropped the target). `SUBMIT_TARGET_BOOK_HAS_MEDIUM` and `SUBMIT_TARGET_BOOK_NOT_FOUND` get hints. The write is still never retried.
 - Metadata cache (BookOrbit v3.4+): `fresh` on `search_requestable_books` and `search_author_metadata` sends `cache=refresh`; results report `cache` (`fetchedAt`, `stale`) when the cache answered, plus `cacheHits`. `search_requestable_books` also takes `resultsPerProvider` (1–20, BookOrbit default 5).
+- Added the read-only `get_library_facets` (BookOrbit v3.5+): `POST /libraries/{id}/books/facets` with an optional `query_books` `q`/`filter`, returning the matching `total`, `libraryTotal` and per-format book counts. The facets POST joins the retry allowlist. 52 tools.
 
 ## 0.3.0 — 2026-10-02
 

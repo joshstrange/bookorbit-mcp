@@ -633,3 +633,12 @@ export const taxonomyDetailSchema = z
 export const taxonomySimilarSchema = z
   .object({ items: z.array(taxonomyName) })
   .passthrough();
+
+/** POST /libraries/{id}/books/facets (v3.5+): counts are books, never collapsed cards. */
+export const libraryFacetsSchema = z
+  .object({
+    total: z.number().nonnegative(),
+    libraryTotal: z.number().nonnegative(),
+    formats: z.array(z.object({ format: z.string(), count: z.number() }).passthrough()),
+  })
+  .passthrough();

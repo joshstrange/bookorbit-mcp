@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { BookOrbitClient } from "./bookorbit-client.js";
-import { queryBooksInputShape } from "./query-schema.js";
+import { libraryFacetsInputShape, queryBooksInputShape } from "./query-schema.js";
 import { positiveId } from "./tool-inputs.js";
 import { READ_ONLY_ANNOTATIONS, guard, ok, shapeBookListItem } from "./tool-utils.js";
 
@@ -15,7 +15,7 @@ const libraryId = positiveId
   .optional()
   .describe("Narrow to one library (from list_libraries).");
 
-/** Genre/tag browse (BookOrbit v3.9+). */
+/** Genre/tag browse (BookOrbit v3.9+) and library facets (v3.5+). */
 export function registerBrowseTools(server: McpServer, client: BookOrbitClient): void {
   server.registerTool(
     "list_genres",
@@ -115,5 +115,23 @@ export function registerBrowseTools(server: McpServer, client: BookOrbitClient):
           books: res.items.map(shapeBookListItem),
         });
       }),
+  );
+
+  server.registerTool(
+    "get_library_facets",
+    {
+      title: "Get library format counts",
+      annotations: READ_ONLY_ANNOTATIONS,
+      description:
+        "Format counts for one library (libraryId from list_libraries), optionally under a query_books q and filter: total books matching, libraryTotal (every visible book in the library), and formats with per-format book counts (largest first, only counts above 0; epub:plain and epub:readalong split EPUBs). Counts are books, not cards; a book counts under every format it holds, and root-level format rules narrow total but not the format counts. Use query_books for the books themselves.",
+      inputSchema: {
+        libraryId: positiveId.describe("Library id from list_libraries."),
+        ...libraryFacetsInputShape,
+      },
+    },
+    async ({ libraryId, ...query }) =>
+      guard(async () =>
+        ok({ libraryId, ...(await client.getLibraryFacets(libraryId, query)) }),
+      ),
   );
 }

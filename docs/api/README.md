@@ -10,7 +10,7 @@ The live `GET /api/docs-json` identified v3.2.0 and **655 paths** during the aud
 
 Library endpoints use `<BOOKORBIT_URL>/api/v1/...`. Configure the instance base URL, without `/api/v1`; the client strips a trailing slash. Bearer authentication is required unless a page explicitly says otherwise. See [authentication.md](authentication.md) for API keys, native login, rotating refresh tokens, and static-session requirements.
 
-**Retries.** `isRetryableRequest` in `src/bookorbit-client.ts` is an explicit allowlist: `GET` routes outside `/auth/*`, and the read-only query POSTs `/books/query`, `/smart-scopes/{id}/books/query`, `/genres/{id}/books/query`, `/tags/{id}/books/query` (with or without `?libraryId=`) and `/dashboard/widgets/batch`. Those are retried once, after 300 ms, on 502, 503, 504 or a network error; a timeout is retried only for a `GET`. Auth routes, `POST /book-requests/availability`, `POST /book-requests` and any write are never retried, so an uncertain write is never repeated.
+**Retries.** `isRetryableRequest` in `src/bookorbit-client.ts` is an explicit allowlist: `GET` routes outside `/auth/*`, and the read-only query POSTs `/books/query`, `/smart-scopes/{id}/books/query`, `/genres/{id}/books/query`, `/tags/{id}/books/query` (with or without `?libraryId=`), `/libraries/{id}/books/facets` and `/dashboard/widgets/batch`. Those are retried once, after 300 ms, on 502, 503, 504 or a network error; a timeout is retried only for a `GET`. Auth routes, `POST /book-requests/availability`, `POST /book-requests` and any write are never retried, so an uncertain write is never repeated.
 
 MCP pages are **one-based**. Upstream browse and `/books/query` pages are **zero-based**. Upstream annotations, book sessions, and reading attempts are **one-based**. Bookmarks return an upstream array; the MCP slices it locally. Pages below describe HTTP conventions and explicitly identify MCP shaping where they differ.
 
@@ -18,28 +18,29 @@ All examples are synthetic placeholders. Nullable fields stay nullable, series i
 
 ## Audited contracts and additions
 
-| Reference                               | Contracts                                                                     |
-| --------------------------------------- | ----------------------------------------------------------------------------- |
-| [Authentication](authentication.md)     | API keys, native password login, body refresh, active-session static JWTs     |
-| [Global search](search.md)              | `/search` groups, matched fields, limits                                      |
-| [Structured query](query.md)            | Read-only `/books/query`, nested filters, sorting, zero-based wire pagination |
-| [Custom metadata](custom-metadata.md)   | Active fields for `custom:<id>` rules/sorts                                   |
-| [Books](books.md)                       | Search/detail, per-book annotations/bookmarks/sessions and progress           |
-| [EPUB reader](epub.md)                  | File selection, nullable TOC, structure/files and MCP cache behavior          |
-| [Annotations](annotations.md)           | Hub filters, bounded book facets, overview, per-book pagination and locators  |
-| [Series](series.md)                     | Browse, string indices, next candidate and exact file format                  |
-| [Genres and tags](genres.md)            | `/genres` and `/tags` index, detail, similar names, book query POST (v3.9+)   |
-| [Reading attempts](reading-attempts.md) | Server-paginated attempt history and outcomes                                 |
-| [Reading history](reading-history.md)   | Finished reads (offset/limit), summary, per-read marks (v3.6+)                |
-| [Reading activity](reading-activity.md) | Unavailable since v3.7 (App Attest); no MCP tool                              |
-| [Dashboard](dashboard.md)               | Widget batch, App Attest routing, resume IDs, shelf envelope                  |
-| [Server info](server-info.md)           | `/health`, `/app-info` version and features, `/auth/me` identity              |
+| Reference                                                       | Contracts                                                                     |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| [Authentication](authentication.md)                             | API keys, native password login, body refresh, active-session static JWTs     |
+| [Global search](search.md)                                      | `/search` groups, matched fields, limits                                      |
+| [Structured query](query.md)                                    | Read-only `/books/query`, nested filters, sorting, zero-based wire pagination |
+| [Custom metadata](custom-metadata.md)                           | Active fields for `custom:<id>` rules/sorts                                   |
+| [Books](books.md)                                               | Search/detail, per-book annotations/bookmarks/sessions and progress           |
+| [EPUB reader](epub.md)                                          | File selection, nullable TOC, structure/files and MCP cache behavior          |
+| [Annotations](annotations.md)                                   | Hub filters, bounded book facets, overview, per-book pagination and locators  |
+| [Series](series.md)                                             | Browse, string indices, next candidate and exact file format                  |
+| [Genres and tags](genres.md)                                    | `/genres` and `/tags` index, detail, similar names, book query POST (v3.9+)   |
+| [Library facets](libraries.md#post-apiv1librariesidbooksfacets) | Read-only per-library format counts under a query filter (v3.5+)              |
+| [Reading attempts](reading-attempts.md)                         | Server-paginated attempt history and outcomes                                 |
+| [Reading history](reading-history.md)                           | Finished reads (offset/limit), summary, per-read marks (v3.6+)                |
+| [Reading activity](reading-activity.md)                         | Unavailable since v3.7 (App Attest); no MCP tool                              |
+| [Dashboard](dashboard.md)                                       | Widget batch, App Attest routing, resume IDs, shelf envelope                  |
+| [Server info](server-info.md)                                   | `/health`, `/app-info` version and features, `/auth/me` identity              |
 
 ## Additional reference pages
 
 [Authors](authors.md), [collections](collections.md), [libraries](libraries.md), [metadata facets](metadata.md), [library statistics](statistics.md), [user statistics](user-statistics.md), [reader preferences](reader.md), [comic reader](cbz.md), and [OPDS](opds.md) retain useful endpoint descriptions. Only selected claims were rechecked in this v3.2.0 audit; detailed legacy examples on these pages are illustrative, not a complete verified response schema. Follow their pinned source links where present and verify any new consumed field against the target release before implementing it.
 
-The [project README](../../README.md) lists the **51 MCP tools**. HTTP routes documented here do not imply additional MCP functionality. EPUB text, local single-user operation, and library inspection plus beta ebook requests define this release's scope. Conversion, local non-EPUB parsing, new audiobook/PDF/comic content tools, administrative request workflows, podcasts (disabled upstream in v3.2), exports, RAG, administrative writes, and integration mutations are excluded.
+The [project README](../../README.md) lists the **52 MCP tools**. HTTP routes documented here do not imply additional MCP functionality. EPUB text, local single-user operation, and library inspection plus beta ebook requests define this release's scope. Conversion, local non-EPUB parsing, new audiobook/PDF/comic content tools, administrative request workflows, podcasts (disabled upstream in v3.2), exports, RAG, administrative writes, and integration mutations are excluded.
 
 ## Source discipline
 

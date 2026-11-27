@@ -125,6 +125,7 @@ test("the retry allowlist is explicit: GETs outside /auth and the listed query P
     ["POST", "/tags/4/books/query"],
     ["POST", "/tags/4/books/query?libraryId=2"],
     ["POST", "/dashboard/widgets/batch"],
+    ["POST", "/libraries/3/books/facets"],
   ];
   const refused: Array<[string, string]> = [
     ["GET", "/auth/me"],
@@ -139,6 +140,8 @@ test("the retry allowlist is explicit: GETs outside /auth and the listed query P
     ["DELETE", "/collections/3"],
     ["POST", "/books/query/extra"],
     ["POST", "/smart-scopes/x/books/query"],
+    ["POST", "/libraries/3/books"],
+    ["POST", "/libraries/3/books/jump-buckets"],
   ];
   for (const [method, path] of allowed)
     assert.equal(isRetryableRequest(method, path), true, `${method} ${path}`);

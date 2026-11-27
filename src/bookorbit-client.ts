@@ -21,8 +21,10 @@ import {
 import { z } from "zod";
 import * as schemas from "./api-schemas.js";
 import {
+  libraryFacetsInputSchema,
   queryBooksInputSchema,
   smartScopeBooksInputSchema,
+  type LibraryFacetsInput,
   type QueryBooksInput,
   type SmartScopeBooksInput,
 } from "./query-schema.js";
@@ -193,6 +195,7 @@ const RETRYABLE_QUERY_POSTS: readonly RegExp[] = [
   /^\/smart-scopes\/\d+\/books\/query$/,
   /^\/(?:genres|tags)\/\d+\/books\/query$/,
   /^\/dashboard\/widgets\/batch$/,
+  /^\/libraries\/\d+\/books\/facets$/,
 ];
 
 /** Whether a request may be retried once: GETs outside `/auth`, and the listed query POSTs. */
@@ -1034,6 +1037,26 @@ export class BookOrbitClient {
   /** Book/size/format stats for one library. */
   async getLibraryStats(libraryId: number): Promise<LibraryStats> {
     return this.getJson<LibraryStats>(`/libraries/${libraryId}/stats`);
+  }
+
+  /**
+   * Book and per-format counts for one library under an optional q/filter
+   * (read-only POST /libraries/{id}/books/facets). Per-format counts ignore
+   * root-level format rules; a book counts under every format it holds.
+   */
+  async getLibraryFacets(
+    libraryId: number,
+    input: LibraryFacetsInput = {},
+  ): Promise<z.infer<typeof schemas.libraryFacetsSchema>> {
+    assertRange(libraryId, 1, Number.MAX_SAFE_INTEGER, "libraryId");
+    const body = libraryFacetsInputSchema.parse(input);
+    const path = `/libraries/${libraryId}/books/facets`;
+    const res = await this.authFetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return this.validate(await res.json(), schemas.libraryFacetsSchema, path);
   }
 
   // --- server info (live, uncached) ---------------------------------------

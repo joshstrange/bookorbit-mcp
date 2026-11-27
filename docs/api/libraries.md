@@ -60,6 +60,35 @@ appended.
 `GET /libraries` (config fields + normalized `organizationMode` + `folders`). `404` if the
 library doesn't exist.
 
+### `POST /api/v1/libraries/{id}/books/facets`
+
+MCP tool: `get_library_facets(libraryId, q?, filter?)`. Verified against the v3.10.0 [library controller](https://github.com/bookorbit/bookorbit/blob/v3.10.0/server/src/modules/library/library.controller.ts) and `facetsForLibrary` in the [book service](https://github.com/bookorbit/bookorbit/blob/v3.10.0/server/src/modules/book/book.service.ts) (feature since v3.5).
+
+**Auth:** Bearer JWT or API key; `@KeyReadSafe()`, so read keys may call it. `viewer` access to the library is required: 403 `No library access` or `Insufficient library access level`, 400 `Missing or invalid libraryId`.
+**Body:** a `BookQuery` ([query](query.md)). Only `q` and `filter` affect the result; sort, pagination, collapse and `randomSeed` are validated and ignored, so the MCP sends just `{ q?, filter? }`, validated with the `query_books` filter grammar. HTTP status 201.
+**Returns:** `LibraryBookFacets`:
+
+| Field          | Type                  | Description                                                                                                                                                            |
+| -------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `total`        | number                | Books in this library matching `q` and `filter`.                                                                                                                       |
+| `libraryTotal` | number                | Every visible book in the library (equals `total` without `q` or `filter`).                                                                                            |
+| `formats`      | `{ format, count }[]` | Book counts per format, computed **without root-level `format` rules**; a book counts under every format it holds. Only counts above 0, largest first, then by format. |
+
+`format` is one of the 17 file formats or `epub:readalong` / `epub:plain`, so the list is bounded. Counts are books, never collapsed cards. The route is read-only and on the [retry allowlist](README.md#base-url-authentication-and-paging). The MCP returns `{ libraryId, total, libraryTotal, formats }`.
+
+```json
+{
+  "libraryId": 3,
+  "total": 42,
+  "libraryTotal": 300,
+  "formats": [
+    { "format": "epub", "count": 40 },
+    { "format": "epub:plain", "count": 38 },
+    { "format": "pdf", "count": 3 }
+  ]
+}
+```
+
 ### `GET /api/v1/libraries/{id}/stats`
 
 **Purpose:** Per-library totals — book count, total size, and a per-format breakdown. Counts

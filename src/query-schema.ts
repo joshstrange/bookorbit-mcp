@@ -447,3 +447,15 @@ export const smartScopeBooksInputSchema = z
   .strict()
   .superRefine(offsetWithinLimit);
 export type SmartScopeBooksInput = z.input<typeof smartScopeBooksInputSchema>;
+
+/** POST /libraries/{id}/books/facets: only `q` and `filter` affect the counts. */
+export const libraryFacetsInputShape = {
+  q: queryBooksInputShape.q,
+  filter: filterSchema
+    .optional()
+    .describe(
+      "Optional query_books filter. Root-level format rules narrow total but not the per-format counts.",
+    ),
+};
+export const libraryFacetsInputSchema = z.object(libraryFacetsInputShape).strict();
+export type LibraryFacetsInput = z.input<typeof libraryFacetsInputSchema>;
