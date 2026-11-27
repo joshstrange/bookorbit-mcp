@@ -7,6 +7,7 @@ Hardening ideas from PR #3 by cheloveq.
 - Text cache fingerprint includes each EPUB file's `fileHash` and `contentVersion` (BookOrbit's file `updatedAt`), so a file replaced in place with the same book `updatedAt`, size and name is re-extracted. The parser version is bumped, so existing caches rebuild once.
 - After a text cache build, the book detail is read again and its fingerprint recomputed before publishing. A book that changed (or became inaccessible) while its text was extracted is discarded with "the book changed while its text was being extracted; try again", so mixed content is never cached.
 - EPUB build bounds: a text build is refused with a tool error naming the limit when the EPUB has more than 2,000 sections or 1,000 distinct spine files (checked before any XHTML is fetched), more than 64 MiB of XHTML, or more than 32 million characters of extracted text. Nothing is cached. When one spine fetch fails, no further fetches are scheduled.
+- Input bounds: `libraryIds` on `get_library_statistic` and `get_reading_statistic` take at most 100 IDs; the `search_in_book` query is at most 500 characters; BookQuery filters (`query_books`, `get_smart_scope_books`, `get_genre_books`, `get_library_facets`) take at most 50 entries per group and 200 rules and groups in total, still five groups deep. The MCP SDK stays at 1.29.0, so its `maxToolInputElements` option is not used yet.
 
 ## 0.4.0 — 2026-11-27
 

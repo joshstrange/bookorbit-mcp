@@ -32,10 +32,10 @@ Tool errors keep BookOrbit's status, path and message. Known failures add a one-
 | `get_book(bookId)`                                                                             | Metadata plus library, author, series, and file IDs, memberships, read status, rating, custom metadata, genre/tag IDs (`genreRefs`/`tagRefs`), provider IDs/links, and linked editions (other formats or editions of the same work). |
 | `list_chapters(bookId, fileId?)`                                                               | Chapter labels and sizes; builds the text cache on first use.                                                                                                                                                                        |
 | `get_chapter(bookId, chapter, offset?, maxChars?, fileId?)`                                    | One EPUB section as paginated plain text.                                                                                                                                                                                            |
-| `search_in_book(bookId, query, maxResults?, caseSensitive?, fileId?)`                          | Keyword search within one EPUB, returning snippets and locations.                                                                                                                                                                    |
+| `search_in_book(bookId, query, maxResults?, caseSensitive?, fileId?)`                          | Keyword search within one EPUB (query up to 500 characters), returning snippets and locations.                                                                                                                                       |
 | `list_custom_metadata_fields()`                                                                | Active field IDs, labels, types, and library enablement for `custom:<id>` query rules and sorts.                                                                                                                                     |
 
-[Query examples and wire contract](docs/api/query.md) explain filters, sorts, and pagination.
+[Query examples and wire contract](docs/api/query.md) explain filters, sorts, and pagination. Filters nest at most five groups deep, with at most 50 entries per group and 200 rules and groups in total.
 
 ### Discovery and browse
 
@@ -68,7 +68,7 @@ Tool errors keep BookOrbit's status, path and message. Known failures add a one-
 | `get_reading_history_summary(year?, quarter?)`                                               | Totals, records, outcomes, formats, sources and goal for a year, quarter or all time.                                  |
 | `get_reading_history_marks(attemptId)`                                                       | A read's highlight and journal preview (at most 3 and 2) with total counts.                                            |
 | `get_library_stats()` / `get_reading_stats()`                                                | Library and personal reading totals.                                                                                   |
-| `get_library_statistic(kind, libraryIds?)`                                                   | A library distribution, timeline, top-N chart, or metadata gauge.                                                      |
+| `get_library_statistic(kind, libraryIds?)`                                                   | A library distribution, timeline, top-N chart, or metadata gauge; up to 100 `libraryIds`.                              |
 | `get_reading_statistic(kind, days?, …)`                                                      | Personal reading charts with per-kind options.                                                                         |
 | `get_dashboard_widget(kind)`                                                                 | Headline widgets such as streak, goal and projection. Use `list_annotations` for highlights.                           |
 

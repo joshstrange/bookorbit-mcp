@@ -48,6 +48,11 @@ const MAX_ALLOWED_CHARS = 50_000;
 const DEFAULT_BROWSE_PAGE_SIZE = 25;
 const MAX_BROWSE_PAGE_SIZE = 100;
 
+/** Input bounds well above real use: a server rarely has more than a few libraries. */
+const MAX_LIBRARY_IDS = 100;
+/** A search phrase, not a passage; longer queries would only slow the scan. */
+const MAX_SEARCH_QUERY_CHARS = 500;
+
 export function registerTools(
   server: McpServer,
   client: BookOrbitClient,
@@ -304,7 +309,10 @@ export function registerTools(
         query: z
           .string()
           .min(1)
-          .describe("Word or phrase to find (case-insensitive by default)."),
+          .max(MAX_SEARCH_QUERY_CHARS)
+          .describe(
+            `Word or phrase to find (case-insensitive by default), at most ${MAX_SEARCH_QUERY_CHARS} characters.`,
+          ),
         maxResults: z
           .number()
           .int()
@@ -869,6 +877,7 @@ export function registerTools(
         kind: z.enum(LIBRARY_STAT_KINDS).describe("Which library statistic to fetch."),
         libraryIds: z
           .array(z.number().int())
+          .max(MAX_LIBRARY_IDS)
           .optional()
           .describe(
             "Restrict the aggregation to these library ids (default: all visible).",
@@ -917,6 +926,7 @@ export function registerTools(
         kind: z.enum(USER_STAT_KINDS).describe("Which reading statistic to fetch."),
         libraryIds: z
           .array(z.number().int())
+          .max(MAX_LIBRARY_IDS)
           .optional()
           .describe("Restrict to these library ids (default: all visible)."),
         days: z

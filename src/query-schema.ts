@@ -353,18 +353,40 @@ const ruleSchema = z
     }
   });
 
+/**
+ * Filter bounds. Depth five matches BookOrbit's own limit. BookOrbit does not
+ * cap rule counts; hand-built and smart-scope filters use a handful of rules,
+ * so 50 per group and 200 rules and groups in total leave ample room while
+ * keeping one tool call's validation and upstream query small.
+ */
+const MAX_FILTER_DEPTH = 5;
+const MAX_GROUP_RULES = 50;
+const MAX_FILTER_NODES = 200;
+
 function groupSchema(depth: number): z.ZodType<GroupRule> {
   const child = depth === 1 ? ruleSchema : z.union([ruleSchema, groupSchema(depth - 1)]);
   return z
     .object({
       type: z.literal("group"),
       join: z.enum(["AND", "OR"]),
-      rules: z.array(child).min(1),
+      rules: z.array(child).min(1).max(MAX_GROUP_RULES),
     })
     .strict() as z.ZodType<GroupRule>;
 }
 
-const filterSchema = groupSchema(5);
+/** Every rule and group in a filter, including the root group. */
+function countFilterNodes(node: QueryRule | GroupRule): number {
+  if (node.type !== "group") return 1;
+  return 1 + node.rules.reduce((sum, child) => sum + countFilterNodes(child), 0);
+}
+
+const filterSchema = groupSchema(MAX_FILTER_DEPTH).superRefine((filter, ctx) => {
+  if (countFilterNodes(filter) > MAX_FILTER_NODES)
+    ctx.addIssue({
+      code: "custom",
+      message: `A filter may hold at most ${MAX_FILTER_NODES} rules and groups in total`,
+    });
+});
 const sortSchema = z
   .array(
     z
@@ -400,7 +422,7 @@ export const queryBooksInputShape = {
   filter: filterSchema
     .optional()
     .describe(
-      "Nested AND/OR groups containing field/operator/value rules; maximum depth five. Custom fields use custom:<fieldId>.",
+      "Nested AND/OR groups containing field/operator/value rules; maximum depth five, at most 50 rules per group and 200 rules and groups in total. Custom fields use custom:<fieldId>.",
     ),
   sort: sortSchema.default([{ field: "addedAt", dir: "desc" }]),
   page: pageSchema,
