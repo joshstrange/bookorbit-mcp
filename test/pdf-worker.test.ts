@@ -125,3 +125,72 @@ test("timers keep running while a large PDF is extracted", async () => {
     `the event loop stalled for ${maxGap.toFixed(0)} ms of ${elapsed.toFixed(0)} ms`,
   );
 });
+
+const replyWorker = new URL("./fixtures/reply-pdf-worker.mjs", import.meta.url);
+/** The reply the fixture worker posts back, carried as the "PDF" bytes. */
+const replyBytes = (reply: unknown) => new TextEncoder().encode(JSON.stringify(reply));
+
+test(
+  "a malformed worker reply is a clean error, never an unhandled rejection",
+  { timeout: 10_000 },
+  async (t) => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    t.after(() => process.off("unhandledRejection", onUnhandled));
+    for (const reply of [
+      null,
+      "garbage",
+      42,
+      [],
+      {},
+      { ok: true },
+      { ok: true, result: null },
+      { ok: true, result: { pageCount: 1, texts: "not an array" } },
+      { ok: false },
+      { ok: false, kind: "limit" },
+      { ok: false, kind: "mystery", message: "x" },
+    ]) {
+      await assert.rejects(
+        extractPdfTextInWorker(replyBytes(reply), LIMITS, {
+          timeoutMs: 5_000,
+          workerUrl: replyWorker,
+        }),
+        (error: unknown) =>
+          error instanceof Error &&
+          !(error instanceof PdfTimeoutError) &&
+          /^PDF text extraction failed: the worker sent a malformed reply$/.test(
+            error.message,
+          ),
+        `reply ${JSON.stringify(reply)}`,
+      );
+    }
+    await new Promise((done) => setImmediate(done));
+    assert.deepEqual(unhandled, []);
+  },
+);
+
+test("a well-formed reply from a stand-in worker is passed through", async () => {
+  const result = {
+    pageCount: 1,
+    emptyPages: [],
+    sections: [],
+    texts: [],
+    totalChars: 0,
+  };
+  assert.deepEqual(
+    await extractPdfTextInWorker(replyBytes({ ok: true, result }), LIMITS, {
+      timeoutMs: 5_000,
+      workerUrl: replyWorker,
+    }),
+    result,
+  );
+  await assert.rejects(
+    extractPdfTextInWorker(
+      replyBytes({ ok: false, kind: "read", message: "bad xref" }),
+      LIMITS,
+      { timeoutMs: 5_000, workerUrl: replyWorker },
+    ),
+    (error: unknown) => error instanceof PdfReadError && error.message === "bad xref",
+  );
+});

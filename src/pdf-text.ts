@@ -259,6 +259,34 @@ export type PdfWorkerReply =
   | { ok: true; result: PdfText }
   | { ok: false; kind: "limit" | "read" | "other"; message: string };
 
+const REPLY_KINDS: ReadonlySet<unknown> = new Set(["limit", "read", "other"]);
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The reply as a structurally valid `PdfWorkerReply`, or null. The worker is
+ * our own code, but a bug in it must fail the call, not hang it.
+ */
+function parseReply(reply: unknown): PdfWorkerReply | null {
+  if (!isObject(reply)) return null;
+  if (reply.ok === true) {
+    const result = reply.result;
+    return isObject(result) &&
+      typeof result.pageCount === "number" &&
+      typeof result.totalChars === "number" &&
+      Array.isArray(result.emptyPages) &&
+      Array.isArray(result.sections) &&
+      Array.isArray(result.texts)
+      ? (reply as PdfWorkerReply)
+      : null;
+  }
+  if (reply.ok === false)
+    return REPLY_KINDS.has(reply.kind) && typeof reply.message === "string"
+      ? (reply as PdfWorkerReply)
+      : null;
+  return null;
+}
+
 /** The compiled worker beside this module, or its TypeScript source under tsx (tests, `npm run dev`). */
 const PDF_WORKER_URL = new URL(
   import.meta.url.endsWith(".ts") ? "./pdf-worker.ts" : "./pdf-worker.js",
@@ -312,16 +340,26 @@ export function extractPdfTextInWorker(
         .catch(() => undefined)
         .finally(() => {
           clearTimeout(grace);
-          outcome();
+          // A throw here would be an unhandled rejection and leave the caller pending.
+          try {
+            outcome();
+          } catch (error) {
+            reject(error);
+          }
         });
     };
     const deadline = setTimeout(
       () => settle(() => reject(new PdfTimeoutError(options.timeoutMs))),
       options.timeoutMs,
     );
-    worker.on("message", (reply: PdfWorkerReply) =>
+    worker.on("message", (message: unknown) =>
       settle(() => {
-        if (reply.ok) resolve(reply.result);
+        const reply = parseReply(message);
+        if (!reply)
+          reject(
+            new Error("PDF text extraction failed: the worker sent a malformed reply"),
+          );
+        else if (reply.ok) resolve(reply.result);
         else if (reply.kind === "limit") reject(new PdfLimitError(reply.message));
         else if (reply.kind === "read") reject(new PdfReadError(reply.message));
         else reject(new Error(`PDF text extraction failed: ${reply.message}`));
