@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { isRetryableRequest } from "../src/bookorbit-client.js";
 import { BookService } from "../src/book-service.js";
 import { BookCache } from "../src/cache.js";
+import { AnnotationNotes } from "../src/annotation-notes.js";
 import { DEFAULT_AI_ANNOTATION_COLOR } from "../src/config.js";
 import { json, recordingClient, tools } from "./helpers.js";
 
@@ -91,7 +92,10 @@ const FILES: Record<string, string> = {
 
 type Reply = Response | "network";
 /** A fake BookOrbit with one EPUB book (7) and one PDF-only book (8). */
-function upstream(writes: (method: string, path: string, body: unknown) => Reply) {
+function upstream(
+  writes: (method: string, path: string, body: unknown) => Reply,
+  marked: () => object[] = () => [saved()],
+) {
   return (path: string, init: RequestInit): Response => {
     const method = init.method ?? "GET";
     const route = path.split("?")[0];
@@ -113,7 +117,7 @@ function upstream(writes: (method: string, path: string, body: unknown) => Reply
       return new Response(FILES[file], {
         headers: { "content-type": "application/xhtml+xml" },
       });
-    if (route === "/books/7/annotations") return json(annotationPage([saved()]));
+    if (route === "/books/7/annotations") return json(annotationPage(marked()));
     throw new Error(`Unexpected request: ${method} ${path}`);
   };
 }
@@ -165,15 +169,20 @@ async function harness(
   t: TestContext,
   writes: (method: string, path: string, body: unknown) => Reply = (_m, _p, body) =>
     json(saved(body as object), 201),
-  options: { annotationColor?: string } = {},
+  options: {
+    annotationColor?: string;
+    /** The book's marker-colored annotations, as delete_annotation's lookup lists them. */
+    marked?: () => object[];
+    annotationNotes?: AnnotationNotes;
+  } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), "bookorbit-annotation-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const { client, requests } = recordingClient(upstream(writes));
+  const { client, requests } = recordingClient(upstream(writes, options.marked));
   const service = new BookService(client, new BookCache(dir));
   const { call, configs } = tools(client, service, options);
   const writesSent = () => requests.filter((r) => r.method !== "GET");
-  return { call, configs, requests, writesSent };
+  return { call, configs, requests, writesSent, dir };
 }
 
 const QUOTE = { bookId: 7, chapter: 1, quote: "rang twice, loudly, over" };
@@ -377,6 +386,126 @@ test("delete_annotation refuses a matching id whose color is not the marker", as
   });
   assert.equal(out.result.isError, true);
   assert.match(out.text, /Refusing to delete annotation 55/);
+  assert.ok(!requests.some((r) => r.method === "DELETE"));
+});
+
+/** Create then delete through one server; the POST echoes the body as the stored annotation. */
+async function createThenDelete(
+  t: TestContext,
+  created: { note?: string },
+  stored: Record<string, unknown>,
+  annotationNotes?: AnnotationNotes,
+) {
+  const h = await harness(
+    t,
+    (method, _path, body) =>
+      method === "POST"
+        ? json(saved(body as object), 201)
+        : new Response(null, { status: 204 }),
+    { marked: () => [saved(stored)], annotationNotes },
+  );
+  const create = await h.call("create_annotation", { ...QUOTE, ...created });
+  assert.notEqual(create.result.isError, true, create.text);
+  const out = await h.call("delete_annotation", { bookId: 7, annotationId: 55 });
+  const deletes = h.writesSent().filter((r) => r.method === "DELETE");
+  return { out, deletes };
+}
+
+test("delete_annotation refuses an AI highlight the user has added a note to", async (t) => {
+  const { out, deletes } = await createThenDelete(t, {}, { note: "My own thought." });
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /Refusing to delete annotation 55: its note has changed/);
+  assert.match(out.text, /the user edited it/);
+  assert.equal(deletes.length, 0);
+});
+
+test("an AI highlight with its own note stays deletable until the user edits the note", async (t) => {
+  const note = "Repetition sets the rhythm.";
+  const kept = await createThenDelete(t, { note }, { note });
+  assert.notEqual(kept.out.result.isError, true, kept.out.text);
+  assert.deepEqual(kept.deletes, [{ method: "DELETE", path: "/books/7/annotations/55" }]);
+  const edited = await createThenDelete(t, { note }, { note: `${note} And mine.` });
+  assert.equal(edited.out.result.isError, true);
+  assert.match(edited.out.text, /its note has changed/);
+  assert.equal(edited.deletes.length, 0);
+});
+
+test("a marker annotation with a note this MCP has no record of is refused", async (t) => {
+  // Created by another instance, or before the record: the note may be the user's.
+  const { call, writesSent } = await harness(
+    t,
+    () => new Response(null, { status: 204 }),
+    { marked: () => [saved({ note: "Who wrote this?" })] },
+  );
+  const out = await call("delete_annotation", { bookId: 7, annotationId: 55 });
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /has a note this MCP has no record of writing/);
+  assert.equal(writesSent().length, 0);
+});
+
+test("a starred AI highlight is refused: the user marked it", async (t) => {
+  const { out, deletes } = await createThenDelete(
+    t,
+    {},
+    { starredAt: "2026-11-28T09:00:00.000Z" },
+  );
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /the user starred it/);
+  assert.equal(deletes.length, 0);
+});
+
+test("the record of the MCP's notes survives a restart, in the cache directory", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "bookorbit-notes-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "annotation-notes.json");
+  const note = "Repetition sets the rhythm.";
+  await createThenDelete(t, { note }, { note: "changed" }, new AnnotationNotes(file));
+  // A new process: only the file carries the record.
+  const h = await harness(t, () => new Response(null, { status: 204 }), {
+    marked: () => [saved({ note })],
+    annotationNotes: new AnnotationNotes(file),
+  });
+  const out = await h.call("delete_annotation", { bookId: 7, annotationId: 55 });
+  assert.notEqual(out.result.isError, true, out.text);
+  assert.equal(h.writesSent().length, 1);
+  // A deleted annotation's record is dropped.
+  const again = await new AnnotationNotes(file).check(
+    "https://bookorbit.invalid",
+    55,
+    note,
+  );
+  assert.equal(again, "unknown");
+});
+
+test("delete_annotation finds a marker stored in lower case", async (t) => {
+  const { call, writesSent } = await harness(
+    t,
+    () => new Response(null, { status: 204 }),
+    { marked: () => [saved({ color: MARKER.toLowerCase() })] },
+  );
+  const out = await call("delete_annotation", { bookId: 7, annotationId: 55 });
+  assert.notEqual(out.result.isError, true, out.text);
+  assert.equal(writesSent().length, 1);
+});
+
+test("delete_annotation refuses when the id is not among the newest 2,000 marker annotations", async () => {
+  const lookups: string[] = [];
+  const { client, requests } = recordingClient((path, init) => {
+    if ((init.method ?? "GET") !== "GET") return new Response(null, { status: 204 });
+    lookups.push(path);
+    const page = Number(new URL(`https://x.invalid${path}`).searchParams.get("page"));
+    const items = Array.from({ length: 100 }, (_, i) =>
+      saved({ id: 10_000 - (page - 1) * 100 - i }),
+    );
+    return json(annotationPage(items, 2500));
+  });
+  const out = await tools(client).call("delete_annotation", {
+    bookId: 7,
+    annotationId: 55,
+  });
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /more than 2000 annotations in this MCP's marker color/);
+  assert.equal(lookups.length, 20);
   assert.ok(!requests.some((r) => r.method === "DELETE"));
 });
 

@@ -3,6 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { configNotices, loadConfig } from "./config.js";
 import { BookOrbitClient } from "./bookorbit-client.js";
 import { BookCache } from "./cache.js";
+import { AnnotationNotes, annotationNotesFile } from "./annotation-notes.js";
 import { BookService } from "./book-service.js";
 import { buildServer } from "./build-server.js";
 import { loadDotEnv } from "./env-file.js";
@@ -25,10 +26,12 @@ async function main(): Promise<void> {
   });
   // Prune old cache generations in the background; it never blocks a request.
   void service.sweepCache();
+  const annotationNotes = new AnnotationNotes(annotationNotesFile(config.cacheDir));
 
   const server = buildServer(client, service, {
     readOnly: config.readOnly,
     annotationColor: config.annotationColor,
+    annotationNotes,
   });
 
   const transport = new StdioServerTransport();

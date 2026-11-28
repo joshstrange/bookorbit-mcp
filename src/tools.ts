@@ -9,6 +9,7 @@ import { registerReadingStateTools } from "./reading-state-tools.js";
 import { registerBrowseTools } from "./browse-tools.js";
 import { registerWriteTools } from "./write-tools.js";
 import { registerAnnotationWriteTools } from "./annotation-write-tools.js";
+import { AnnotationNotes } from "./annotation-notes.js";
 import { DEFAULT_AI_ANNOTATION_COLOR } from "./config.js";
 import {
   EXTERNAL_READ_ANNOTATIONS,
@@ -111,6 +112,8 @@ export interface ToolOptions {
   readOnly?: boolean;
   /** The marker color of the MCP's annotations (BOOKORBIT_AI_ANNOTATION_COLOR). */
   annotationColor?: string;
+  /** The notes create_annotation wrote, for delete_annotation's check; in memory by default. */
+  annotationNotes?: AnnotationNotes;
 }
 
 export function registerTools(
@@ -1320,6 +1323,12 @@ export function registerTools(
   registerServerInfoTools(server, client, { writes });
   if (writes) {
     registerWriteTools(server, client);
-    registerAnnotationWriteTools(server, client, service, markerColor);
+    registerAnnotationWriteTools(
+      server,
+      client,
+      service,
+      markerColor,
+      options.annotationNotes ?? new AnnotationNotes(),
+    );
   }
 }

@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WriteNotConfirmedError, type BookOrbitClient } from "./bookorbit-client.js";
+import type { AnnotationNotes } from "./annotation-notes.js";
 import type { BookService } from "./book-service.js";
 import { errorText, fail, hasMarkerColor, ok, shapeAnnotation } from "./tool-utils.js";
 import type { Annotation } from "./types.js";
@@ -54,6 +55,7 @@ export function registerAnnotationWriteTools(
   client: BookOrbitClient,
   service: BookService,
   marker: string,
+  notes: AnnotationNotes,
 ): void {
   server.registerTool(
     "create_annotation",
@@ -98,6 +100,25 @@ export function registerAnnotationWriteTools(
         async () => {
           const result = await client.createAnnotation(input.bookId, body);
           const annotation = shapeAnnotation(result.annotation, marker);
+          // What delete_annotation compares the note with later. A failure
+          // only makes that refuse once the annotation has a note.
+          let unrecorded = "";
+          try {
+            await notes.remember(
+              client.baseUrl,
+              result.annotation.id,
+              result.annotation.note,
+            );
+          } catch (error) {
+            const reason =
+              (error as NodeJS.ErrnoException).code ?? (error as Error).message;
+            console.error(
+              `bookorbit-mcp: could not record annotation ${result.annotation.id}'s note (${reason}).`,
+            );
+            unrecorded = result.annotation.note
+              ? " The MCP could not record its note, so delete_annotation will refuse it."
+              : "";
+          }
           return ok({
             httpStatus: result.httpStatus,
             bookId: placement.bookId,
@@ -107,9 +128,11 @@ export function registerAnnotationWriteTools(
             occurrence: placement.occurrence,
             occurrences: placement.occurrences,
             annotation,
-            note: annotation.createdByMcp
-              ? `Stored in this MCP's marker color ${marker}; delete_annotation can remove it.`
-              : `BookOrbit stored it as ${annotation.color}, not this MCP's marker color ${marker}, so delete_annotation will refuse it.`,
+            note:
+              (annotation.createdByMcp
+                ? `Stored in this MCP's marker color ${marker}; delete_annotation can remove it until the user edits its note or stars it.`
+                : `BookOrbit stored it as ${annotation.color}, not this MCP's marker color ${marker}, so delete_annotation will refuse it.`) +
+              unrecorded,
           });
         },
         (error) =>
@@ -133,6 +156,7 @@ export function registerAnnotationWriteTools(
       },
       description:
         `WRITE: Delete an annotation this MCP created (DELETE /books/{bookId}/annotations/{id}). Only annotations carrying this MCP's marker color ${marker} (createdByMcp in get_annotations) are deleted; any other annotation, including every one the user made, is refused before anything is sent. ` +
+        "An AI highlight the user has since changed is refused too: one they starred, or whose note differs from the one create_annotation wrote (a note this MCP has no record of counts as the user's). " +
         "BookOrbit moves it to its trash, from which the web app's Annotations page can restore it. A 404 means not found or already deleted. Never retried automatically.",
       inputSchema: deleteAnnotationInputShape,
     },
@@ -151,9 +175,29 @@ export function registerAnnotationWriteTools(
         return fail(
           `Error: Refusing to delete annotation ${annotationId}: it is not one of book ${bookId}'s annotations in this MCP's marker color ${marker} (it may be one the user made, carry another color, or not exist). delete_annotation only deletes annotations this MCP created.`,
         );
+      const refuse = (why: string) =>
+        fail(
+          `Error: Refusing to delete annotation ${annotationId}: ${why}, so it may now hold the user's own work. Leave it, or ask the user to remove it in BookOrbit.`,
+        );
+      if (found.starredAt) return refuse("the user starred it after this MCP created it");
+      let note;
+      try {
+        note = await notes.check(client.baseUrl, annotationId, found.note);
+      } catch (error) {
+        return fail(errorText(error));
+      }
+      if (note === "changed")
+        return refuse(
+          "its note has changed since this MCP created it, which means the user edited it",
+        );
+      if (note === "unknown" && found.note?.trim())
+        return refuse(
+          "it has a note this MCP has no record of writing (it may have been created by another instance, or the user added the note)",
+        );
       return writeGuard(
         async () => {
           const result = await client.deleteAnnotation(bookId, annotationId);
+          await notes.forget(client.baseUrl, annotationId).catch(() => undefined);
           return ok({
             httpStatus: result.httpStatus,
             bookId,

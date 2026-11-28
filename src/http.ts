@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { configNotices, loadConfig, loadHttpConfig } from "./config.js";
 import { BookOrbitClient } from "./bookorbit-client.js";
 import { BookCache } from "./cache.js";
+import { AnnotationNotes, annotationNotesFile } from "./annotation-notes.js";
 import { BookService } from "./book-service.js";
 import { buildServer } from "./build-server.js";
 import { createMcpHttpHandler } from "./http-server.js";
@@ -24,12 +25,14 @@ function main(): void {
   });
   // Prune old cache generations in the background; it never blocks a request.
   void service.sweepCache();
+  const annotationNotes = new AnnotationNotes(annotationNotesFile(config.cacheDir));
 
   const handler = createMcpHttpHandler(
     () =>
       buildServer(client, service, {
         readOnly: config.readOnly,
         annotationColor: config.annotationColor,
+        annotationNotes,
       }),
     {
       allowedHosts,
