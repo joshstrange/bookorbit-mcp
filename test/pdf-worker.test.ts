@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_PDF_EXTRACT_TIMEOUT_MS,
   extractPdfTextInWorker,
+  PDF_WORKER_MAX_OLD_GENERATION_MB,
   PdfLimitError,
+  PdfMemoryError,
   PdfReadError,
   PdfTimeoutError,
   type PdfTextLimits,
@@ -193,4 +195,32 @@ test("a well-formed reply from a stand-in worker is passed through", async () =>
     ),
     (error: unknown) => error instanceof PdfReadError && error.message === "bad xref",
   );
+});
+
+const memoryHog = new URL("./fixtures/memory-hog-pdf-worker.mjs", import.meta.url);
+
+test("the worker heap limit defaults to 512 MiB", () => {
+  assert.equal(PDF_WORKER_MAX_OLD_GENERATION_MB, 512);
+});
+
+test("a worker that runs out of heap is a clear memory error, and the process carries on", async () => {
+  await assert.rejects(
+    extractPdfTextInWorker(makePdf({ pages: [["Never read."]] }), LIMITS, {
+      timeoutMs: 30_000,
+      workerUrl: memoryHog,
+      maxOldGenerationSizeMb: 16,
+    }),
+    (error: unknown) =>
+      error instanceof PdfMemoryError &&
+      error.limitMb === 16 &&
+      error.message ===
+        "PDF text extraction ran out of memory: it needed more than the 16 MiB worker heap limit",
+  );
+  // The next extraction, with the default limit, still works.
+  const result = await extractPdfTextInWorker(
+    makePdf({ pages: [["Still alive."]] }),
+    LIMITS,
+    TIMEOUT,
+  );
+  assert.match(result.texts[0], /Still alive\./);
 });

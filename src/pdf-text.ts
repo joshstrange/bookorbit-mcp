@@ -49,6 +49,16 @@ export class PdfTimeoutError extends Error {
   }
 }
 
+/** The worker ran out of heap (ERR_WORKER_OUT_OF_MEMORY) and was stopped; nothing should be cached. */
+export class PdfMemoryError extends Error {
+  constructor(readonly limitMb: number) {
+    super(
+      `PDF text extraction ran out of memory: it needed more than the ${limitMb} MiB worker heap limit`,
+    );
+    this.name = "PdfMemoryError";
+  }
+}
+
 /** "90-second" for whole seconds, otherwise "250 ms". */
 export function describeMs(ms: number): string {
   return ms >= 1000 && ms % 1000 === 0 ? `${ms / 1000}-second` : `${ms} ms`;
@@ -244,6 +254,22 @@ export async function extractPdfText(
  */
 export const DEFAULT_PDF_EXTRACT_TIMEOUT_MS = 90_000;
 
+/**
+ * Heap limit (V8 old generation) of one PDF worker, in MiB. Without it a
+ * hostile PDF could grow the worker's heap to V8's default, several GiB on a
+ * 64-bit host, before it ran out. Sized for the largest document the build
+ * limits allow (a 64 MiB file, 2,000 pages, 10 million characters): the
+ * file's bytes and pdf.js's copy are ArrayBuffers outside this heap; the
+ * text is held about three times over as strings, up to 20 MB each in
+ * UTF-16 (page text items, joined pages, the reply), and pdf.js's parsed
+ * objects for one page at a time stay small. A synthetic 2,000-page,
+ * 9.1-million-character, 13 MB PDF failed at a 160 MiB limit and passed at
+ * 192, so 512 leaves about 2.5 times that for denser real fonts and content
+ * streams while still stopping a runaway well before the host runs short.
+ * Raise it here if a real PDF within the build limits hits it.
+ */
+export const PDF_WORKER_MAX_OLD_GENERATION_MB = 512;
+
 /** How long to wait for a stopped worker to exit before releasing the caller anyway. */
 const TERMINATE_GRACE_MS = 2_000;
 
@@ -252,6 +278,8 @@ export interface PdfWorkerOptions {
   timeoutMs: number;
   /** Test hook: run this worker module instead of `pdf-worker`. */
   workerUrl?: URL;
+  /** Heap limit in MiB; defaults to `PDF_WORKER_MAX_OLD_GENERATION_MB`. */
+  maxOldGenerationSizeMb?: number;
 }
 
 /** What the worker module posts back: the text, or an error rebuilt on this side. */
@@ -308,7 +336,8 @@ function ownBytes(data: Uint8Array): Uint8Array<ArrayBuffer> {
  * "fake worker" on the calling thread) nor runs forever. The bytes are
  * transferred, not copied: `data` is detached afterwards unless it was a view
  * onto a larger buffer. At the deadline the worker is terminated and the
- * promise rejects with `PdfTimeoutError`. Limit and read errors keep their
+ * promise rejects with `PdfTimeoutError`; a worker that outgrows its heap
+ * limit rejects with `PdfMemoryError`. Limit and read errors keep their
  * types. Each call starts a fresh worker, which loads pdf.js again.
  */
 export function extractPdfTextInWorker(
@@ -317,6 +346,7 @@ export function extractPdfTextInWorker(
   options: PdfWorkerOptions,
 ): Promise<PdfText> {
   const bytes = ownBytes(data);
+  const heapLimitMb = options.maxOldGenerationSizeMb ?? PDF_WORKER_MAX_OLD_GENERATION_MB;
   return new Promise<PdfText>((resolve, reject) => {
     const worker = new Worker(options.workerUrl ?? PDF_WORKER_URL, {
       workerData: {
@@ -324,6 +354,7 @@ export function extractPdfTextInWorker(
         limits: { maxPages: limits.maxPages, maxTextChars: limits.maxTextChars },
       },
       transferList: [bytes.buffer],
+      resourceLimits: { maxOldGenerationSizeMb: heapLimitMb },
     });
     let settled = false;
     // Stop the thread before settling, so at most one extraction runs at a
@@ -368,9 +399,11 @@ export function extractPdfTextInWorker(
     worker.on("error", (error) =>
       settle(() =>
         reject(
-          new Error(`PDF text extraction failed: ${error?.message ?? error}`, {
-            cause: error,
-          }),
+          (error as NodeJS.ErrnoException)?.code === "ERR_WORKER_OUT_OF_MEMORY"
+            ? new PdfMemoryError(heapLimitMb)
+            : new Error(`PDF text extraction failed: ${error?.message ?? error}`, {
+                cause: error,
+              }),
         ),
       ),
     );

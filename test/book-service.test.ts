@@ -747,6 +747,24 @@ test("a timed-out PDF build releases its slot, so the queued build runs", async 
   assert.equal(calls.length, 3);
 });
 
+test("a PDF extraction that runs out of worker heap is a clear tool error and caches nothing", async (t) => {
+  const hog = new URL("./fixtures/memory-hog-pdf-worker.mjs", import.meta.url);
+  const { service, state, dir } = await freshService(t, undefined, undefined, undefined, {
+    extractPdf: (data, limits) =>
+      extractPdfTextInWorker(data, limits, {
+        timeoutMs: limits.extractTimeoutMs,
+        workerUrl: hog,
+        maxOldGenerationSizeMb: 16,
+      }),
+  });
+  state.files = [pdfFile()];
+  await assert.rejects(
+    service.getParsedBook(327),
+    /^Error: Book 327's PDF ran out of memory while its text was extracted: it needed more than the 16 MiB worker heap limit\. Nothing was cached\.$/,
+  );
+  assert.ok(!(await diskFiles(dir)).some((path) => path.endsWith("book.json")));
+});
+
 test("a PDF whose recorded size is over the download limit is refused before downloading", async (t) => {
   const { service, state, pdfFetches } = await freshService(t, undefined, undefined, {
     maxPdfBytes: 1000,

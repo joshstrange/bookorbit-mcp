@@ -6,6 +6,7 @@ import {
   describeMs,
   extractPdfTextInWorker,
   PdfLimitError,
+  PdfMemoryError,
   PdfReadError,
   PdfTimeoutError,
   type PdfText,
@@ -115,7 +116,8 @@ export const EPUB_BUILD_LIMITS: Readonly<EpubBuildLimits> = Object.freeze({
  * the EPUB section cap (without an outline each page is a section), and 10
  * million characters allows 5,000 per page, above a dense printed page.
  * Only one PDF is downloaded and parsed at a time, in a worker thread with a
- * wall-clock deadline (PDF_EXTRACT_TIMEOUT_MS), so it bounds CPU time too.
+ * wall-clock deadline (PDF_EXTRACT_TIMEOUT_MS), so it bounds CPU time too,
+ * and a heap limit (PDF_WORKER_MAX_OLD_GENERATION_MB in pdf-text.ts).
  */
 export interface PdfBuildLimits {
   /** Bytes downloaded from /books/files/{id}/serve (also checked against sizeBytes first). */
@@ -406,6 +408,12 @@ export class BookService {
         throw new Error(
           `Book ${bookId}'s PDF took too long to extract: it ran past the ` +
             `${describeMs(error.timeoutMs)} limit (PDF_EXTRACT_TIMEOUT_MS). Nothing was cached.`,
+          { cause: error },
+        );
+      if (error instanceof PdfMemoryError)
+        throw new Error(
+          `Book ${bookId}'s PDF ran out of memory while its text was extracted: it needed ` +
+            `more than the ${error.limitMb} MiB worker heap limit. Nothing was cached.`,
           { cause: error },
         );
       if (error instanceof PdfReadError)
