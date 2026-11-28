@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { BookCache } from "../src/cache.js";
 import {
+  annotationChapterTitle,
   BookService,
   EPUB_BUILD_LIMITS,
   PDF_BUILD_LIMITS,
@@ -948,4 +949,12 @@ test("a published build sweeps the cache, removing old parser versions and keepi
   const fetched = fileFetches.length;
   await service.getParsedBook(327);
   assert.equal(fileFetches.length, fetched, "the current build is still cached");
+});
+
+test("a long chapter title is cut to 500 UTF-16 units without splitting a surrogate pair", () => {
+  const cut = annotationChapterTitle(`${"a".repeat(499)}\u{1F600} and more`);
+  assert.equal(cut, "a".repeat(499));
+  assert.equal(annotationChapterTitle("short"), "short");
+  const exact = `${"a".repeat(498)}\u{1F600}`;
+  assert.equal(annotationChapterTitle(`${exact}tail`), exact);
 });

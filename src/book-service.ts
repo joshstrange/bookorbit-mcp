@@ -92,6 +92,17 @@ export interface QuotePlacement extends QuoteAnchor {
 /** BookOrbit's `chapterTitle` limit (CreateAnnotationDto). */
 const MAX_CHAPTER_TITLE = 500;
 
+/**
+ * The chapter label as create_annotation sends it: at most MAX_CHAPTER_TITLE
+ * UTF-16 units, cut between code points so no lone surrogate is sent.
+ */
+export function annotationChapterTitle(label: string): string {
+  if (label.length <= MAX_CHAPTER_TITLE) return label;
+  const cut = label.slice(0, MAX_CHAPTER_TITLE);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
 /** Sections are joined with a blank line in get_book_text's coordinates. */
 export const BOOK_TEXT_SEPARATOR = "\n\n";
 
@@ -466,7 +477,7 @@ export class BookService {
         bookId,
         fileId: file.id,
         chapter,
-        label: section.label.slice(0, MAX_CHAPTER_TITLE),
+        label: annotationChapterTitle(section.label),
       };
     } catch (error) {
       if (error instanceof AnchorError)
