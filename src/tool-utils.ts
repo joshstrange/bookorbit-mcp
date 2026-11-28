@@ -185,13 +185,14 @@ function findNetworkError(err: unknown): UpstreamNetworkError | undefined {
 
 /**
  * A write tool's failure before its write was sent (a lookup or check):
- * a network failure says the write was not sent, so nothing changed.
+ * a network failure says the write was not sent (see `notSentMessage`).
  */
 export function beforeSendText(err: unknown, what: string, step: string): string {
-  if (!findNetworkError(err)) return errorText(err);
+  const network = findNetworkError(err);
+  if (!network) return errorText(err);
   return errorText(
     new WriteNotSentError(
-      notSentMessage(what, `${step} failed first (${(err as Error).message})`),
+      notSentMessage(what, `${step} failed first (${(err as Error).message})`, network),
       { cause: err },
     ),
   );

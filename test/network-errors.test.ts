@@ -1,10 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { BookOrbitClient, UpstreamNetworkError } from "../src/bookorbit-client.js";
+import { SessionStore } from "../src/session-store.js";
 import { errorText } from "../src/tool-utils.js";
 import { json, recordingClient, reset, stderrLines, tools } from "./helpers.js";
+import { syntheticSession } from "./session-fixture.js";
 
 const page = { items: [], total: 0, page: 0, size: 25 };
 
@@ -470,4 +475,108 @@ test("real sockets: a write BookOrbit fully received before the connection dropp
     );
   }
   assert.equal(lines().length, writes.length, "one stderr line each, never retried");
+});
+
+test("a sign-in that may have reached BookOrbit before a write: the write was not sent, the session may be renewed", async (t) => {
+  stderrLines(t);
+  for (const [name, args] of WRITES) {
+    const client = new BookOrbitClient({
+      baseUrl: "https://bookorbit.invalid",
+      username: "synthetic-user",
+      password: "synthetic-password",
+      retryDelayMs: 0,
+      fetchImpl: (async () => {
+        throw reset("ECONNRESET");
+      }) as typeof fetch,
+    });
+    const out = await tools(client).call(name, args);
+    assert.match(
+      out.text,
+      /^Error: The .* was not sent: signing in to BookOrbit failed first \(No response from BookOrbit for POST \/auth\/login: fetch failed \(ECONNRESET\)\)\. Signing in may have renewed the session, but the write itself was never sent, so trying again is safe\./,
+      name,
+    );
+    assert.doesNotMatch(out.text, /nothing changed|Could not confirm/, name);
+  }
+});
+
+test("an SSO refresh whose answer was lost before a write: not sent, the file kept, and the next refresh is saved as usual", async (t) => {
+  stderrLines(t);
+  const dir = await mkdtemp(join(tmpdir(), "bookorbit-neterr-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = new SessionStore(join(dir, "sso-session.json"));
+  const expired = syntheticSession({ accessTokenExpiresAt: "2020-01-01T00:00:00.000Z" });
+  await store.save(expired);
+  const sent: string[] = [];
+  let refreshes = 0;
+  const client = new BookOrbitClient({
+    baseUrl: "https://bookorbit.invalid",
+    session: expired,
+    sessionStore: store,
+    retryDelayMs: 0,
+    fetchImpl: (async (input: string | URL | Request, init: RequestInit = {}) => {
+      const path = new URL(String(input)).pathname.replace("/api/v1", "");
+      sent.push(`${init.method ?? "GET"} ${path}`);
+      if (path === "/auth/refresh") {
+        // The first refresh is processed, but its answer is lost.
+        if (++refreshes === 1) throw reset("ECONNRESET");
+        assert.equal(JSON.parse(String(init.body)).refreshToken, "synthetic-refresh-1");
+        return json({
+          accessToken: "synthetic-access-2",
+          refreshToken: "synthetic-refresh-2",
+          accessTokenExpiresAt: "2099-01-01T00:00:00.000Z",
+          refreshTokenExpiresAt: "2099-03-01T00:00:00.000Z",
+          sessionId: 34,
+        });
+      }
+      return new Response(null, { status: 204 });
+    }) as typeof fetch,
+  });
+  const first = await tools(client).call("set_rating", { bookIds: [1], rating: 4 });
+  assert.match(
+    first.text,
+    /^Error: The rating change was not sent: signing in to BookOrbit failed first \(No response from BookOrbit for POST \/auth\/refresh: fetch failed \(ECONNRESET\)\)\. Signing in may have renewed the session/,
+  );
+  assert.deepEqual(sent, ["POST /auth/refresh"]);
+  const kept = await store.read();
+  assert.equal(kept.status, "ok");
+  assert.deepEqual(
+    kept.status === "ok" && kept.session,
+    expired,
+    "kept as it was, not marked rejected",
+  );
+
+  const second = await tools(client).call("set_rating", { bookIds: [1], rating: 4 });
+  assert.equal(second.result.isError, undefined, second.text);
+  assert.deepEqual(sent, [
+    "POST /auth/refresh",
+    "POST /auth/refresh",
+    "POST /books/bulk-set-rating",
+  ]);
+  const saved = await store.read();
+  assert.equal(
+    saved.status === "ok" && saved.session.refreshToken,
+    "synthetic-refresh-2",
+  );
+  assert.equal(saved.status === "ok" && saved.session.rejectedAt, undefined);
+});
+
+test("a marker check whose sign-in may have reached BookOrbit says the session may be renewed", async (t) => {
+  stderrLines(t);
+  const client = new BookOrbitClient({
+    baseUrl: "https://bookorbit.invalid",
+    username: "synthetic-user",
+    password: "synthetic-password",
+    retryDelayMs: 0,
+    fetchImpl: (async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    }) as typeof fetch,
+  });
+  const out = await tools(client).call("delete_annotation", {
+    bookId: 105,
+    annotationId: 109,
+  });
+  assert.match(
+    out.text,
+    /^Error: The annotation delete was not sent: checking its marker failed first \(No response from BookOrbit for POST \/auth\/login within 30 s \(timed out\)\)\. Signing in may have renewed the session, but the write itself was never sent, so trying again is safe\./,
+  );
 });

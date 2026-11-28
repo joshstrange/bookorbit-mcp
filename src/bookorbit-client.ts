@@ -362,9 +362,22 @@ export function neverSent(error: UpstreamNetworkError): boolean {
   return !error.timedOut && NOT_CONNECTED_CODES.has(error.detail);
 }
 
-/** The not-sent wording shared by every write: nothing changed, so it is safe to repeat. */
-export function notSentMessage(what: string, reason: string): string {
-  return `${what[0].toUpperCase()}${what.slice(1)} was not sent, so nothing changed: ${reason}. Trying again is safe.`;
+/**
+ * The not-sent wording shared by every write: the write was not sent, so it
+ * is safe to repeat. `failure` is the network error behind `reason`. When it
+ * is a sign-in (`/auth/*`) that may have reached BookOrbit, BookOrbit may have
+ * created or rotated a session whose answer was lost, so the message does not
+ * claim that nothing changed.
+ */
+export function notSentMessage(
+  what: string,
+  reason: string,
+  failure?: UpstreamNetworkError,
+): string {
+  const subject = `${what[0].toUpperCase()}${what.slice(1)}`;
+  if (failure && failure.path.startsWith("/auth/") && !neverSent(failure))
+    return `${subject} was not sent: ${reason}. Signing in may have renewed the session, but the write itself was never sent, so trying again is safe.`;
+  return `${subject} was not sent, so nothing changed: ${reason}. Trying again is safe.`;
 }
 
 export class BookOrbitError extends Error {
@@ -886,6 +899,7 @@ export class BookOrbitClient {
           notSentMessage(
             "the book request",
             `looking up the selected record failed first (${error.message})`,
+            error,
           ),
           { cause: error },
         );
@@ -1818,7 +1832,11 @@ export class BookOrbitClient {
     } catch (error) {
       if (error instanceof UpstreamNetworkError)
         throw new WriteNotSentError(
-          notSentMessage(what, `signing in to BookOrbit failed first (${error.message})`),
+          notSentMessage(
+            what,
+            `signing in to BookOrbit failed first (${error.message})`,
+            error,
+          ),
           { cause: error },
         );
       throw error;
