@@ -129,7 +129,7 @@ export function remediationHint(error: BookOrbitError): string | undefined {
 }
 
 const DROPPED =
-  "The connection to BookOrbit was closed before a response arrived, typically an idle connection that BookOrbit or a network hop (NAT, proxy, Docker networking) had already dropped.";
+  "The connection to BookOrbit was closed before a response arrived: either BookOrbit restarted or crashed while handling the request (during an update, say), or an idle connection had already been dropped by BookOrbit or a network hop (NAT, proxy, Docker networking).";
 const UNREACHABLE =
   "BookOrbit's host did not answer the connection; check that it is up and reachable from where this server runs (firewall, VPN, Docker network).";
 const NETWORK_HINTS: Record<string, string> = {

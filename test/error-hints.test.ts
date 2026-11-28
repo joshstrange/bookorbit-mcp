@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BookOrbitClient, BookOrbitError } from "../src/bookorbit-client.js";
+import {
+  BookOrbitClient,
+  BookOrbitError,
+  UpstreamNetworkError,
+} from "../src/bookorbit-client.js";
 import { guard } from "../src/tool-utils.js";
 
 async function toolText(error: unknown): Promise<string> {
@@ -202,4 +206,29 @@ test("an annotation 404 means not found or already deleted; a book 404 there nam
     )) ?? "",
     /search_books/,
   );
+});
+
+const dropped = (code: string) =>
+  new UpstreamNetworkError(
+    "POST",
+    "/collections",
+    new TypeError("fetch failed", {
+      cause: Object.assign(new Error(code), { code }),
+    }),
+  );
+
+test("a closed connection's hint names a BookOrbit restart or crash as well as a dropped idle connection", async () => {
+  for (const code of ["ECONNRESET", "EPIPE", "UND_ERR_SOCKET", "UND_ERR_CLOSED"]) {
+    const hint = await hintOf(dropped(code));
+    assert.match(
+      hint!,
+      /^Hint: The connection to BookOrbit was closed before a response arrived/,
+    );
+    assert.match(
+      hint!,
+      /BookOrbit restarted or crashed while handling the request/,
+      code,
+    );
+    assert.match(hint!, /idle connection/, code);
+  }
 });
