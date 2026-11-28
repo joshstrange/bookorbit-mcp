@@ -770,17 +770,27 @@ test("a PDF extraction that runs out of worker heap is a clear tool error and ca
 test("a PDF build keeps its slot until the worker thread has exited, so extractions never overlap", async (t) => {
   let releaseThread!: () => void;
   const threadExited = new Promise<void>((resolve) => (releaseThread = resolve));
+  let firstStarted!: () => void;
+  const firstExtractionStarted = new Promise<void>((resolve) => (firstStarted = resolve));
   const started: number[] = [];
   const { service, state } = await freshService(t, undefined, undefined, undefined, {
     extractPdf: async (data, limits, holdSlot) => {
       started.push(started.length);
       // The first worker's thread outlives its extraction, as when terminate() hangs.
-      if (started.length === 1) holdSlot(threadExited);
+      if (started.length === 1) {
+        holdSlot(threadExited);
+        firstStarted();
+      }
       return extractPdfTextInWorker(data, limits, { timeoutMs: limits.extractTimeoutMs });
     },
   });
   state.files = [pdfFile(950), pdfFile(951, "ALTERNATIVE")];
   const first = service.getParsedBook(327, 950);
+  // Start the second build only once the first holds the slot. Starting both at
+  // once let the second sometimes reach the PDF queue first; it then held the
+  // slot until releaseThread(), which this test only calls after the first
+  // build resolves, so the test deadlocked with nothing left to run.
+  await firstExtractionStarted;
   const second = service.getParsedBook(327, 951);
   assert.equal((await first).fileId, 950, "the first caller is not held up");
   await new Promise((resolve) => setTimeout(resolve, 50));
