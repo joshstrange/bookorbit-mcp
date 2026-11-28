@@ -127,7 +127,7 @@ test("the sweep deletes old generations that are not current and keeps the curre
   assert.ok(left.includes(third));
   assert.equal((await cache.read(identity))!.texts[0], "third");
 
-  // Even long expired, the generation `current` points at is never deleted.
+  // Expired, but its pointer was written moments ago (by file time): kept.
   clock.now = 500 * HOUR;
   await cache.sweep([identity.parserVersion]);
   assert.ok((await readdir(fingerprintDir)).includes(third));
@@ -158,6 +158,90 @@ test("the sweep deletes parser-version directories other than the current ones",
     (await readdir(dir)).includes("1.json"),
     "legacy caches outside v2 are left alone",
   );
+});
+
+/** A cache whose clock is real time plus `offsetMs`, so file times and `createdAt` agree. */
+const shifted = (dir: string, offset: { ms: number }) =>
+  new BookCache(dir, () => Date.now() + offset.ms);
+
+/** Backdate a fingerprint directory's `current` pointer by `ms`. */
+async function agePointer(fingerprintDir: string, ms: number) {
+  const old = new Date(Date.now() - ms);
+  await utimes(join(fingerprintDir, "current"), old, old);
+}
+
+test("an expired current generation and its old pointer are deleted, then the emptied fingerprint directory", async (t) => {
+  const dir = await sweepDir(t);
+  const [fingerprintDir] = await generationsOf(dir, identity);
+  const offset = { ms: -25 * HOUR };
+  const cache = shifted(dir, offset);
+  await cache.write(identity, snapshot("expired"));
+  await agePointer(fingerprintDir, 25 * HOUR);
+  offset.ms = 0;
+  assert.equal(await cache.read(identity), null, "read() already refuses it");
+
+  const stats = await cache.sweep([identity.parserVersion]);
+  assert.equal(stats.removed, 3, "the generation, its pointer and the directory");
+  await assert.rejects(readdir(fingerprintDir), { code: "ENOENT" });
+  assert.equal(await cache.read(identity), null);
+  // The next write simply publishes a new generation.
+  await cache.write(identity, snapshot("rebuilt"));
+  assert.equal((await cache.read(identity))!.texts[0], "rebuilt");
+});
+
+test("a fresh current generation is never deleted, even when its pointer file is old", async (t) => {
+  const dir = await sweepDir(t);
+  const [fingerprintDir] = await generationsOf(dir, identity);
+  const cache = new BookCache(dir);
+  await cache.write(identity, snapshot("fresh"));
+  await agePointer(fingerprintDir, 48 * HOUR);
+  assert.equal((await cache.sweep([identity.parserVersion])).removed, 0);
+  assert.equal((await cache.read(identity))!.texts[0], "fresh");
+});
+
+test("an expired current generation whose pointer is under 24 hours old is kept", async (t) => {
+  const dir = await sweepDir(t);
+  const [fingerprintDir] = await generationsOf(dir, identity);
+  const offset = { ms: -25 * HOUR };
+  const cache = shifted(dir, offset);
+  await cache.write(identity, snapshot("expired"));
+  offset.ms = 0;
+  assert.equal((await cache.sweep([identity.parserVersion])).removed, 0);
+  assert.ok((await readdir(fingerprintDir)).includes("current"));
+});
+
+test("a changed file's old fingerprint directory is removed once its content expires", async (t) => {
+  const dir = await sweepDir(t);
+  const before = { ...identity, fingerprint: "file-before-replacement" };
+  const after = { ...identity, fingerprint: "file-after-replacement" };
+  const [beforeDir] = await generationsOf(dir, before);
+  const [afterDir] = await generationsOf(dir, after);
+  const offset = { ms: -30 * HOUR };
+  const cache = shifted(dir, offset);
+  await cache.write(before, snapshot("old file"));
+  await agePointer(beforeDir, 30 * HOUR);
+  offset.ms = 0;
+  await cache.write(after, snapshot("new file"));
+
+  await cache.sweep([identity.parserVersion]);
+  await assert.rejects(readdir(beforeDir), { code: "ENOENT" });
+  assert.equal((await cache.read(after))!.texts[0], "new file");
+  assert.ok((await readdir(afterDir)).includes("current"));
+});
+
+test("an expired current is deleted but its directory kept while a build is in progress there", async (t) => {
+  const dir = await sweepDir(t);
+  const [fingerprintDir] = await generationsOf(dir, identity);
+  const offset = { ms: -25 * HOUR };
+  const cache = shifted(dir, offset);
+  await cache.write(identity, snapshot("expired"));
+  await agePointer(fingerprintDir, 25 * HOUR);
+  offset.ms = 0;
+  const pending = "00000000-0000-4000-8000-000000000009";
+  await mkdir(join(fingerprintDir, pending));
+
+  assert.equal((await cache.sweep([identity.parserVersion])).removed, 2);
+  assert.deepEqual(await readdir(fingerprintDir), [pending]);
 });
 
 test("a recent unpublished generation is kept and an abandoned one is deleted", async (t) => {

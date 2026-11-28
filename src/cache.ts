@@ -1,6 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ParsedBook } from "./types.js";
@@ -27,7 +36,7 @@ const GENERATION_NAME = /^[a-f0-9-]{36}$/;
 const POINTER_NAME = /^[a-f0-9-]{36}\.current$/;
 
 export interface SweepResult {
-  /** Parser-version directories, generations and stray pointer files deleted. */
+  /** Parser-version directories, generations, pointer files and empty fingerprint directories deleted. */
   removed: number;
   /** False when the entry budget ran out before the whole cache was visited. */
   complete: boolean;
@@ -89,13 +98,16 @@ export class BookCache {
 
   /**
    * Delete unusable cache data under `v2`: every parser-version directory
-   * not in `keepParserVersions`, and, in the kept ones, generations that are
-   * not the `current` target and are older than the 24-hour expiry (by their
-   * `createdAt`, or the directory's mtime for an unfinished build), plus
-   * stray pointer files that old. The generation `current` points at is never
-   * deleted. A reader racing the sweep can only miss and rebuild: whatever
-   * it deletes is expired or unpublished. At most `maxEntries` entries are
-   * visited.
+   * not in `keepParserVersions`, and, in the kept ones, generations older
+   * than the 24-hour expiry (by their `createdAt`, or the directory's mtime
+   * for an unfinished build), plus stray pointer files that old. The
+   * generation `current` points at is deleted only when both it and the
+   * `current` pointer are past the expiry, so `read()` already refuses it
+   * and no writer has just published it; a fresh `current` is never deleted.
+   * A fingerprint directory left empty is removed, so a file that changed
+   * (a new fingerprint) leaves nothing behind once its old text expires. A
+   * reader racing the sweep can only miss and rebuild: whatever it deletes
+   * is expired or unpublished. At most `maxEntries` entries are visited.
    */
   async sweep(
     keepParserVersions: readonly string[],
@@ -135,13 +147,25 @@ export class BookCache {
       }
       return this.now() - since > MAX_AGE_MS;
     };
-    const sweepFingerprint = async (dir: string): Promise<boolean> => {
-      let current: string | undefined;
+    const readPointer = async (dir: string): Promise<string | undefined> => {
       try {
-        current = (await readFile(join(dir, "current"), "utf8")).trim();
+        return (await readFile(join(dir, "current"), "utf8")).trim();
       } catch (error) {
-        if (!isMissing(error)) throw error;
+        if (isMissing(error)) return undefined;
+        throw error;
       }
+    };
+    const exists = async (path: string): Promise<boolean> => {
+      try {
+        await stat(path);
+        return true;
+      } catch (error) {
+        if (isMissing(error)) return false;
+        throw error;
+      }
+    };
+    const sweepFingerprint = async (dir: string): Promise<boolean> => {
+      const current = await readPointer(dir);
       for (const entry of await list(dir)) {
         if (budget-- <= 0) return false;
         const path = join(dir, entry.name);
@@ -151,6 +175,29 @@ export class BookCache {
           if (await expired(path, false)) await remove(path);
         }
       }
+      // The current generation, once read() refuses it (over 24 hours old) and
+      // its pointer is that old too, so no writer has just published it. A
+      // pointer naming a missing or invalid generation is refused as well.
+      const pointer = join(dir, "current");
+      if (current !== undefined && (await expired(pointer, false))) {
+        const generation = GENERATION_NAME.test(current) ? join(dir, current) : undefined;
+        const unreadable = !generation || !(await exists(generation));
+        if (unreadable || (await expired(generation, true))) {
+          if (generation && !unreadable) await remove(generation);
+          // A writer that published meanwhile replaced the pointer: keep its one.
+          if ((await readPointer(dir)) === current) await remove(pointer);
+        }
+      }
+      // A fingerprint directory left empty (a file that has since changed, or
+      // expired text) goes too; one a writer is filling is not empty.
+      if ((await list(dir)).length === 0)
+        try {
+          await rmdir(dir);
+          removed++;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException)?.code;
+          if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
+        }
       return true;
     };
     // v2/<namespace>/<book>/<file>/<parser version>/<fingerprint>/<generation>
