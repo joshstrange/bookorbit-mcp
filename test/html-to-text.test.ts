@@ -141,13 +141,47 @@ test("repeated unterminated comments, CDATA and processing instructions are line
   }
 });
 
-test("an unterminated construct runs to the end of the input", () => {
+test("an unterminated comment runs to the end of the input, as in browsers", () => {
   assert.equal(htmlToText("<p>kept</p><!-- never closed <p>gone</p>"), "kept");
-  assert.equal(htmlToText("<p>kept</p><?pi never closed <p>gone</p>"), "kept");
 });
 
 test("a bare <! or <? in malformed text does not eat the paragraph", () => {
   assert.equal(htmlToText("<p>Wait <! what?</p><p>Next</p>"), "Wait <! what?\n\nNext");
   assert.equal(htmlToText("<p>Really <? sure</p><p>Next</p>"), "Really <? sure\n\nNext");
   assert.equal(htmlToText("<p>Hey <!wow> there</p>"), "Hey <!wow> there");
+});
+
+test("a DOCTYPE with an unmatched quote ends at the next > instead of emptying the file", () => {
+  assert.equal(
+    htmlToText('<!DOCTYPE html PUBLIC "unclosed><p>Kept</p><p>Also kept</p>'),
+    "Kept\n\nAlso kept",
+  );
+});
+
+test("a ] inside a quoted value in the internal subset does not end the subset", () => {
+  assert.equal(
+    htmlToText('<!DOCTYPE x [ <!ENTITY a "x]y"> <!-- a ] here --> ]><p>Kept</p>'),
+    "Kept",
+  );
+});
+
+test("an unterminated processing instruction ends at the next > instead of eating the file", () => {
+  const text = htmlToText("<p>Before</p><?php echo 1;<p>Kept</p><p>Also kept</p>");
+  assert.match(text, /Before/);
+  assert.match(text, /Kept/);
+  assert.match(text, /Also kept/);
+});
+
+test("repeated unclosed declarations and processing instructions stay linear", () => {
+  const mib = 1024 * 1024;
+  for (const unit of [
+    '<!DOCTYPE "a>',
+    "<!DOCTYPE [>",
+    "<?x>",
+    '<!DOCTYPE [ "x]y" >',
+    "<!DOCTYPE [",
+  ]) {
+    const hostile = unit.repeat(Math.ceil(mib / unit.length));
+    within(1000, () => htmlToText(`<p>before</p>${hostile}<p>after</p>`));
+  }
 });

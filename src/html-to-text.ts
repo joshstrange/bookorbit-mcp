@@ -49,56 +49,92 @@ const DECLARATION = /^<!(?:DOCTYPE|ELEMENT|ATTLIST|ENTITY|NOTATION)\b/i;
 /** A processing instruction starts with a name: `<?xml …?>`, `<?xml-stylesheet …?>`. */
 const PI_START = /^<\?[A-Za-z_:]/;
 
-/** End index (exclusive) of the declaration starting at `from`: quoted strings and an internal `[…]` subset may contain `>`. */
-function declarationEnd(html: string, from: number): number {
-  let i = from;
-  while (i < html.length) {
-    const ch = html[i];
-    if (ch === ">") return i + 1;
-    if (ch !== "[" && ch !== '"' && ch !== "'") {
-      i++;
-      continue;
-    }
-    const close = html.indexOf(ch === "[" ? "]" : ch, i + 1);
-    if (close < 0) return html.length;
-    i = close + 1;
-  }
-  return html.length;
-}
-
 /**
  * Remove markup that is not content but that node-html-parser keeps as text
  * nodes: comments, processing instructions (`<?xml …?>`), and the DOCTYPE and
  * other markup declarations. A CDATA section keeps its content (escaped).
- * One left-to-right scan with `indexOf`, so the cost is linear in the input
- * (no backtracking on hostile EPUBs); an unterminated construct runs to the
- * end of the input. A bare `<!` or `<?` in malformed text that does not start
- * one of these constructs is left alone.
+ *
+ * One left-to-right scan, linear in the input even on hostile EPUBs:
+ * - searches that found nothing are remembered (a later search from further
+ *   on cannot succeed either), and successful searches never overlap;
+ * - character-by-character work inside declarations has a total budget; once
+ *   it is spent, a declaration simply ends at the next `>`.
+ * An unterminated comment runs to the end of the input, as in browsers. An
+ * unterminated declaration (an unmatched quote, an unclosed `[…]` subset) or
+ * processing instruction ends at the next `>`, so it cannot swallow the file.
+ * A bare `<!` or `<?` in malformed text that starts none of these is kept.
  */
 function stripNonContentMarkup(html: string): string {
+  const n = html.length;
+  const noMatchFrom = new Map<string, number>();
+  /** `indexOf`, remembering that nothing matches at or after a failed start. */
+  const find = (needle: string, from: number): number => {
+    const failed = noMatchFrom.get(needle);
+    if (failed !== undefined && from >= failed) return -1;
+    const at = html.indexOf(needle, from);
+    if (at < 0) noMatchFrom.set(needle, Math.min(failed ?? Infinity, from));
+    return at;
+  };
+  /** End (exclusive) of a construct at `lt` that never closed properly. */
+  const atNextGt = (lt: number): number => {
+    const gt = find(">", lt + 2);
+    return gt < 0 ? n : gt + 1;
+  };
+  let budget = 2 * n + 65_536;
+  /** End (exclusive) of the declaration at `lt`; quotes and an internal `[…]` subset (with its own quotes and comments) may contain `>`. */
+  const declarationEnd = (lt: number): number => {
+    let i = lt + 2;
+    let inSubset = false;
+    while (i < n) {
+      if (--budget < 0) return atNextGt(lt);
+      const ch = html[i];
+      if (!inSubset && ch === ">") return i + 1;
+      if (ch === "[" && !inSubset) {
+        inSubset = true;
+        i++;
+      } else if (ch === "]" && inSubset) {
+        inSubset = false;
+        i++;
+      } else if (ch === '"' || ch === "'") {
+        const close = find(ch, i + 1);
+        if (close < 0) return atNextGt(lt);
+        budget -= close - i;
+        i = close + 1;
+      } else if (inSubset && html.startsWith("<!--", i)) {
+        const close = find("-->", i + 4);
+        if (close < 0) return atNextGt(lt);
+        budget -= close - i;
+        i = close + 3;
+      } else {
+        i++;
+      }
+    }
+    return atNextGt(lt);
+  };
+
   let out = "";
   let i = 0;
-  while (i < html.length) {
+  while (i < n) {
     const lt = html.indexOf("<", i);
     if (lt < 0) {
       out += html.slice(i);
       break;
     }
     out += html.slice(i, lt);
-    const head = html.slice(lt, lt + 10);
+    const head = html.slice(lt, lt + 12);
     let end = -1;
     if (head.startsWith("<!--")) {
-      const close = html.indexOf("-->", lt + 4);
-      end = close < 0 ? html.length : close + 3;
+      const close = find("-->", lt + 4);
+      end = close < 0 ? n : close + 3;
     } else if (head.startsWith("<![CDATA[")) {
-      const close = html.indexOf("]]>", lt + 9);
-      out += escapeText(html.slice(lt + 9, close < 0 ? html.length : close));
-      end = close < 0 ? html.length : close + 3;
+      const close = find("]]>", lt + 9);
+      out += escapeText(html.slice(lt + 9, close < 0 ? n : close));
+      end = close < 0 ? n : close + 3;
     } else if (PI_START.test(head)) {
-      const close = html.indexOf("?>", lt + 2);
-      end = close < 0 ? html.length : close + 2;
-    } else if (DECLARATION.test(html.slice(lt, lt + 12))) {
-      end = declarationEnd(html, lt + 2);
+      const close = find("?>", lt + 2);
+      end = close < 0 ? atNextGt(lt) : close + 2;
+    } else if (DECLARATION.test(head)) {
+      end = declarationEnd(lt);
     }
     if (end < 0) {
       out += "<";
