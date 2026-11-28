@@ -243,13 +243,22 @@ test("the stored text is the range's own text, as the reader's selection would g
 
 test("a quote that appears more than 1,000 times is refused, in linear time", () => {
   // 4 MiB of "a " and a 5,000-character quote of the same: every position
-  // matches, so an unbounded overlapping search costs n·m.
-  const chapterText = chapter(`<p>${"a ".repeat(2 * 1024 * 1024)}</p>`);
-  const start = performance.now();
+  // matches, so an unbounded overlapping search costs n·m (seconds here).
+  const repetitive = chapter(`<p>${"a ".repeat(2 * 1024 * 1024)}</p>`);
+  // The same size with one rare word: parsing and streaming alone.
+  const baseline = chapter(`<p>${"a ".repeat(2 * 1024 * 1024 - 4)}rare</p>`);
+  let start = performance.now();
+  anchor(baseline, "rare");
+  const linear = performance.now() - start;
+  start = performance.now();
   assert.throws(
-    () => anchor(chapterText, "a ".repeat(2500).trim(), { occurrence: 1 }),
+    () => anchor(repetitive, "a ".repeat(2500).trim(), { occurrence: 1 }),
     /appears more than 1000 times in this chapter; use a longer quote/,
   );
   const elapsed = performance.now() - start;
-  assert.ok(elapsed < 1500, `took ${elapsed.toFixed(0)} ms`);
+  // A ratio, so a busy machine slows both runs alike.
+  assert.ok(
+    elapsed < 4 * linear + 100,
+    `took ${elapsed.toFixed(0)} ms; parsing the same size took ${linear.toFixed(0)} ms`,
+  );
 });
