@@ -96,6 +96,35 @@ test("after the rename, the parent directory is fsynced, with the new file in pl
   assert.deepEqual(synced, [{ dir, savedAt: "2026-11-27T05:00:00.000Z" }]);
 });
 
+test("a directory fsync failure after the rename is 'saved, durability not confirmed': logged, not thrown", async (t) => {
+  const errors = t.mock.method(console, "error", () => undefined);
+  const dir = await tempDir(t);
+  const path = join(dir, "sso-session.json");
+  class FailingSync extends SessionStore {
+    protected override async syncParent(): Promise<void> {
+      throw Object.assign(new Error("synthetic I/O error"), { code: "EIO" });
+    }
+  }
+  const store = new FailingSync(path);
+  await store.save(syntheticSession({ refreshToken: "synthetic-refresh-9" }));
+  const state = await store.read();
+  assert.equal(state.status, "ok");
+  assert.equal(
+    state.status === "ok" && state.session.refreshToken,
+    "synthetic-refresh-9",
+  );
+  assert.deepEqual(
+    errors.mock.calls.map((call) => call.arguments),
+    [
+      [
+        `bookorbit-mcp: saved the SSO session to ${path}, but could not flush its ` +
+          "directory (EIO), so the save may not survive a power loss.",
+      ],
+    ],
+  );
+  assert.deepEqual(await readdir(dir), ["sso-session.json"], "no temporary file left");
+});
+
 test("syncDirectory opens the directory read-only, syncs and closes it", async () => {
   const calls: string[] = [];
   const handle = {

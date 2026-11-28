@@ -141,7 +141,10 @@ export class SessionStore {
    * Write the session atomically: a private temporary file in the same
    * directory, flushed to disk, renamed over the old one, then the directory
    * flushed, so after a power loss the file is not the old copy whose
-   * refresh token BookOrbit has already rotated.
+   * refresh token BookOrbit has already rotated. Once the rename has
+   * succeeded the session is saved: a failed directory flush only means
+   * durability is not confirmed, so it is one stderr line (the path and the
+   * error code, never the contents), not an error.
    */
   async save(session: StoredSession): Promise<void> {
     const body = JSON.stringify(storedSessionSchema.parse(session));
@@ -156,7 +159,15 @@ export class SessionStore {
         await handle.close();
       }
       await rename(temp, this.path);
-      await this.syncParent(dirname(this.path));
+      try {
+        await this.syncParent(dirname(this.path));
+      } catch (error) {
+        console.error(
+          `bookorbit-mcp: saved the SSO session to ${this.path}, but could not flush its ` +
+            `directory (${(error as NodeJS.ErrnoException)?.code ?? (error as Error)?.message}), ` +
+            "so the save may not survive a power loss.",
+        );
+      }
     } finally {
       await rm(temp, { force: true });
     }
