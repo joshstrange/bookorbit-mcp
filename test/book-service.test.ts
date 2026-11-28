@@ -927,17 +927,21 @@ test("a published build sweeps the cache, removing old parser versions and keepi
       },
     ],
   };
-  // toc-v3 text could start with a leaked "<!DOCTYPE html>"; toc-v4 replaced it.
+  // toc-v3 text could start with a leaked "<!DOCTYPE html>"; toc-v4 fixed it.
   const leaked = { ...stale, parserVersion: "toc-v3" };
-  await cache.write(stale, { parsed, texts: ["old"] });
-  await cache.write(leaked, { parsed, texts: ["old"] });
-  assert.ok(await cache.read(stale));
-  assert.ok(await cache.read(leaked));
+  // toc-v4 dropped everything after an unclosed DOCTYPE or processing
+  // instruction; toc-v5 ends it at the next ">".
+  const previous = { ...stale, parserVersion: "toc-v4" };
+  for (const identity of [stale, leaked, previous]) {
+    await cache.write(identity, { parsed, texts: ["old"] });
+    assert.ok(await cache.read(identity));
+  }
   await service.getParsedBook(327);
   await service.sweepCache();
   assert.equal(await cache.read(stale), null);
+  assert.equal(await cache.read(leaked), null);
   assert.equal(
-    await cache.read(leaked),
+    await cache.read(previous),
     null,
     "the previous EPUB parser version is swept",
   );

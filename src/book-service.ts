@@ -99,9 +99,12 @@ const SNIPPET_CONTEXT = 140;
 /**
  * Part of the cache identity; bump it whenever the extraction or fingerprint
  * changes. toc-v4: XML declarations, DOCTYPEs, processing instructions and
- * comments no longer leak into the text.
+ * comments no longer leak into the text. toc-v5: an unclosed DOCTYPE or
+ * processing instruction ends at the next ">" instead of hiding the rest of
+ * the chapter, and a "]" inside a quoted DOCTYPE value no longer ends the
+ * internal subset.
  */
-const PARSER_VERSION = "toc-v4";
+const PARSER_VERSION = "toc-v5";
 /** The same for PDF text extraction (pdf.js), versioned separately. */
 const PDF_PARSER_VERSION = "pdf-v1";
 /** Cache parser versions in use; the cache sweep deletes every other one. */
