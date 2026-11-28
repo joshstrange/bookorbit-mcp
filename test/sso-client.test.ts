@@ -460,6 +460,7 @@ test("an older copy on disk is not adopted", async (t) => {
 });
 
 test("a network failure during refresh is retried on the next call, once per call", async (t) => {
+  t.mock.method(console, "error", () => undefined);
   const state = { valid: 1, failNetwork: true };
   const { client, refreshes } = await setup(
     t,

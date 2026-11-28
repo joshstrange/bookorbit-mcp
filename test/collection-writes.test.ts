@@ -216,7 +216,8 @@ test("an unknown book in add or remove gets the book-id hint, not the collection
   assert.doesNotMatch(out.text, /already deleted/);
 });
 
-test("collection writes are never retried and report an unconfirmed outcome", async () => {
+test("collection writes are never retried and report an unconfirmed outcome", async (t) => {
+  t.mock.method(console, "error", () => undefined);
   for (const [, , method, path] of WRITES)
     assert.equal(isRetryableRequest(method, path), false, `${method} ${path}`);
   for (const [name, args] of WRITES)

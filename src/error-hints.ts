@@ -1,4 +1,4 @@
-import type { BookOrbitError } from "./bookorbit-client.js";
+import type { BookOrbitError, UpstreamNetworkError } from "./bookorbit-client.js";
 
 const APP_ATTEST_HINT =
   "This BookOrbit route requires App Attest, which only the iOS/Android apps can provide; no MCP credential can call it, so use the BookOrbit app for this data.";
@@ -126,4 +126,38 @@ export function remediationHint(error: BookOrbitError): string | undefined {
   if (error.status === 404)
     return NOT_FOUND_HINTS.find(([pattern]) => pattern.test(path))?.[1];
   return undefined;
+}
+
+const DROPPED =
+  "The connection to BookOrbit was closed before a response arrived, typically an idle connection that BookOrbit or a network hop (NAT, proxy, Docker networking) had already dropped.";
+const UNREACHABLE =
+  "BookOrbit's host did not answer the connection; check that it is up and reachable from where this server runs (firewall, VPN, Docker network).";
+const NETWORK_HINTS: Record<string, string> = {
+  ECONNRESET: DROPPED,
+  EPIPE: DROPPED,
+  ECONNABORTED: DROPPED,
+  UND_ERR_SOCKET: DROPPED,
+  UND_ERR_CLOSED: DROPPED,
+  ECONNREFUSED:
+    "Nothing accepted the connection at BOOKORBIT_URL: BookOrbit is not running there, or is restarting (during an update, say); check that it is up and that the host and port are right.",
+  ENOTFOUND:
+    "The host name in BOOKORBIT_URL did not resolve; check the name and this machine's DNS.",
+  EAI_AGAIN:
+    "The host name in BOOKORBIT_URL did not resolve (DNS lookup failed); check this machine's DNS.",
+  ETIMEDOUT: UNREACHABLE,
+  UND_ERR_CONNECT_TIMEOUT: UNREACHABLE,
+  EHOSTUNREACH: UNREACHABLE,
+  ENETUNREACH: UNREACHABLE,
+  EHOSTDOWN: UNREACHABLE,
+};
+
+/** A one-line hint for a request that got no response, by its cause code. */
+export function networkHint(error: UpstreamNetworkError): string {
+  if (error.timedOut)
+    return "BookOrbit did not answer within 30 s; check that it is running and not overloaded.";
+  const hint = NETWORK_HINTS[error.detail];
+  if (hint) return hint;
+  if (/CERT|SSL|TLS/.test(error.detail))
+    return "BookOrbit's TLS certificate was not accepted; check the host name in BOOKORBIT_URL, or let Node trust the certificate (NODE_EXTRA_CA_CERTS).";
+  return "Check that BookOrbit is reachable at BOOKORBIT_URL from where this server runs.";
 }

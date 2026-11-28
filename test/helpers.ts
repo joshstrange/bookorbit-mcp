@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
 import { z } from "zod";
 import { BookOrbitClient } from "../src/bookorbit-client.js";
 import type { BookService } from "../src/book-service.js";
@@ -71,4 +72,16 @@ export function tools(
     };
   };
   return { call, configs };
+}
+
+/** What Node's fetch throws when a pooled connection was reset under it. */
+export const reset = (code = "ECONNRESET") =>
+  new TypeError("fetch failed", {
+    cause: Object.assign(new Error(`read ${code}`), { code }),
+  });
+
+/** Capture the client's stderr lines for one test. */
+export function stderrLines(t: TestContext): () => string[] {
+  const mock = t.mock.method(console, "error", () => undefined);
+  return () => mock.mock.calls.map((call) => String(call.arguments[0]));
 }

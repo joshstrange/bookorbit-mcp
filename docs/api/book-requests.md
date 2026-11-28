@@ -55,7 +55,7 @@ When the target's library is `book_per_folder` and, since v3.10, accepts an eboo
 
 Response: `{requestId,title,authors,mediaKind,status,preferredFormats,subscribed,targetLibraryId,targetLibraryName,targetFolderId,matchedBookId,targetBookId,statusReason,createdAt,updatedAt}`. `subscribed:true` means BookOrbit folded the submission into an existing request. Subscriber identities and download details are omitted.
 
-The beta request DTO stores integer series indices. Fractional metadata labels are omitted from that field rather than silently truncated; title, ISBN and provider identity preserve the selection. Provider record lookup failures prevent creation. A lost/invalid submission response is reported as uncertain and never retried automatically; inspect BookOrbit Requests before retrying.
+The beta request DTO stores integer series indices. Fractional metadata labels are omitted from that field rather than silently truncated; title, ISBN and provider identity preserve the selection. Provider record lookup failures prevent creation; a network failure during the lookup says "The book request was not sent, so nothing changed", with the cause code. A lost/invalid submission response is reported as uncertain ("Could not confirm the book request submission; BookOrbit may or may not have created it (…)", with the cause code) and never retried automatically; inspect BookOrbit Requests (`list_my_book_requests`) before retrying.
 
 ## Follow up on your requests
 

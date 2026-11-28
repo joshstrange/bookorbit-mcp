@@ -119,7 +119,8 @@ test("refusals BookOrbit makes before writing say no book changed", async () => 
   }
 });
 
-test("a gateway error or lost response on set_read_status is reported as unconfirmed, once", async () => {
+test("a gateway error or lost response on set_read_status is reported as unconfirmed, once", async (t) => {
+  t.mock.method(console, "error", () => undefined);
   assert.equal(isRetryableRequest("POST", PATH), false);
   for (const reply of [502, 503, 504, "network"] as const) {
     const { client, requests } = recordingClient(() => {

@@ -46,7 +46,9 @@ A date after today in the user's timezone is a 400 `READING_DATE_STARTED_IN_FUTU
 Books are processed in sequential batches of 50, each batch with `Promise.allSettled` and one transaction per book. The first failure is thrown after the rest of its batch, and every earlier batch, has committed. So an error from this route does **not** mean nothing changed. The MCP adds a line to the tool error:
 
 - after 401, 403, 404, 429, `READING_DATE_*_IN_FUTURE` or `READING_DATES_STATUS_CONFLICT`: BookOrbit refused before writing, so no book should have changed;
-- after any other error, a 5xx, a timeout or a lost connection: some books may already have changed; check them with `get_book` or `get_reading_attempts` instead of retrying blindly.
+- after any other error, a 5xx, a timeout or a lost connection: some books may already have changed; check them with `get_book` or `get_reading_attempts` instead of retrying blindly. A lost connection names its cause code (such as `ECONNRESET`).
+
+A network failure while signing in, before the write is sent, says instead that it was not sent, so nothing changed (this applies to `set_rating` too).
 
 Replaying the same body converges (a second `read` finds the read already completed), so the tool is annotated idempotent; a replay across midnight can still stamp a different implied "today". It is never retried automatically.
 

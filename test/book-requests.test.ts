@@ -47,6 +47,10 @@ const result = {
   },
   subscribed: false,
 };
+const resetError = () =>
+  new TypeError("fetch failed", {
+    cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
+  });
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -354,6 +358,7 @@ test("request permission failures stop search before querying providers", async 
 });
 
 test("a lost submission response reports an uncertain outcome and never repeats the write", async (t) => {
+  t.mock.method(console, "error", () => undefined);
   const { client, calls } = await setup(t, (path) => {
     if (path === "/book-requests") throw new TypeError("connection lost");
   });
@@ -366,6 +371,46 @@ test("a lost submission response reports an uncertain outcome and never repeats 
     (out.content as Array<{ text: string }>)[0].text,
     /confirm.*submission.*Check BookOrbit Requests/,
   );
+  assert.equal(calls.filter((call) => call.path === "/book-requests").length, 1);
+});
+
+test("a reset during the provider lookup says the request was not sent", async (t) => {
+  const lines = t.mock.method(console, "error", () => undefined);
+  const { client, calls } = await setup(t, (path) => {
+    if (path.startsWith("/metadata-fetch/lookup?")) throw resetError();
+  });
+  const out = await client.callTool({
+    name: "request_book",
+    arguments: { providerKey: "openLibrary", providerId: "OL123W" },
+  });
+  const text = (out.content as Array<{ text: string }>)[0].text;
+  assert.equal(out.isError, true);
+  assert.match(
+    text,
+    /^Error: The book request was not sent, so nothing changed: looking up the selected record failed first \(No response from BookOrbit for GET \/metadata-fetch\/lookup: fetch failed \(ECONNRESET\)\)\. Trying again is safe\./,
+  );
+  assert.match(text, /\nHint: The connection to BookOrbit was closed/);
+  assert.doesNotMatch(text, /OL123W/, "the query string stays out of the message");
+  assert.equal(calls.filter((call) => call.path === "/book-requests").length, 0);
+  assert.equal(lines.mock.callCount(), 2);
+  assert.doesNotMatch(String(lines.mock.calls[0].arguments[0]), /OL123W|openLibrary/);
+});
+
+test("a reset on the submission is not confirmed, with the cause and where to check", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  const { client, calls } = await setup(t, (path, init) => {
+    if (path === "/book-requests" && init.method === "POST") throw resetError();
+  });
+  const out = await client.callTool({
+    name: "request_book",
+    arguments: { providerKey: "openLibrary", providerId: "OL123W" },
+  });
+  const text = (out.content as Array<{ text: string }>)[0].text;
+  assert.match(
+    text,
+    /^Error: Could not confirm the book request submission; BookOrbit may or may not have created it \(No response from BookOrbit for POST \/book-requests: fetch failed \(ECONNRESET\)\)\. Check BookOrbit Requests \(list_my_book_requests\) before retrying\./,
+  );
+  assert.match(text, /\nHint: The connection to BookOrbit was closed/);
   assert.equal(calls.filter((call) => call.path === "/book-requests").length, 1);
 });
 

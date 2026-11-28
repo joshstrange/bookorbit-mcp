@@ -2,7 +2,14 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WriteNotConfirmedError, type BookOrbitClient } from "./bookorbit-client.js";
 import type { AnnotationNotes } from "./annotation-notes.js";
 import type { BookService } from "./book-service.js";
-import { errorText, fail, hasMarkerColor, ok, shapeAnnotation } from "./tool-utils.js";
+import {
+  beforeSendText,
+  errorText,
+  fail,
+  hasMarkerColor,
+  ok,
+  shapeAnnotation,
+} from "./tool-utils.js";
 import type { Annotation } from "./types.js";
 import { writeGuard } from "./write-tools.js";
 import {
@@ -84,7 +91,13 @@ export function registerAnnotationWriteTools(
         });
       } catch (error) {
         // Found before anything is sent: nothing was created.
-        return fail(errorText(error));
+        return fail(
+          beforeSendText(
+            error,
+            "the annotation create",
+            "reading the book to place the quote",
+          ),
+        );
       }
       const color = marker.toUpperCase();
       const body: CreateAnnotationBody = {
@@ -165,7 +178,9 @@ export function registerAnnotationWriteTools(
       try {
         found = await findMarked(client, bookId, annotationId, marker);
       } catch (error) {
-        return fail(errorText(error));
+        return fail(
+          beforeSendText(error, "the annotation delete", "checking its marker"),
+        );
       }
       if (found === "unchecked")
         return fail(

@@ -8,7 +8,7 @@ import { BookService, type EpubBuildLimits } from "../src/book-service.js";
 import { BookCache } from "../src/cache.js";
 import { AnnotationNotes } from "../src/annotation-notes.js";
 import { DEFAULT_AI_ANNOTATION_COLOR } from "../src/config.js";
-import { json, recordingClient, tools } from "./helpers.js";
+import { json, recordingClient, reset, stderrLines, tools } from "./helpers.js";
 
 const MARKER = DEFAULT_AI_ANNOTATION_COLOR;
 
@@ -178,13 +178,17 @@ async function harness(
     annotationNotes?: AnnotationNotes;
     limits?: Partial<EpubBuildLimits>;
     files?: Record<string, string>;
+    /** Requests whose connection is reset before any response. */
+    reset?: (method: string, route: string) => boolean;
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), "bookorbit-annotation-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const { client, requests } = recordingClient(
-    upstream(writes, options.marked, { ...FILES, ...options.files }),
-  );
+  const answer = upstream(writes, options.marked, { ...FILES, ...options.files });
+  const { client, requests } = recordingClient((path, init) => {
+    if (options.reset?.(init.method ?? "GET", path.split("?")[0])) throw reset();
+    return answer(path, init);
+  });
   const service = new BookService(client, new BookCache(dir), options.limits);
   const { call, configs } = tools(client, service, options);
   const writesSent = () => requests.filter((r) => r.method !== "GET");
@@ -365,6 +369,7 @@ test("create_annotation is EPUB only: a PDF is refused without downloading it", 
 });
 
 test("create_annotation is never retried and reports 502/503/504/network as unconfirmed", async (t) => {
+  t.mock.method(console, "error", () => undefined);
   assert.equal(isRetryableRequest("POST", "/books/7/annotations"), false);
   assert.equal(isRetryableRequest("DELETE", "/books/7/annotations/55"), false);
   for (const reply of [502, 503, 504, "network"] as const) {
@@ -572,6 +577,7 @@ test("delete_annotation reports a 404 as not found or already deleted", async (t
 });
 
 test("delete_annotation is never retried and reports 502/503/504/network as unconfirmed", async (t) => {
+  t.mock.method(console, "error", () => undefined);
   for (const reply of [502, 503, 504, "network"] as const) {
     const { call, writesSent } = await harness(t, () =>
       reply === "network" ? "network" : json({ message: "gateway" }, reply),
@@ -653,5 +659,69 @@ test("a create BookOrbit accepted with an unexpected reply is not reported as re
     /accepted the annotation but returned an unexpected response.*get_annotations/,
   );
   assert.doesNotMatch(out.text, /no annotation was created/);
+  assert.equal(writesSent().length, 1);
+});
+
+test("delete_annotation: a reset during the marker lookup says the delete was not sent", async (t) => {
+  const lines = stderrLines(t);
+  const { call, requests } = await harness(t, () => new Response(null, { status: 204 }), {
+    reset: (method, route) => method === "GET" && route === "/books/7/annotations",
+  });
+  const out = await call("delete_annotation", { bookId: 7, annotationId: 55 });
+  assert.equal(out.result.isError, true);
+  assert.match(
+    out.text,
+    /^Error: The annotation delete was not sent, so nothing changed: checking its marker failed first \(No response from BookOrbit for GET \/books\/7\/annotations: fetch failed \(ECONNRESET\)\)\. Trying again is safe\./,
+  );
+  assert.match(out.text, /\nHint: The connection to BookOrbit was closed/);
+  assert.doesNotMatch(out.text, /Could not confirm/);
+  assert.ok(!requests.some((r) => r.method === "DELETE"));
+  assert.equal(lines().length, 2, "the lookup GET was tried twice, each logged");
+});
+
+test("delete_annotation: a reset on the DELETE is not confirmed, with the cause and get_annotations", async (t) => {
+  stderrLines(t);
+  const { call, writesSent } = await harness(
+    t,
+    () => new Response(null, { status: 204 }),
+    {
+      reset: (method) => method === "DELETE",
+    },
+  );
+  const out = await call("delete_annotation", { bookId: 7, annotationId: 55 });
+  assert.equal(out.result.isError, true);
+  assert.match(
+    out.text,
+    /^Error: Could not confirm the annotation delete; BookOrbit may or may not have applied it \(No response from BookOrbit for DELETE \/books\/7\/annotations\/55: fetch failed \(ECONNRESET\)\)/,
+  );
+  assert.match(out.text, /\nHint: The connection to BookOrbit was closed/);
+  assert.match(out.text, /Check get_annotations for book 7/);
+  assert.equal(writesSent().length, 1, "never retried");
+});
+
+test("create_annotation: a reset while reading the chapter says the create was not sent", async (t) => {
+  stderrLines(t);
+  const { call, writesSent } = await harness(t, undefined, {
+    reset: (method, route) => method === "GET" && route === "/epub/7/info",
+  });
+  const out = await call("create_annotation", QUOTE);
+  assert.equal(out.result.isError, true);
+  assert.match(
+    out.text,
+    /^Error: The annotation create was not sent, so nothing changed: .*\(No response from BookOrbit for GET \/epub\/7\/info: fetch failed \(ECONNRESET\)\)\. Trying again is safe\./,
+  );
+  assert.match(out.text, /\nHint: /);
+  assert.equal(writesSent().length, 0);
+});
+
+test("create_annotation: a reset on the POST is not confirmed, with the cause and get_annotations", async (t) => {
+  stderrLines(t);
+  const { call, writesSent } = await harness(t, undefined, {
+    reset: (method) => method === "POST",
+  });
+  const out = await call("create_annotation", QUOTE);
+  assert.match(out.text, /^Error: Could not confirm the annotation create; .*ECONNRESET/);
+  assert.match(out.text, /\nHint: The connection to BookOrbit was closed/);
+  assert.match(out.text, /Check get_annotations for book 7/);
   assert.equal(writesSent().length, 1);
 });

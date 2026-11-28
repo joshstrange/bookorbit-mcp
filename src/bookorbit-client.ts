@@ -222,6 +222,8 @@ export const RESPONSE_LIMITS: Readonly<ResponseLimits> = Object.freeze({
   resource: 32 * 1024 * 1024,
 });
 
+/** Each attempt's timeout. */
+export const REQUEST_TIMEOUT_MS = 30_000;
 /** Delay before the single retry of a read. */
 export const RETRY_DELAY_MS = 300;
 /** Default cooldown after BookOrbit rejects the password login. */
@@ -248,10 +250,72 @@ export function isRetryableRequest(method: string, path: string): boolean {
   return verb === "POST" && RETRYABLE_QUERY_POSTS.some((pattern) => pattern.test(route));
 }
 
-/** fetch's network failure is a TypeError; a timeout is retried only for a GET. */
+/** A network failure is retried; a timeout only for a GET. */
 function isTransientFailure(error: unknown, method: string): boolean {
-  if (error instanceof TypeError) return true;
-  return method === "GET" && (error as { name?: unknown })?.name === "TimeoutError";
+  return error instanceof UpstreamNetworkError && (!error.timedOut || method === "GET");
+}
+
+/**
+ * The code (or, without one, the message) of what made fetch fail: Node's
+ * fetch throws `TypeError("fetch failed")` and puts the socket error in
+ * `cause` (ECONNRESET, UND_ERR_SOCKET, ECONNREFUSED, ...), sometimes nested
+ * or inside an AggregateError. Empty when there is no cause.
+ */
+export function networkCause(error: unknown): string {
+  let cause = (error as { cause?: unknown } | null)?.cause;
+  for (let depth = 0; cause && typeof cause === "object" && depth < 4; depth++) {
+    const c = cause as {
+      code?: unknown;
+      errors?: unknown;
+      cause?: unknown;
+      message?: unknown;
+    };
+    if (typeof c.code === "string" && c.code) return c.code;
+    const nested = Array.isArray(c.errors)
+      ? c.errors
+          .map((e) => (e as { code?: unknown } | null)?.code)
+          .find((code) => typeof code === "string" && code)
+      : undefined;
+    if (typeof nested === "string") return nested;
+    if (!c.cause && typeof c.message === "string" && c.message)
+      return c.message.slice(0, 200);
+    cause = c.cause;
+  }
+  return "";
+}
+
+/**
+ * A request that got no response: the connection failed, was reset, or the
+ * attempt timed out. `detail` is the cause code (ECONNRESET, ...); the
+ * message names the method and the path without its query.
+ */
+export class UpstreamNetworkError extends Error {
+  readonly detail: string;
+  readonly timedOut: boolean;
+  constructor(
+    readonly method: string,
+    readonly path: string,
+    error: unknown,
+  ) {
+    const timedOut = (error as { name?: unknown } | null)?.name === "TimeoutError";
+    const detail = timedOut
+      ? `timed out after ${REQUEST_TIMEOUT_MS / 1000} s`
+      : networkCause(error);
+    super(
+      timedOut
+        ? `No response from BookOrbit for ${method} ${path} within ${REQUEST_TIMEOUT_MS / 1000} s (timed out)`
+        : `No response from BookOrbit for ${method} ${path}: ${(error as Error).message}${detail ? ` (${detail})` : ""}`,
+      { cause: error },
+    );
+    this.name = "UpstreamNetworkError";
+    this.detail = detail;
+    this.timedOut = timedOut;
+  }
+}
+
+/** The not-sent wording shared by every write: nothing changed, so it is safe to repeat. */
+export function notSentMessage(what: string, reason: string): string {
+  return `${what[0].toUpperCase()}${what.slice(1)} was not sent, so nothing changed: ${reason}. Trying again is safe.`;
 }
 
 export class BookOrbitError extends Error {
@@ -274,8 +338,10 @@ export class BookOrbitError extends Error {
  * 5xx, a timeout or a lost connection. Writes are never retried automatically.
  */
 /**
- * A write BookOrbit refused (401) whose re-authentication then failed: the
- * write was never applied, so callers must not report an uncertain outcome.
+ * A write that was never applied: BookOrbit refused it (401) and the
+ * re-authentication failed, or a network failure came before it was sent
+ * (signing in, or the tool's own lookup). Callers must not report an
+ * uncertain outcome.
  */
 export class WriteNotSentError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
@@ -289,6 +355,12 @@ const authFailures = new WeakSet<object>();
 function markAuthFailure(error: unknown): never {
   if (typeof error === "object" && error !== null) authFailures.add(error);
   throw error;
+}
+/** What went wrong with a sent write: the HTTP error, or the network failure with its cause. */
+function writeFailureDetail(error: unknown): string {
+  return error instanceof BookOrbitError
+    ? `BookOrbit error (${error.status}) on ${error.path}: ${error.message}`
+    : (error as Error).message;
 }
 function authFailureDetail(error: unknown): string {
   return error instanceof BookOrbitError
@@ -544,7 +616,7 @@ export class BookOrbitClient {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) throw await this.extractError(res, path);
     return res.json();
@@ -752,10 +824,23 @@ export class BookOrbitClient {
       provider: opts.providerKey,
       id: opts.providerId,
     });
-    const candidate = (await this.getJson(
-      `/metadata-fetch/lookup?${params}`,
-      metadataCandidateSchema.nullable(),
-    )) as z.infer<typeof metadataCandidateSchema> | null;
+    let candidate: z.infer<typeof metadataCandidateSchema> | null;
+    try {
+      candidate = (await this.getJson(
+        `/metadata-fetch/lookup?${params}`,
+        metadataCandidateSchema.nullable(),
+      )) as z.infer<typeof metadataCandidateSchema> | null;
+    } catch (error) {
+      if (error instanceof UpstreamNetworkError)
+        throw new WriteNotSentError(
+          notSentMessage(
+            "the book request",
+            `looking up the selected record failed first (${error.message})`,
+          ),
+          { cause: error },
+        );
+      throw error;
+    }
     if (!candidate)
       throw new Error(
         "Selected provider record is unavailable. Search again before requesting the book.",
@@ -799,8 +884,8 @@ export class BookOrbitClient {
           { cause: error },
         );
       if (error instanceof BookOrbitError && error.status < 500) throw error;
-      throw new Error(
-        "Could not confirm book request submission. Check BookOrbit Requests before retrying.",
+      throw new WriteNotConfirmedError(
+        `Could not confirm the book request submission; BookOrbit may or may not have created it (${writeFailureDetail(error)}). Check BookOrbit Requests (list_my_book_requests) before retrying.`,
         { cause: error },
       );
     }
@@ -948,14 +1033,14 @@ export class BookOrbitClient {
   async addBooksToCollection(
     input: CollectionBooksInput,
   ): Promise<{ httpStatus: number; bookIds: number[]; collection: schemas.Collection }> {
-    return this.writeCollectionBooks(input, "POST", "adding the books");
+    return this.writeCollectionBooks(input, "POST", "the book addition");
   }
 
   /** Remove books from a collection (DELETE /collections/{id}/books with a JSON body, 200). */
   async removeBooksFromCollection(
     input: CollectionBooksInput,
   ): Promise<{ httpStatus: number; bookIds: number[]; collection: schemas.Collection }> {
-    return this.writeCollectionBooks(input, "DELETE", "removing the books");
+    return this.writeCollectionBooks(input, "DELETE", "the book removal");
   }
 
   private async writeCollectionBooks(
@@ -1530,7 +1615,7 @@ export class BookOrbitClient {
   /** Public GET /health, sent without credentials; a network failure throws. */
   async getHealth(): Promise<{ status: "up" } | { status: "down"; httpStatus: number }> {
     const res = await this.upstreamFetch("/health", {
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     const body = (await res.json().catch(() => null)) as { status?: unknown } | null;
     return res.ok && body?.status === "ok"
@@ -1669,7 +1754,16 @@ export class BookOrbitClient {
     body: unknown,
     what: string,
   ): Promise<Response> {
-    await this.ensureAuthentication();
+    try {
+      await this.ensureAuthentication();
+    } catch (error) {
+      if (error instanceof UpstreamNetworkError)
+        throw new WriteNotSentError(
+          notSentMessage(what, `signing in to BookOrbit failed first (${error.message})`),
+          { cause: error },
+        );
+      throw error;
+    }
     try {
       return await this.authFetch(
         path,
@@ -1688,12 +1782,8 @@ export class BookOrbitClient {
           { cause: error },
         );
       if (error instanceof BookOrbitError && error.status < 500) throw error;
-      const detail =
-        error instanceof BookOrbitError
-          ? `BookOrbit error (${error.status}) on ${error.path}: ${error.message}`
-          : (error as Error).message;
       throw new WriteNotConfirmedError(
-        `Could not confirm ${what}; BookOrbit may or may not have applied it (${detail}).`,
+        `Could not confirm ${what}; BookOrbit may or may not have applied it (${writeFailureDetail(error)}).`,
         { cause: error },
       );
     }
@@ -1728,7 +1818,7 @@ export class BookOrbitClient {
     if (this.accessToken) headers.set("Authorization", `Bearer ${this.accessToken}`);
     return this.upstreamFetch(
       path,
-      { ...init, headers, signal: AbortSignal.timeout(30_000) },
+      { ...init, headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
       maxBytes,
     );
   }
@@ -1752,6 +1842,21 @@ export class BookOrbitClient {
       });
     } catch (error) {
       if (isRedirectFailure(error)) throw new UpstreamRedirectError(route);
+      if (
+        error instanceof TypeError ||
+        (error as { name?: unknown } | null)?.name === "TimeoutError"
+      ) {
+        const failure = new UpstreamNetworkError(
+          (init.method ?? "GET").toUpperCase(),
+          route,
+          error,
+        );
+        // One line per failed attempt; never headers, bodies or the query.
+        console.error(
+          `bookorbit-mcp: ${failure.method} ${route} got no response from BookOrbit (${failure.detail || (error as Error).message}).`,
+        );
+        throw failure;
+      }
       throw error;
     }
     if (res.status >= 300 && res.status < 400 && res.status !== 304) {
@@ -1766,7 +1871,7 @@ export class BookOrbitClient {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
       const error = await this.extractError(res, path);
@@ -1775,7 +1880,7 @@ export class BookOrbitClient {
       }
       if (path === "/auth/login" && res.status === 403) {
         const options = await this.upstreamFetch("/auth/login-options", {
-          signal: AbortSignal.timeout(30_000),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         if (options.ok) {
           const parsed = z

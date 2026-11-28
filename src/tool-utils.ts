@@ -1,5 +1,11 @@
-import { BookOrbitError } from "./bookorbit-client.js";
-import { remediationHint } from "./error-hints.js";
+import {
+  BookOrbitError,
+  UpstreamNetworkError,
+  WriteNotSentError,
+  networkCause,
+  notSentMessage,
+} from "./bookorbit-client.js";
+import { networkHint, remediationHint } from "./error-hints.js";
 import type {
   Annotation,
   BookListItem,
@@ -157,7 +163,36 @@ export function errorText(err: unknown): string {
       (hint ? `\nHint: ${hint}` : "")
     );
   }
-  return `Error: ${(err as Error).message}`;
+  const network = findNetworkError(err);
+  if (network) return `Error: ${(err as Error).message}\nHint: ${networkHint(network)}`;
+  // e.g. a body cut off mid-read ("terminated"): still name the socket error.
+  const message = (err as Error).message;
+  const cause = err instanceof TypeError ? networkCause(err) : "";
+  return `Error: ${message}${cause && !message.includes(cause) ? ` (${cause})` : ""}`;
+}
+
+/** The request failure behind an error, through at most a few `cause` links. */
+function findNetworkError(err: unknown): UpstreamNetworkError | undefined {
+  let current = err;
+  for (let depth = 0; current && depth < 5; depth++) {
+    if (current instanceof UpstreamNetworkError) return current;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+/**
+ * A write tool's failure before its write was sent (a lookup or check):
+ * a network failure says the write was not sent, so nothing changed.
+ */
+export function beforeSendText(err: unknown, what: string, step: string): string {
+  if (!findNetworkError(err)) return errorText(err);
+  return errorText(
+    new WriteNotSentError(
+      notSentMessage(what, `${step} failed first (${(err as Error).message})`),
+      { cause: err },
+    ),
+  );
 }
 
 /**

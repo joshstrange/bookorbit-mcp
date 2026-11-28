@@ -115,6 +115,7 @@ test("get_server_info returns only whitelisted version, user and auth fields", a
 });
 
 test("get_server_info reports each failing part instead of failing the call", async (t) => {
+  t.mock.method(console, "error", () => undefined);
   const { call } = await setup(t, { apiKey: FAKE_KEY }, (path) => {
     if (path === "/health") throw new TypeError("fetch failed");
     if (path === "/app-info") return json({ message: "Invalid API key" }, 401);

@@ -56,7 +56,8 @@ test("a missing library_edit_metadata permission explains that ratings still nee
   assert.equal(requests.length, 1);
 });
 
-test("set_rating is never retried and reports an unconfirmed outcome", async () => {
+test("set_rating is never retried and reports an unconfirmed outcome", async (t) => {
+  t.mock.method(console, "error", () => undefined);
   assert.equal(isRetryableRequest("POST", PATH), false);
   for (const reply of [502, 503, 504, "network"] as const) {
     const { client, requests } = recordingClient(() => {

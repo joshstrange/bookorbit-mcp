@@ -1,9 +1,10 @@
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   BookOrbitClient,
   BookOrbitError,
   RETRY_DELAY_MS,
+  UpstreamNetworkError,
   isRetryableRequest,
 } from "../src/bookorbit-client.js";
 
@@ -39,6 +40,11 @@ function scripted(
   });
   return { client, calls };
 }
+
+// Every network failure logs one stderr line; these tests check the retries.
+beforeEach((t) => {
+  t.mock.method(console, "error", () => undefined);
+});
 
 test("the retry delay is short", () => {
   assert.ok(RETRY_DELAY_MS >= 250 && RETRY_DELAY_MS <= 500);
@@ -100,7 +106,10 @@ test("read-only query POSTs are retried after a 5xx gateway error or network err
 
 test("a timed-out POST is never retried, even a read-only query", async () => {
   const { client, calls } = scripted([timeout()], page);
-  await assert.rejects(client.queryBooks({}), { name: "TimeoutError" });
+  await assert.rejects(
+    client.queryBooks({}),
+    (error: unknown) => error instanceof UpstreamNetworkError && error.timedOut,
+  );
   assert.deepEqual(calls, ["POST /books/query"]);
 });
 
