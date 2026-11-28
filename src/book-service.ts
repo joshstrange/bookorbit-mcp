@@ -17,6 +17,8 @@ import { htmlToText } from "./html-to-text.js";
 import {
   AnchorError,
   anchorQuote,
+  findMatches,
+  MAX_QUOTE_MATCHES,
   normalizeQuote,
   spineItemCfi,
   type QuoteAnchor,
@@ -122,12 +124,20 @@ export interface EpubBuildLimits {
   maxXhtmlBytes: number;
   /** Total characters of extracted text, written to the cache. */
   maxTextChars: number;
+  /**
+   * UTF-8 bytes of the one XHTML file create_annotation parses and matches
+   * in. The work is synchronous and linear (about 0.5 s at the limit), so
+   * the cap bounds how long one call holds the event loop; chapters this
+   * size are rare (a whole novel in one file is about 2 MiB).
+   */
+  maxAnnotationXhtmlBytes: number;
 }
 export const EPUB_BUILD_LIMITS: Readonly<EpubBuildLimits> = Object.freeze({
   maxSections: 2000,
   maxSpineFiles: 1000,
   maxXhtmlBytes: 64 * 1024 * 1024,
   maxTextChars: 32_000_000,
+  maxAnnotationXhtmlBytes: 8 * 1024 * 1024,
 });
 
 /**
@@ -422,6 +432,15 @@ export class BookService {
       this.fetchFile(bookId, file.id, section.spineHref),
       this.fetchFile(bookId, file.id, info.containerPath),
     ]);
+    const xhtmlBytes = Buffer.byteLength(xhtml, "utf8");
+    const limit = this.limits.maxAnnotationXhtmlBytes;
+    if (xhtmlBytes > limit)
+      throw new Error(
+        `Cannot annotate ${where}: its XHTML file is ${xhtmlBytes} bytes, over the ${limit}-byte limit for annotation (${formatMiB(limit)}), so the MCP does not parse it. Highlight the passage in BookOrbit's reader instead.`,
+      );
+    // The text get_chapter returned, from the text cache (built once, then
+    // reused), rather than a second extraction of the chapter on every call.
+    const cachedText = await this.getSectionText(bookId, chapter, file.id);
     try {
       const spineCfi = spineItemCfi(opf, item.idref, ordinal);
       const placed = anchorQuote(xhtml, {
@@ -432,13 +451,12 @@ export class BookService {
         occurrence: opts.occurrence,
       });
       // The cached chapter text comes from the same file; both views must agree.
-      const extracted = countOccurrences(
-        normalizeQuote(htmlToText(xhtml, section.startAnchor, section.endAnchor)),
-        normalizeQuote(quote),
-      );
+      const extracted =
+        findMatches(normalizeQuote(cachedText), normalizeQuote(quote))?.length ??
+        MAX_QUOTE_MATCHES + 1;
       if (extracted !== placed.occurrences)
         throw new AnchorError(
-          `the chapter text has the quote ${extracted} times but its markup ${placed.occurrences}, so the MCP cannot tell which passage is meant`,
+          `the chapter text has the quote ${extracted > MAX_QUOTE_MATCHES ? `more than ${MAX_QUOTE_MATCHES}` : extracted} times but its markup ${placed.occurrences}, so the MCP cannot tell which passage is meant`,
         );
       return {
         ...placed,
@@ -699,17 +717,6 @@ function pdfPageAt(text: string, at: number, fallback: number): number {
 }
 
 /** Matches of `needle` in `haystack`, overlapping ones included. */
-function countOccurrences(haystack: string, needle: string): number {
-  let count = 0;
-  for (
-    let at = haystack.indexOf(needle);
-    at !== -1;
-    at = haystack.indexOf(needle, at + 1)
-  )
-    count++;
-  return count;
-}
-
 function formatMiB(bytes: number): string {
   return `${Math.round((bytes / 1024 / 1024) * 10) / 10} MiB`;
 }

@@ -518,6 +518,7 @@ test("EPUB build limits default to the documented generous values", () => {
     maxSpineFiles: 1000,
     maxXhtmlBytes: 64 * 1024 * 1024,
     maxTextChars: 32_000_000,
+    maxAnnotationXhtmlBytes: 8 * 1024 * 1024,
   });
 });
 

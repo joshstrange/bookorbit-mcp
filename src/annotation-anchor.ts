@@ -313,11 +313,17 @@ const FOLD: Record<string, string> = {
 /** Invisible characters dropped from both sides when matching. */
 const IGNORED = new Set(["­", "​", "‌", "‍", "⁠"]);
 
-interface StreamChar {
-  /** Folded character used for matching; " " for a collapsed whitespace run. */
-  match: string;
-  node?: XmlNode;
-  offset?: number;
+/**
+ * The section's text as matched, with whitespace collapsed: `haystack[i]` is
+ * folded, or " " for a collapsed run, and comes from `nodes[node[i]]` at
+ * UTF-16 offset `offset[i]` (node -1 for a collapsed run). Two typed arrays
+ * instead of an object per character keep a large chapter's footprint small.
+ */
+interface SectionStream {
+  haystack: string;
+  nodes: XmlNode[];
+  node: Int32Array;
+  offset: Int32Array;
 }
 
 type StreamToken =
@@ -345,12 +351,29 @@ function streamTokens(node: XmlNode, out: StreamToken[]): void {
   }
 }
 
+/** JavaScript's `\s`, one UTF-16 code unit at a time, without a regex per character. */
+function isSpace(code: number): boolean {
+  return (
+    (code >= 0x09 && code <= 0x0d) ||
+    code === 0x20 ||
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  );
+}
+
 /** The section's characters with whitespace collapsed, each mapped to its text node. */
 function sectionStream(
   docElement: XmlNode,
   startAnchor: string | null,
   endAnchor: string | null,
-): StreamChar[] {
+): SectionStream {
   const tokens: StreamToken[] = [];
   streamTokens(docElement, tokens);
   let from = 0;
@@ -365,25 +388,71 @@ function sectionStream(
     );
     if (i >= 0) to = i;
   }
-  const out: StreamChar[] = [];
+  const section = tokens.slice(from, to);
+  let capacity = 0;
+  for (const token of section)
+    if (token.kind === "text") capacity += token.node.data!.length;
+  // Each character, plus at most one collapsed space before it.
+  const node = new Int32Array(capacity * 2);
+  const offset = new Int32Array(capacity * 2);
+  const nodes: XmlNode[] = [];
+  const chunks: string[] = [];
+  let length = 0;
   let space = false;
-  for (const token of tokens.slice(from, to)) {
+  for (const token of section) {
     if (token.kind === "break") space = true;
     if (token.kind !== "text") continue;
     const data = token.node.data!;
-    for (let offset = 0; offset < data.length; offset++) {
-      const ch = data[offset];
-      if (/\s/.test(ch)) {
+    const index = nodes.push(token.node) - 1;
+    let chunk = "";
+    for (let at = 0; at < data.length; at++) {
+      const code = data.charCodeAt(at);
+      if (isSpace(code)) {
         space = true;
         continue;
       }
+      const ch = data[at];
       if (IGNORED.has(ch)) continue;
-      if (space && out.length) out.push({ match: " " });
+      if (space && length) {
+        chunk += " ";
+        node[length] = -1;
+        length++;
+      }
       space = false;
-      out.push({ match: FOLD[ch] ?? ch, node: token.node, offset });
+      chunk += FOLD[ch] ?? ch;
+      node[length] = index;
+      offset[length] = at;
+      length++;
     }
+    chunks.push(chunk);
   }
-  return out;
+  return {
+    haystack: chunks.join(""),
+    nodes,
+    node: node.subarray(0, length),
+    offset: offset.subarray(0, length),
+  };
+}
+
+/** More matches than this and the quote is refused as too common. */
+export const MAX_QUOTE_MATCHES = 1000;
+
+/**
+ * Start positions of `needle` in `haystack`, overlapping ones included, or
+ * null past MAX_QUOTE_MATCHES. Stopping there bounds the search: each match
+ * costs at most the needle's length to confirm.
+ */
+export function findMatches(haystack: string, needle: string): number[] | null {
+  const matches: number[] = [];
+  for (
+    let at = haystack.indexOf(needle);
+    at !== -1;
+    at = haystack.indexOf(needle, at + 1)
+  ) {
+    if (matches.length === MAX_QUOTE_MATCHES) return null;
+    matches.push(at);
+  }
+  return matches;
 }
 
 /** The quote as it is matched: folded, invisible characters dropped, whitespace collapsed. */
@@ -427,14 +496,11 @@ export function anchorQuote(xhtml: string, options: AnchorOptions): QuoteAnchor 
     options.startAnchor,
     options.endAnchor,
   );
-  const haystack = stream.map((c) => c.match).join("");
-  const matches: number[] = [];
-  for (
-    let at = haystack.indexOf(needle);
-    at !== -1;
-    at = haystack.indexOf(needle, at + 1)
-  )
-    matches.push(at);
+  const matches = findMatches(stream.haystack, needle);
+  if (matches === null)
+    throw new AnchorError(
+      `the quote appears more than ${MAX_QUOTE_MATCHES} times in this chapter; use a longer quote`,
+    );
   if (matches.length === 0)
     throw new AnchorError(
       "the quote was not found in this chapter. Copy the passage exactly as get_chapter or get_book_text returned it (whitespace, curly quotes and soft hyphens may differ), and check the chapter index",
@@ -452,22 +518,23 @@ export function anchorQuote(xhtml: string, options: AnchorOptions): QuoteAnchor 
     );
   const n = occurrence ?? 1;
   const at = matches[n - 1];
-  const first = stream[at];
-  const last = stream[at + needle.length - 1];
+  // A match never starts or ends on a collapsed space: the needle is trimmed.
+  const point = (i: number, end: boolean) => ({
+    node: stream.nodes[stream.node[i]],
+    offset: stream.offset[i] + (end ? 1 : 0),
+  });
+  const first = point(at, false);
+  const last = point(at + needle.length - 1, true);
   const docElement = doc.documentElement;
   const local = buildRange(
-    nodeToParts(first.node!, first.offset!, docElement),
-    nodeToParts(last.node!, last.offset! + 1, docElement),
+    nodeToParts(first.node, first.offset, docElement),
+    nodeToParts(last.node, last.offset, docElement),
   );
   const cfi = joinIndirection(options.spineCfi, local);
-  const point = (c: StreamChar, end: boolean) => ({
-    node: c.node!,
-    offset: c.offset! + (end ? 1 : 0),
-  });
-  const text = rangeText(docElement, point(first, false), point(last, true));
+  const text = rangeText(docElement, first, last);
   // Resolve the CFI string back the way the reader does: it must cover
   // exactly the range the quote was matched at.
-  if (text === null || resolveCfiText(xhtml, cfi) !== text)
+  if (text === null || resolveInDocument(docElement, cfi) !== text)
     throw new AnchorError("the computed CFI does not resolve back to the quote");
   return { cfi, text, occurrence: n, occurrences: matches.length };
 }
@@ -506,10 +573,13 @@ function rangeText(
  * to text.
  */
 export function resolveCfiText(xhtml: string, cfi: string): string | null {
-  const doc = parseChapter(xhtml);
+  return resolveInDocument(parseChapter(xhtml).documentElement, cfi);
+}
+
+function resolveInDocument(docElement: XmlNode, cfi: string): string | null {
   const { start, end } = parseRange(cfi);
-  const from = partsToNode(doc.documentElement, start);
-  const to = partsToNode(doc.documentElement, end);
+  const from = partsToNode(docElement, start);
+  const to = partsToNode(docElement, end);
   if (!from || !to) return null;
-  return rangeText(doc.documentElement, from, to);
+  return rangeText(docElement, from, to);
 }

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isRetryableRequest } from "../src/bookorbit-client.js";
-import { BookService } from "../src/book-service.js";
+import { BookService, type EpubBuildLimits } from "../src/book-service.js";
 import { BookCache } from "../src/cache.js";
 import { AnnotationNotes } from "../src/annotation-notes.js";
 import { DEFAULT_AI_ANNOTATION_COLOR } from "../src/config.js";
@@ -95,6 +95,7 @@ type Reply = Response | "network";
 function upstream(
   writes: (method: string, path: string, body: unknown) => Reply,
   marked: () => object[] = () => [saved()],
+  files: Record<string, string> = FILES,
 ) {
   return (path: string, init: RequestInit): Response => {
     const method = init.method ?? "GET";
@@ -113,8 +114,9 @@ function upstream(
       return json(book(8, [{ ...epubFile, id: 80, format: "pdf", filename: "s.pdf" }]));
     if (route === "/epub/7/info") return json(info);
     const file = /^\/epub\/7\/file\/(.+)$/.exec(route)?.[1];
-    if (file && FILES[file])
-      return new Response(FILES[file], {
+    if (route === "/auth/me") return json({ id: 1, username: "synthetic" });
+    if (file && files[file])
+      return new Response(files[file], {
         headers: { "content-type": "application/xhtml+xml" },
       });
     if (route === "/books/7/annotations") return json(annotationPage(marked()));
@@ -174,12 +176,16 @@ async function harness(
     /** The book's marker-colored annotations, as delete_annotation's lookup lists them. */
     marked?: () => object[];
     annotationNotes?: AnnotationNotes;
+    limits?: Partial<EpubBuildLimits>;
+    files?: Record<string, string>;
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), "bookorbit-annotation-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const { client, requests } = recordingClient(upstream(writes, options.marked));
-  const service = new BookService(client, new BookCache(dir));
+  const { client, requests } = recordingClient(
+    upstream(writes, options.marked, { ...FILES, ...options.files }),
+  );
+  const service = new BookService(client, new BookCache(dir), options.limits);
   const { call, configs } = tools(client, service, options);
   const writesSent = () => requests.filter((r) => r.method !== "GET");
   return { call, configs, requests, writesSent, dir };
@@ -293,6 +299,53 @@ test("an ambiguous or missing quote is refused before anything is sent", async (
     occurrence: 2,
   });
   assert.equal((writesSent()[0].body as any).cfi, "epubcfi(/6/2!/4/2,/1:15,/1:20)");
+});
+
+test("a chapter over the annotation size limit is refused before anything is sent", async (t) => {
+  const { call, writesSent } = await harness(t, undefined, {
+    limits: { maxAnnotationXhtmlBytes: 200 },
+  });
+  const out = await call("create_annotation", QUOTE);
+  assert.equal(out.result.isError, true);
+  assert.match(
+    out.text,
+    /Cannot annotate chapter 1 \(The Bell\): its XHTML file is \d+ bytes, over the 200-byte limit for annotation/,
+  );
+  assert.equal(writesSent().length, 0);
+});
+
+test("create_annotation reuses the text cache: repeat calls on a large chapter stay fast", async (t) => {
+  // About 3 MiB in 20,000 paragraphs, where extracting the text takes about
+  // 2 s. Every call used to extract it again (and parse the XHTML twice).
+  const body = Array.from(
+    { length: 20_000 },
+    (_, i) =>
+      `<p class="x" id="p${i}">Lorem ipsum dolor sit amet, <em>consectetur</em> adipiscing &amp; elit sed do <a href="#n${i}">eiusmod</a> tempor, marker ${i}.</p>`,
+  ).join("\n");
+  const { call, writesSent } = await harness(t, undefined, {
+    files: { "OEBPS/c1.xhtml": page(body, "Opening") },
+  });
+  // The quote comes from get_chapter, which builds the text cache once.
+  let start = performance.now();
+  const read = await call("get_chapter", { bookId: 7, chapter: 0, maxChars: 100 });
+  const build = performance.now() - start;
+  assert.notEqual(read.result.isError, true, read.text);
+  start = performance.now();
+  for (const n of [17, 9_999, 19_998]) {
+    const out = await call("create_annotation", {
+      bookId: 7,
+      chapter: 0,
+      quote: `tempor, marker ${n}.`,
+    });
+    assert.notEqual(out.result.isError, true, out.text);
+  }
+  const calls = performance.now() - start;
+  assert.equal(writesSent().length, 3);
+  // A ratio, so a slow machine slows both sides alike.
+  assert.ok(
+    calls < build,
+    `three creates took ${calls.toFixed(0)} ms, the text build ${build.toFixed(0)} ms`,
+  );
 });
 
 test("create_annotation is EPUB only: a PDF is refused without downloading it", async (t) => {
