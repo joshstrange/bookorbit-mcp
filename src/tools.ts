@@ -104,11 +104,18 @@ function locators(section: {
   };
 }
 
+export interface ToolOptions {
+  /** Register no write tool (BOOKORBIT_READ_ONLY). Default false. */
+  readOnly?: boolean;
+}
+
 export function registerTools(
   server: McpServer,
   client: BookOrbitClient,
   service: BookService,
+  options: ToolOptions = {},
 ): void {
+  const writes = !options.readOnly;
   server.registerTool(
     "search_books",
     {
@@ -1304,7 +1311,7 @@ export function registerTools(
   registerDiscoveryTools(server, client);
   registerReadingStateTools(server, client);
   registerBrowseTools(server, client);
-  registerBookRequestTools(server, client);
-  registerServerInfoTools(server, client);
-  registerWriteTools(server, client);
+  registerBookRequestTools(server, client, { writes });
+  registerServerInfoTools(server, client, { writes });
+  if (writes) registerWriteTools(server, client);
 }

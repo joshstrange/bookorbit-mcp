@@ -1,6 +1,6 @@
 # Server info
 
-`get_server_info` combines three BookOrbit routes into one connection check. Each part is fetched independently; a failure becomes an `{ "error": "..." }` value for that part, so the tool tells "server down" (health unreachable or down) from "bad credentials" (401 on the user and app info). The MCP also reports its own name/version and the configured auth mode (`api_key`, `token`, `sso` or `password`), never the credential.
+`get_server_info` combines three BookOrbit routes into one connection check. Each part is fetched independently; a failure becomes an `{ "error": "..." }` value for that part, so the tool tells "server down" (health unreachable or down) from "bad credentials" (401 on the user and app info). The MCP also reports its own name/version, the configured auth mode (`api_key`, `token`, `sso` or `password`), never the credential, and `writes`: `"disabled"` when `BOOKORBIT_READ_ONLY` is set (no write tool is registered), otherwise `"enabled"`. `writes` describes the MCP's tool surface, not the credential: a write key still permits writes upstream.
 
 Verified against the v3.10.0 source.
 
@@ -35,6 +35,7 @@ Synthetic example of the tool output:
 {
   "mcp": { "name": "bookorbit-mcp", "version": "0.5.0" },
   "authMode": "api_key",
+  "writes": "enabled",
   "health": { "status": "up" },
   "bookorbit": { "version": "v3.10.0", "features": ["reading-history", "book-links"] },
   "user": {

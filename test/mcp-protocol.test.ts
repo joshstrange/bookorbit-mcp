@@ -486,3 +486,62 @@ test("MCP PDF text is downloaded through the reader serve route and paged whole"
   assert.ok(!requests.some((request) => request.path.startsWith("/epub/")));
   assert.ok(!requests.some((request) => request.path.includes("/download")));
 });
+
+/** buildServer as stdio and HTTP mode build it, over a client that must not be called. */
+async function connectBuilt(t: TestContext, options?: { readOnly?: boolean }) {
+  const dir = await mkdtemp(join(tmpdir(), "bookorbit-read-only-"));
+  const api = new BookOrbitClient({
+    baseUrl: "https://synthetic.invalid",
+    token: "synthetic-session",
+    fetchImpl: (async () => {
+      throw new Error("tools/list must not call BookOrbit");
+    }) as unknown as typeof fetch,
+  });
+  const server = buildServer(api, new BookService(api, new BookCache(dir)), options);
+  const client = new Client({ name: "test-client", version: "1" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  t.after(async () => {
+    await client.close();
+    await server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  return client;
+}
+
+test("read-only mode registers no write tool and its instructions do not mention writes", async (t) => {
+  const full = await connectBuilt(t);
+  const fullNames = (await full.listTools()).tools.map((tool) => tool.name);
+  const client = await connectBuilt(t, { readOnly: true });
+  const { tools } = await client.listTools();
+  const names = tools.map((tool) => tool.name);
+  assert.equal(names.length, fullNames.length - WRITE_TOOLS.length);
+  assert.deepEqual(
+    names,
+    fullNames.filter((name) => !WRITE_TOOLS.includes(name)),
+  );
+  for (const tool of tools) {
+    assert.equal(tool.annotations?.readOnlyHint, true, tool.name);
+    assert.doesNotMatch(tool.description ?? "", /^WRITE:/, tool.name);
+  }
+  const instructions = client.getInstructions() ?? "";
+  assert.match(instructions, /get_book.*list_chapters.*get_chapter/s);
+  assert.doesNotMatch(instructions, /WRITE|request_book|change server state/i);
+  for (const name of instructions.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [])
+    assert.ok(names.includes(name), `instructions name an unknown tool: ${name}`);
+  // Calling a write tool fails as an unknown tool rather than reaching BookOrbit.
+  const refused = await client
+    .callTool({ name: "set_rating", arguments: { bookIds: [1], rating: 5 } })
+    .then(
+      (result) => result.isError === true,
+      () => true,
+    );
+  assert.equal(refused, true);
+});
+
+test("the default (writes enabled) server lists every write tool", async (t) => {
+  const client = await connectBuilt(t, { readOnly: false });
+  const names = (await client.listTools()).tools.map((tool) => tool.name);
+  for (const name of WRITE_TOOLS) assert.ok(names.includes(name), name);
+});

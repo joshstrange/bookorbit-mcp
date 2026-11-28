@@ -367,3 +367,36 @@ test("with no usable method, the error says how to sign in, including SSO", asyn
     /SSO session file .* expired.*run bookorbit-mcp login again/s,
   );
 });
+
+// --- read-only mode ----------------------------------------------------------
+
+test("BOOKORBIT_READ_ONLY unset or blank keeps the write tools", () => {
+  assert.equal(loadConfig(PASSWORD_ENV).readOnly, false);
+  assert.equal(loadConfig({ ...PASSWORD_ENV, BOOKORBIT_READ_ONLY: " " }).readOnly, false);
+});
+
+test("BOOKORBIT_READ_ONLY accepts true, 1 and yes in any case", () => {
+  for (const value of ["true", "1", "yes", "TRUE", " Yes "])
+    assert.equal(
+      loadConfig({ ...PASSWORD_ENV, BOOKORBIT_READ_ONLY: value }).readOnly,
+      true,
+      value,
+    );
+});
+
+test("any other BOOKORBIT_READ_ONLY value stops startup with an error naming it", () => {
+  for (const bad of ["false", "0", "no", "on", "readonly"])
+    assert.throws(
+      () => loadConfig({ ...PASSWORD_ENV, BOOKORBIT_READ_ONLY: bad }),
+      new RegExp(
+        `BOOKORBIT_READ_ONLY must be true, 1 or yes.*unset it to enable writes.*\\(got "${bad}"\\)`,
+      ),
+    );
+});
+
+test("read-only mode adds one startup notice", () => {
+  assert.deepEqual(
+    configNotices(loadConfig({ ...PASSWORD_ENV, BOOKORBIT_READ_ONLY: "yes" })),
+    ["bookorbit-mcp: BOOKORBIT_READ_ONLY is set; no write tools are registered."],
+  );
+});

@@ -14,6 +14,8 @@ export interface AppConfig {
   cacheDir: string;
   /** Wall-clock limit on one PDF text extraction (PDF_EXTRACT_TIMEOUT_MS, default 90 s). */
   pdfExtractTimeoutMs: number;
+  /** BOOKORBIT_READ_ONLY: register no write tool at all. */
+  readOnly: boolean;
   /** The SSO session file path (used for SSO, and written by `bookorbit-mcp login`). */
   sessionFile: string;
   /** Why an existing session file is not used, for a stderr notice (never a secret). */
@@ -43,6 +45,16 @@ function pdfExtractTimeout(env: NodeJS.ProcessEnv): number {
       `PDF_EXTRACT_TIMEOUT_MS must be a whole number of milliseconds from 1 to ${MAX_TIMER_MS} (got "${raw}").`,
     );
   return ms;
+}
+
+/** BOOKORBIT_READ_ONLY: true, 1 or yes (any case); unset or blank means writes stay enabled. */
+function readOnlyMode(env: NodeJS.ProcessEnv): boolean {
+  const raw = env.BOOKORBIT_READ_ONLY?.trim();
+  if (!raw) return false;
+  if (["true", "1", "yes"].includes(raw.toLowerCase())) return true;
+  throw new Error(
+    `BOOKORBIT_READ_ONLY must be true, 1 or yes to turn off the write tools; unset it to enable writes (got "${raw}").`,
+  );
 }
 
 /** BOOKORBIT_SESSION_FILE, or sso-session.json in CACHE_DIR. */
@@ -103,7 +115,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ? "BOOKORBIT_SESSION_FILE"
     : `the SSO session file (${sessionFile})`;
   const pdfExtractTimeoutMs = pdfExtractTimeout(env);
-  const base = { cacheDir, pdfExtractTimeoutMs, sessionFile, blankAuthVariables };
+  const readOnly = readOnlyMode(env);
+  const base = {
+    cacheDir,
+    pdfExtractTimeoutMs,
+    readOnly,
+    sessionFile,
+    blankAuthVariables,
+  };
 
   if (apiKey || token) {
     const sessionExists = readSessionFileSync(sessionFile).status !== "missing";
@@ -186,6 +205,10 @@ export function configNotices(config: AppConfig): string[] {
   if (config.sessionNotice) notices.push(config.sessionNotice);
   const notice = authNotice(config);
   if (notice) notices.push(notice);
+  if (config.readOnly)
+    notices.push(
+      "bookorbit-mcp: BOOKORBIT_READ_ONLY is set; no write tools are registered.",
+    );
   return notices;
 }
 

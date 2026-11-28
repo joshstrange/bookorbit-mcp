@@ -45,7 +45,12 @@ const me = {
 
 type Handler = (path: string, headers: Headers) => Response | Promise<Response>;
 
-async function setup(t: TestContext, auth: Partial<ClientConfig>, handler: Handler) {
+async function setup(
+  t: TestContext,
+  auth: Partial<ClientConfig>,
+  handler: Handler,
+  options?: { readOnly?: boolean },
+) {
   const dir = await mkdtemp(join(tmpdir(), "bookorbit-server-info-"));
   const requests: Array<{ path: string; authorization: string | null }> = [];
   const api = new BookOrbitClient({
@@ -58,7 +63,7 @@ async function setup(t: TestContext, auth: Partial<ClientConfig>, handler: Handl
       return handler(path, headers);
     }) as typeof fetch,
   });
-  const server = buildServer(api, new BookService(api, new BookCache(dir)));
+  const server = buildServer(api, new BookService(api, new BookCache(dir)), options);
   const client = new Client({ name: "test-client", version: "1" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -89,6 +94,7 @@ test("get_server_info returns only whitelisted version, user and auth fields", a
   assert.deepEqual(data, {
     mcp: { name: SERVER_NAME, version: SERVER_VERSION },
     authMode: "api_key",
+    writes: "enabled",
     health: { status: "up" },
     bookorbit: { version: "v3.10.0", features: ["reading-history", "book-links"] },
     user: {
@@ -149,6 +155,22 @@ test("get_server_info in password mode reports a down server and never the passw
   assert.deepEqual(data.bookorbit, { version: "Local build", features: [] });
   assert.equal(data.user.authenticationMethod, "password");
   assert.ok(!text.includes("synthetic-password") && !text.includes("synthetic-access"));
+});
+
+test("get_server_info reports writes disabled in read-only mode", async (t) => {
+  const { call } = await setup(
+    t,
+    { apiKey: FAKE_KEY },
+    (path) => {
+      if (path === "/health") return json({ status: "ok" });
+      if (path === "/app-info") return json(appInfo);
+      if (path === "/auth/me") return json(me);
+      throw new Error(`Unexpected test HTTP request: ${path}`);
+    },
+    { readOnly: true },
+  );
+  const { data } = await call();
+  assert.equal(data.writes, "disabled");
 });
 
 test("get_server_info is advertised as a read-only tool", async (t) => {

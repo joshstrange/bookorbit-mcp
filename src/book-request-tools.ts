@@ -63,6 +63,7 @@ function shapeRequest(r: BookRequestItem) {
 export function registerBookRequestTools(
   server: McpServer,
   client: BookOrbitClient,
+  { writes = true }: { writes?: boolean } = {},
 ): void {
   server.registerTool(
     "search_requestable_books",
@@ -116,6 +117,8 @@ export function registerBookRequestTools(
     async ({ requestId }) =>
       guard(async () => ok(shapeRequest(await client.getBookRequest(requestId)))),
   );
+  // The only write here; read-only mode leaves it out.
+  if (!writes) return;
   server.registerTool(
     "request_book",
     {

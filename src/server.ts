@@ -26,7 +26,7 @@ async function main(): Promise<void> {
   // Prune old cache generations in the background; it never blocks a request.
   void service.sweepCache();
 
-  const server = buildServer(client, service);
+  const server = buildServer(client, service, { readOnly: config.readOnly });
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

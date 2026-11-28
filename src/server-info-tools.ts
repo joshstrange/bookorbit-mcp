@@ -20,6 +20,7 @@ async function probe<T>(
 export function registerServerInfoTools(
   server: McpServer,
   client: BookOrbitClient,
+  { writes = true }: { writes?: boolean } = {},
 ): void {
   server.registerTool(
     "get_server_info",
@@ -27,7 +28,7 @@ export function registerServerInfoTools(
       title: "Get server info",
       annotations: READ_ONLY_ANNOTATIONS,
       description:
-        "Check the connection: the MCP server name/version, which auth mode is configured (api_key, token, sso or password; never the secret), BookOrbit health, the BookOrbit version and feature flags, and the authenticated user (id, username, authenticationMethod, permissions). Each part reports its own error, so a failed health check means the server is down and a 401 on the user means bad credentials.",
+        "Check the connection: the MCP server name/version, which auth mode is configured (api_key, token, sso or password; never the secret), whether this server's write tools are enabled or disabled (BOOKORBIT_READ_ONLY), BookOrbit health, the BookOrbit version and feature flags, and the authenticated user (id, username, authenticationMethod, permissions). Each part reports its own error, so a failed health check means the server is down and a 401 on the user means bad credentials.",
       inputSchema: {},
     },
     async () =>
@@ -46,6 +47,7 @@ export function registerServerInfoTools(
         return ok({
           mcp: { name: SERVER_NAME, version: SERVER_VERSION },
           authMode: client.authMode,
+          writes: writes ? "enabled" : "disabled",
           health,
           bookorbit,
           user,

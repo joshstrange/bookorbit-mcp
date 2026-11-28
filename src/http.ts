@@ -25,9 +25,12 @@ function main(): void {
   // Prune old cache generations in the background; it never blocks a request.
   void service.sweepCache();
 
-  const handler = createMcpHttpHandler(() => buildServer(client, service), {
-    allowedHosts,
-  });
+  const handler = createMcpHttpHandler(
+    () => buildServer(client, service, { readOnly: config.readOnly }),
+    {
+      allowedHosts,
+    },
+  );
   const server = createServer((req, res) => {
     handler(req, res).catch((err: unknown) => {
       console.error(`MCP HTTP handler failed: ${(err as Error).message}`);

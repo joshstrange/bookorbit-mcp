@@ -63,7 +63,11 @@ function fakeUpstream() {
   return { stats, fetchImpl };
 }
 
-async function startHttp(t: TestContext, allowedHosts?: string[]) {
+async function startHttp(
+  t: TestContext,
+  allowedHosts?: string[],
+  options?: { readOnly?: boolean },
+) {
   const dir = await mkdtemp(join(tmpdir(), "bookorbit-http-"));
   const upstream = fakeUpstream();
   const client = new BookOrbitClient({
@@ -74,7 +78,7 @@ async function startHttp(t: TestContext, allowedHosts?: string[]) {
   });
   const service = new BookService(client, new BookCache(dir));
   const server = createServer(
-    createMcpHttpHandler(() => buildServer(client, service), { allowedHosts }),
+    createMcpHttpHandler(() => buildServer(client, service, options), { allowedHosts }),
   );
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
@@ -118,6 +122,20 @@ test("initialize then tools/list over HTTP lists the same tools as stdio", async
     tools.map((tool) => tool.name),
     expected,
   );
+});
+
+test("read-only HTTP mode lists no write tool", async (t) => {
+  const { base, client, service } = await startHttp(t, undefined, { readOnly: true });
+  const mcp = await connectClient(t, base);
+  const { tools } = await mcp.listTools();
+  const all = await stdioToolNames(client, service);
+  assert.ok(tools.length > 0 && tools.length < all.length);
+  for (const tool of tools) {
+    assert.equal(tool.annotations?.readOnlyHint, true, tool.name);
+    assert.doesNotMatch(tool.description ?? "", /^WRITE:/, tool.name);
+  }
+  assert.ok(!tools.some((tool) => tool.name === "request_book"));
+  assert.doesNotMatch(mcp.getInstructions() ?? "", /WRITE|request_book/);
 });
 
 test("two concurrent tool calls share one BookOrbit login", async (t) => {
