@@ -118,3 +118,36 @@ test("a section made only of a prolog is empty", () => {
     "",
   );
 });
+
+/** Run `fn` and fail if it takes longer than `ms` (guards against ReDoS-style blowups). */
+function within(ms: number, fn: () => unknown): void {
+  const start = performance.now();
+  fn();
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < ms, `took ${elapsed.toFixed(0)} ms (limit ${ms} ms)`);
+}
+
+test("an unterminated DOCTYPE with a repeated internal subset is linear, not exponential", () => {
+  const hostile = "<!DOCTYPE" + "[]".repeat(512 * 1024) + "<p>tail</p>";
+  within(1000, () => htmlToText(hostile));
+  within(1000, () => htmlToText("<!DOCTYPE" + "[]".repeat(60)));
+});
+
+test("repeated unterminated comments, CDATA and processing instructions are linear", () => {
+  const mib = 1024 * 1024;
+  for (const unit of ["<!--", "<![CDATA[", "<?", "<?x", "<!DOCTYPE", "<!"]) {
+    const hostile = unit.repeat(Math.ceil(mib / unit.length));
+    within(1000, () => htmlToText(`<p>before</p>${hostile}`));
+  }
+});
+
+test("an unterminated construct runs to the end of the input", () => {
+  assert.equal(htmlToText("<p>kept</p><!-- never closed <p>gone</p>"), "kept");
+  assert.equal(htmlToText("<p>kept</p><?pi never closed <p>gone</p>"), "kept");
+});
+
+test("a bare <! or <? in malformed text does not eat the paragraph", () => {
+  assert.equal(htmlToText("<p>Wait <! what?</p><p>Next</p>"), "Wait <! what?\n\nNext");
+  assert.equal(htmlToText("<p>Really <? sure</p><p>Next</p>"), "Really <? sure\n\nNext");
+  assert.equal(htmlToText("<p>Hey <!wow> there</p>"), "Hey <!wow> there");
+});
