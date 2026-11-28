@@ -218,18 +218,19 @@ test("create_annotation posts the CFI BookOrbit's reader would store, with the M
   );
 });
 
-test("create_annotation sends style and an explicit color, which drops the marker", async (t) => {
-  const { call, writesSent } = await harness(t);
+test("create_annotation always stores the marker: it has no color input", async (t) => {
+  const { call, configs, writesSent } = await harness(t);
+  // Another color would make an AI highlight indistinguishable from the user's.
+  assert.equal("color" in configs.get("create_annotation")!.inputSchema, false);
   const { data } = await call("create_annotation", {
     ...QUOTE,
     style: "underline",
-    color: "#facc15",
+    color: "#FACC15",
   });
-  assert.equal(writesSent()[0].body && (writesSent()[0].body as any).style, "underline");
-  assert.equal((writesSent()[0].body as any).color, "#FACC15");
+  assert.equal((writesSent()[0].body as any).style, "underline");
+  assert.equal((writesSent()[0].body as any).color, MARKER);
   assert.equal((writesSent()[0].body as any).note, undefined);
-  assert.equal(data.annotation.createdByMcp, false);
-  assert.match(data.note, /delete_annotation will refuse it/);
+  assert.equal(data.annotation.createdByMcp, true);
 });
 
 test("the marker color follows BOOKORBIT_AI_ANNOTATION_COLOR", async (t) => {

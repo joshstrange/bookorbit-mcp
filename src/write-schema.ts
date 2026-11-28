@@ -224,13 +224,6 @@ export const createAnnotationInputShape = {
     .enum(ANNOTATION_STYLES)
     .optional()
     .describe("How the reader draws it. Default highlight."),
-  color: z
-    .string()
-    .regex(/^#[0-9A-Fa-f]{6}$/, "Use a #RRGGBB color")
-    .optional()
-    .describe(
-      "A #RRGGBB color. Omit it: the default is this MCP's marker color, which is how list_annotations and get_annotations flag createdByMcp and what delete_annotation requires. Any other color makes an ordinary annotation that delete_annotation will refuse.",
-    ),
   occurrence: z
     .number()
     .int()

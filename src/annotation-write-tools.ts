@@ -69,7 +69,7 @@ export function registerAnnotationWriteTools(
         "WRITE: Highlight a passage in an EPUB, with an optional note, as the user's own annotation (POST /books/{bookId}/annotations). EPUB only for now; PDFs are refused. " +
         "Pass the exact passage you read with get_chapter or get_book_text as quote, and its MCP chapter index; the server finds it in that chapter's XHTML and computes the EPUB CFI BookOrbit's reader uses, so the highlight shows in the BookOrbit reader and syncs like one made there. " +
         "If the quote appears more than once in the chapter, pass occurrence (1-based) or a longer quote; a missing quote is an error. " +
-        `It is stored in this MCP's marker color ${marker} unless you pass color, so list_annotations and get_annotations flag it createdByMcp and delete_annotation can undo it. ` +
+        `It is always stored in this MCP's marker color ${marker} (there is no color choice), so list_annotations and get_annotations flag it createdByMcp and delete_annotation can undo it. ` +
         "Not idempotent: a repeat creates a second annotation. Never retried automatically; after an unconfirmed outcome check get_annotations before trying again. Needs a write-access API key or a password login.",
       inputSchema: createAnnotationInputShape,
     },
@@ -84,7 +84,7 @@ export function registerAnnotationWriteTools(
         // Found before anything is sent: nothing was created.
         return fail(errorText(error));
       }
-      const color = (input.color ?? marker).toUpperCase();
+      const color = marker.toUpperCase();
       const body: CreateAnnotationBody = {
         cfi: placement.cfi,
         text: placement.text,
@@ -109,7 +109,7 @@ export function registerAnnotationWriteTools(
             annotation,
             note: annotation.createdByMcp
               ? `Stored in this MCP's marker color ${marker}; delete_annotation can remove it.`
-              : `Stored in ${color}, not this MCP's marker color ${marker}, so it is an ordinary annotation: delete_annotation will refuse it.`,
+              : `BookOrbit stored it as ${annotation.color}, not this MCP's marker color ${marker}, so delete_annotation will refuse it.`,
           });
         },
         (error) =>
