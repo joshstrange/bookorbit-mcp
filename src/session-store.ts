@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import {
+  mkdir,
+  open,
+  readFile,
+  rename,
+  rm,
+  stat,
+  type FileHandle,
+} from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
 
@@ -75,8 +83,43 @@ export function readSessionFileSync(path: string): SessionFileState {
   }
 }
 
+/** Platforms (and file systems) that cannot fsync a directory refuse with one of these. */
+const UNSUPPORTED_DIRECTORY_SYNC = new Set(["EISDIR", "EPERM", "EINVAL"]);
+
+/**
+ * fsync a directory, so a rename inside it survives a power loss. Platforms
+ * that refuse a directory fsync (EISDIR, EPERM, EINVAL; Windows among them)
+ * are ignored; any other error is thrown.
+ */
+export async function syncDirectory(
+  dir: string,
+  openDirectory: (path: string, flags: string) => Promise<FileHandle> = open,
+): Promise<void> {
+  const unsupported = (error: unknown) =>
+    UNSUPPORTED_DIRECTORY_SYNC.has((error as NodeJS.ErrnoException)?.code ?? "");
+  let handle: FileHandle;
+  try {
+    handle = await openDirectory(dir, "r");
+  } catch (error) {
+    if (unsupported(error)) return;
+    throw error;
+  }
+  try {
+    await handle.sync();
+  } catch (error) {
+    if (!unsupported(error)) throw error;
+  } finally {
+    await handle.close();
+  }
+}
+
 export class SessionStore {
   constructor(readonly path: string) {}
+
+  /** Make the rename durable; a test hook. */
+  protected async syncParent(dir: string): Promise<void> {
+    await syncDirectory(dir);
+  }
 
   async read(): Promise<SessionFileState> {
     try {
@@ -96,7 +139,9 @@ export class SessionStore {
 
   /**
    * Write the session atomically: a private temporary file in the same
-   * directory, flushed to disk, then renamed over the old one.
+   * directory, flushed to disk, renamed over the old one, then the directory
+   * flushed, so after a power loss the file is not the old copy whose
+   * refresh token BookOrbit has already rotated.
    */
   async save(session: StoredSession): Promise<void> {
     const body = JSON.stringify(storedSessionSchema.parse(session));
@@ -111,6 +156,7 @@ export class SessionStore {
         await handle.close();
       }
       await rename(temp, this.path);
+      await this.syncParent(dirname(this.path));
     } finally {
       await rm(temp, { force: true });
     }

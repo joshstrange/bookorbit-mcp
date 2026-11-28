@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionStore, readSessionFileSync } from "../src/session-store.js";
+import type { FileHandle } from "node:fs/promises";
+import {
+  SessionStore,
+  readSessionFileSync,
+  syncDirectory,
+  type StoredSession,
+} from "../src/session-store.js";
 import { syntheticSession } from "./session-fixture.js";
 
 async function tempDir(t: TestContext) {
@@ -67,4 +73,66 @@ test("corrupt, malformed or shared session files are invalid, with a reason and 
     assert.equal(state.status, "invalid");
     assert.match((state as { reason: string }).reason, /chmod 600/);
   }
+});
+
+test("after the rename, the parent directory is fsynced, with the new file in place", async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, "sso-session.json");
+  const synced: Array<{ dir: string; savedAt: string }> = [];
+  class Recording extends SessionStore {
+    protected override async syncParent(parent: string): Promise<void> {
+      const state = await this.read();
+      synced.push({
+        dir: parent,
+        savedAt: state.status === "ok" ? state.session.savedAt : "",
+      });
+      await super.syncParent(parent);
+    }
+  }
+  const session: StoredSession = syntheticSession({
+    savedAt: "2026-11-27T05:00:00.000Z",
+  });
+  await new Recording(path).save(session);
+  assert.deepEqual(synced, [{ dir, savedAt: "2026-11-27T05:00:00.000Z" }]);
+});
+
+test("syncDirectory opens the directory read-only, syncs and closes it", async () => {
+  const calls: string[] = [];
+  const handle = {
+    sync: async () => void calls.push("sync"),
+    close: async () => void calls.push("close"),
+  } as unknown as FileHandle;
+  await syncDirectory("/synthetic/dir", async (path, flags) => {
+    calls.push(`open ${String(path)} ${flags}`);
+    return handle;
+  });
+  assert.deepEqual(calls, ["open /synthetic/dir r", "sync", "close"]);
+});
+
+test("syncDirectory ignores platforms that refuse a directory fsync, but not other errors", async () => {
+  const failing = (code: string, at: "open" | "sync") => {
+    const error = Object.assign(new Error(code), { code });
+    let closed = false;
+    return {
+      closed: () => closed,
+      open: async () => {
+        if (at === "open") throw error;
+        return {
+          sync: async () => {
+            throw error;
+          },
+          close: async () => void (closed = true),
+        } as unknown as FileHandle;
+      },
+    };
+  };
+  for (const code of ["EISDIR", "EPERM", "EINVAL"])
+    for (const at of ["open", "sync"] as const) {
+      const fake = failing(code, at);
+      await syncDirectory("/synthetic/dir", fake.open);
+      if (at === "sync") assert.ok(fake.closed(), "the handle is closed");
+    }
+  const eio = failing("EIO", "sync");
+  await assert.rejects(syncDirectory("/synthetic/dir", eio.open), /EIO/);
+  assert.ok(eio.closed());
 });
