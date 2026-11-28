@@ -209,6 +209,8 @@ function payload(result: Awaited<ReturnType<Client["callTool"]>>) {
 /** Exactly the tools that change BookOrbit state (`readOnlyHint: false`). */
 const WRITE_TOOLS = [
   "request_book",
+  "create_annotation",
+  "delete_annotation",
   "set_read_status",
   "set_rating",
   "create_collection",
@@ -221,7 +223,7 @@ const WRITE_TOOLS = [
 test("MCP transport advertises the complete tool surface and validates arguments", async (t) => {
   const { client, requests } = await setup(t);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 61);
+  assert.equal(tools.length, 63);
   assert.equal(
     tools.some((tool) => tool.name === "get_reading_activity"),
     false,
@@ -275,6 +277,7 @@ test("tools/list marks external-provider tools open-world and request_book non-i
       .map((tool) => tool.name)
       .sort();
   assert.deepEqual(writes("destructiveHint"), [
+    "delete_annotation",
     "delete_collection",
     "remove_books_from_collection",
     "set_rating",
@@ -283,6 +286,7 @@ test("tools/list marks external-provider tools open-world and request_book non-i
   ]);
   assert.deepEqual(writes("idempotentHint"), [
     "add_books_to_collection",
+    "delete_annotation",
     "delete_collection",
     "remove_books_from_collection",
     "set_rating",

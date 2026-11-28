@@ -30,7 +30,9 @@ try {
   const { tools } = await client.listTools();
   const writes = [
     "add_books_to_collection",
+    "create_annotation",
     "create_collection",
+    "delete_annotation",
     "delete_collection",
     "remove_books_from_collection",
     "request_book",
@@ -38,7 +40,7 @@ try {
     "set_read_status",
     "update_collection",
   ];
-  assert.equal(tools.length, 61);
+  assert.equal(tools.length, 63);
   assert.deepEqual(
     tools
       .filter((tool) => tool.annotations?.readOnlyHint !== true)

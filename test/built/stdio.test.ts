@@ -19,7 +19,7 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
   version: string;
 };
 /** Every tool, and those left in read-only mode (all but the write tools). */
-const TOOL_COUNT = 61;
+const TOOL_COUNT = 63;
 const READ_TOOL_COUNT = 53;
 
 test(`the built dist/server.js initializes over stdio and lists all ${TOOL_COUNT} tools`, async (t) => {
@@ -64,6 +64,7 @@ test(`the built dist/server.js initializes over stdio and lists all ${TOOL_COUNT
     "get_book_text",
     "request_book",
     "set_rating",
+    "create_annotation",
   ])
     assert.ok(names.includes(name), name);
   // A current build: the newest input is present in the published schema.

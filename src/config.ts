@@ -16,6 +16,8 @@ export interface AppConfig {
   pdfExtractTimeoutMs: number;
   /** BOOKORBIT_READ_ONLY: register no write tool at all. */
   readOnly: boolean;
+  /** BOOKORBIT_AI_ANNOTATION_COLOR: the color that marks annotations this MCP creates. */
+  annotationColor: string;
   /** The SSO session file path (used for SSO, and written by `bookorbit-mcp login`). */
   sessionFile: string;
   /** Why an existing session file is not used, for a stderr notice (never a secret). */
@@ -55,6 +57,38 @@ function readOnlyMode(env: NodeJS.ProcessEnv): boolean {
   throw new Error(
     `BOOKORBIT_READ_ONLY must be true, 1 or yes to turn off the write tools; unset it to enable writes (got "${raw}").`,
   );
+}
+
+/**
+ * The default marker color for annotations this MCP creates: a light indigo
+ * that none of BookOrbit's highlight palettes offer, so the web reader, Kobo
+ * and KOReader never assign it to an annotation a person made.
+ */
+export const DEFAULT_AI_ANNOTATION_COLOR = "#A5B4FC";
+
+/**
+ * Every color BookOrbit v3.10.0 assigns (`packages/types/src/annotation.ts`:
+ * the web palette, KOReader's exact and app colors, and Kobo's four). A marker
+ * among them could match annotations a person made.
+ */
+const BOOKORBIT_PALETTE_COLORS: ReadonlySet<string> = new Set([
+  ...["#FACC15", "#4ADE80", "#38BDF8", "#F472B6", "#FB923C", "#F87171", "#84CC16"],
+  ...["#22D3EE", "#C084FC", "#9CA3AF"],
+  ...["#FF3300", "#FF8800", "#FFFF33", "#00AA66", "#88FF77", "#00FFEE", "#0066FF"],
+  ...["#EE00FF", "#808080"],
+  ...["#F6F3B3", "#C6E09E", "#B2E1E8", "#E8AFCF"],
+]);
+
+/** BOOKORBIT_AI_ANNOTATION_COLOR: a #RRGGBB color (upper-cased) outside BookOrbit's palettes. */
+function annotationColor(env: NodeJS.ProcessEnv): string {
+  const raw = env.BOOKORBIT_AI_ANNOTATION_COLOR?.trim();
+  if (!raw) return DEFAULT_AI_ANNOTATION_COLOR;
+  const color = raw.toUpperCase();
+  if (!/^#[0-9A-F]{6}$/.test(color) || BOOKORBIT_PALETTE_COLORS.has(color))
+    throw new Error(
+      `BOOKORBIT_AI_ANNOTATION_COLOR must be a #RRGGBB color that none of BookOrbit's highlight palettes use, so annotations this MCP creates stay distinguishable (got "${raw}").`,
+    );
+  return color;
 }
 
 /** BOOKORBIT_SESSION_FILE, or sso-session.json in CACHE_DIR. */
@@ -120,6 +154,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     cacheDir,
     pdfExtractTimeoutMs,
     readOnly,
+    annotationColor: annotationColor(env),
     sessionFile,
     blankAuthVariables,
   };

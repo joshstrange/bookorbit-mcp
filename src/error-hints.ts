@@ -117,6 +117,12 @@ export function remediationHint(error: BookOrbitError): string | undefined {
     return "You already have a collection with exactly this name (names are case-sensitive); list_collections shows it, or choose another name. After an unconfirmed create, this means the first create succeeded.";
   if (error.status === 404 && /One or more books were not found/i.test(error.message))
     return "At least one bookId does not exist; check the IDs with get_book, search_books or query_books.";
+  if (
+    error.status === 404 &&
+    /^\/books\/\d+\/annotations\/\d+$/.test(path) &&
+    /Annotation \d+ not found/i.test(error.message)
+  )
+    return "The annotation was not found or already deleted (deleted annotations sit in BookOrbit's trash); get_annotations lists the book's annotations.";
   if (error.status === 404)
     return NOT_FOUND_HINTS.find(([pattern]) => pattern.test(path))?.[1];
   return undefined;

@@ -400,3 +400,31 @@ test("read-only mode adds one startup notice", () => {
     ["bookorbit-mcp: BOOKORBIT_READ_ONLY is set; no write tools are registered."],
   );
 });
+
+// --- AI annotation marker color ----------------------------------------------
+
+test("the AI annotation color defaults to a color no BookOrbit palette uses", () => {
+  assert.equal(loadConfig(PASSWORD_ENV).annotationColor, "#A5B4FC");
+  assert.equal(
+    loadConfig({ ...PASSWORD_ENV, BOOKORBIT_AI_ANNOTATION_COLOR: " #12ab9f " })
+      .annotationColor,
+    "#12AB9F",
+  );
+});
+
+test("BOOKORBIT_AI_ANNOTATION_COLOR must be a #RRGGBB color outside BookOrbit's palettes", () => {
+  for (const bad of [
+    "yellow",
+    "#fff",
+    "12AB9F",
+    "#12AB9G",
+    "#FACC15",
+    "#c084fc",
+    "#F6F3B3",
+  ])
+    assert.throws(
+      () => loadConfig({ ...PASSWORD_ENV, BOOKORBIT_AI_ANNOTATION_COLOR: bad }),
+      /BOOKORBIT_AI_ANNOTATION_COLOR must be/,
+      bad,
+    );
+});

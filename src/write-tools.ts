@@ -29,7 +29,7 @@ const OVERWRITE_ANNOTATIONS = {
  * unconfirmed outcome), `afterSend` adds what the caller should check before
  * trying again. Errors found before sending carry no such note.
  */
-async function writeGuard(
+export async function writeGuard(
   fn: () => Promise<ToolResult>,
   afterSend: (error: BookOrbitError | WriteNotConfirmedError) => string | undefined,
 ): Promise<ToolResult> {

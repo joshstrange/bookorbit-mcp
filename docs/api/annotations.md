@@ -1,6 +1,6 @@
 # Annotations: highlights and notes
 
-These v3.2.0 endpoints read the configured user's annotations. All MCP annotation calls remain live and uncached; pages start at 1, page size defaults to 25 with maximum 100.
+These endpoints read the configured user's annotations; the [writes](#writes) create and delete EPUB annotations. All MCP annotation calls remain live and uncached; pages start at 1, page size defaults to 25 with maximum 100.
 
 ## Hub list
 
@@ -70,4 +70,32 @@ BookOrbit annotation chapter indices/CFIs describe its reader model. They are no
 
 Verified against [annotation types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/packages/types/src/annotation.ts), [response DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/annotation/dto/annotation-response.dto.ts), [hub DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/annotation/dto/annotation-hub.dto.ts), [per-book DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/annotation/dto/annotation-query.dto.ts), [hub service](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/annotation/annotation-hub.service.ts), and [per-book controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/annotation/annotation.controller.ts).
 
-Annotation writes, export, retry, restore, and sync operations are outside this MCP's scope.
+## Writes
+
+MCP tools: `create_annotation` and `delete_annotation` (not registered in read-only mode, `BOOKORBIT_READ_ONLY`). Both need a session or a write-access API key; the controller declares no permission or App Attest requirement, and BookOrbit checks library access on the book (`verifyBookAccess`, a 404 for a book you cannot see). Neither is retried (`isRetryableRequest`): a 5xx, timeout or lost connection is reported as unconfirmed.
+
+### `POST /api/v1/books/{bookId}/annotations`
+
+`CreateAnnotationDto` (`dto/create-annotation.dto.ts`) takes exactly one location, `cfi` (with a non-empty `text`) or `pdf` (with `bookFileId`), plus optional `bookFileId`, `color` (string, at most 20), `style` (`ANNOTATION_STYLES`: `highlight`, `underline`, `strikethrough`, `squiggly`, `invert`), `note` and `chapterTitle` (at most 500). Defaults are color `yellow` and style `highlight`. The service checks that `bookFileId` belongs to the book, inserts the annotation and an `exact` `cfi` position for that file in one transaction, emits the annotation achievement event, and returns `AnnotationResponseDto` (201). `origin` is always `web`: BookOrbit records no client identity on an annotation. The MCP sends EPUB annotations only:
+
+```json
+{
+  "cfi": "epubcfi(/6/4!/4/4,/1:9,/3:6)",
+  "text": "rang twice, loudly, over",
+  "bookFileId": 70,
+  "color": "#A5B4FC",
+  "style": "highlight",
+  "note": "Optional note.",
+  "chapterTitle": "The Bell"
+}
+```
+
+**How the MCP computes `cfi`.** The web reader stores `view.getCFI(index, range)` (`client/public/assets/foliate/view.js`): the spine item's CFI, from `CFI.fromElements($$itemref)` over the package document (`epub.js`), joined with `!` to `CFI.fromRange(range)` over the chapter's XML DOM, both from the vendored foliate-js `epubcfi.js` (which BookOrbit's server mirrors in `position-converter/cfi.utils.ts`). `src/annotation-anchor.ts` ports those functions: child indexing with virtual before/first/last/after positions and one text chunk between elements (comments ignored, adjacent text merged), even steps for elements with `[id]` assertions (escaped with `^`), odd steps with UTF-16 offsets for text, and the shared parent path before the comma-separated start and end. The spine step comes from the package document, which the MCP reads from `GET /epub/{bookId}/file/{containerPath}` as the reader does, so a spine or itemref `id` and a non-standard child order are reproduced (normally `/6/{2(i+1)}`). The chapter is parsed as XML the way the browser parses XHTML (line endings normalized, every whitespace text node kept, entities decoded); markup the reader would fall back to parsing as HTML (not well-formed, a root element without a namespace, HTML named entities without an XHTML DOCTYPE, or a spine item that is not `application/xhtml+xml`) is refused. The quote is matched with the same token rules as the text cache's extraction (head, script, style and SVG skipped; block elements and `br` as breaks), whitespace collapsed, within the MCP section's anchor range, and the generated CFI is resolved back through a port of `parse` and `partsToNode` and must cover the same range. `text` is what the reader's own selection of that range stores (`range.toString()`: every text node in it), with whitespace collapsed; BookOrbit's position converter compares it after the same normalization. So a `<br/>` adds no space (`one<br/>two` is stored as `onetwo`) and soft hyphens are kept, as in an annotation made in the reader.
+
+**Marker.** The MCP sends its marker color (`BOOKORBIT_AI_ANNOTATION_COLOR`, default `#A5B4FC`) unless `color` is given; none of the palettes in `packages/types/src/annotation.ts` uses it. `list_annotations` and `get_annotations` add `createdByMcp` (the color matches, case-insensitively).
+
+### `DELETE /api/v1/books/{bookId}/annotations/{annotationId}`
+
+204 with no body. A **soft delete**: `deletedAt` is set and the version bumped, so the annotation moves to the trash (the hub's `status=trashed`), from which `POST /annotations/{id}/restore` or the web app restores it, and devices are told on their next sync. A 404 (`Annotation {id} not found for book {bookId}`) means it is not one of the user's active annotations on that book: not found, already deleted, or another user's. Before sending it, `delete_annotation` pages `GET /books/{bookId}/annotations?colors={marker}&sortBy=createdAt&sortDir=desc` (100 per page, at most 20 pages) and refuses unless the annotation is there with the marker color.
+
+`PATCH /books/{bookId}/annotations/{annotationId}` (note, color, style, starred), export, retry, restore, bulk and sync operations remain outside this MCP's scope.

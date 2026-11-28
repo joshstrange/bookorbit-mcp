@@ -30,6 +30,7 @@ import {
   uniqueIds,
   updateCollectionInputSchema,
   type CollectionBooksInput,
+  type CreateAnnotationBody,
   type CreateCollectionInput,
   type SetRatingInput,
   type SetReadStatusInput,
@@ -44,6 +45,7 @@ import {
   type SmartScopeBooksInput,
 } from "./query-schema.js";
 import type {
+  Annotation,
   BookAnnotationsPage,
   BookShelf,
   Bookmark,
@@ -988,6 +990,44 @@ export class BookOrbitClient {
         path,
       );
     return { httpStatus: res.status, collection: parsed.data };
+  }
+
+  /**
+   * Create an EPUB annotation (POST /books/{bookId}/annotations with `cfi` and
+   * `text`, 201). Not idempotent: a repeat creates a second annotation.
+   */
+  async createAnnotation(
+    bookId: number,
+    body: CreateAnnotationBody,
+  ): Promise<{ httpStatus: number; annotation: Annotation }> {
+    assertRange(bookId, 1, Number.MAX_SAFE_INTEGER, "bookId");
+    const path = `/books/${bookId}/annotations`;
+    const res = await this.sendWrite(path, "POST", body, "the annotation create");
+    const parsed = schemas.annotationSchema.safeParse(await res.json().catch(() => null));
+    if (!parsed.success)
+      throw new BookOrbitError(
+        "BookOrbit accepted the annotation but returned an unexpected response; check get_annotations before retrying, so as not to create a duplicate.",
+        res.status,
+        path,
+      );
+    return { httpStatus: res.status, annotation: parsed.data as Annotation };
+  }
+
+  /** Move one of the user's annotations to BookOrbit's trash (DELETE …/annotations/{id}, 204). */
+  async deleteAnnotation(
+    bookId: number,
+    annotationId: number,
+  ): Promise<{ httpStatus: number }> {
+    assertRange(bookId, 1, Number.MAX_SAFE_INTEGER, "bookId");
+    assertRange(annotationId, 1, Number.MAX_SAFE_INTEGER, "annotationId");
+    const res = await this.sendWrite(
+      `/books/${bookId}/annotations/${annotationId}`,
+      "DELETE",
+      undefined,
+      "the annotation delete",
+    );
+    await res.body?.cancel().catch(() => undefined);
+    return { httpStatus: res.status };
   }
 
   // --- discovery / browse (live, uncached) ---------------------------------

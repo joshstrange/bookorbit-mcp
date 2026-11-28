@@ -14,6 +14,13 @@ import {
 import type { BookCache, CacheIdentity, CachedBook } from "./cache.js";
 import { resolveSections } from "./epub-structure.js";
 import { htmlToText } from "./html-to-text.js";
+import {
+  AnchorError,
+  anchorQuote,
+  normalizeQuote,
+  spineItemCfi,
+  type QuoteAnchor,
+} from "./annotation-anchor.js";
 import type {
   BookDetail,
   BookFile,
@@ -70,6 +77,18 @@ export interface BookTextPage {
   /** PDF only: pages with no text among this page's sections. */
   emptyPages?: number[];
 }
+
+/** Where a quoted passage sits, as create_annotation sends it to BookOrbit. */
+export interface QuotePlacement extends QuoteAnchor {
+  bookId: number;
+  fileId: number;
+  /** MCP section index and label (sent as the annotation's chapterTitle). */
+  chapter: number;
+  label: string;
+}
+
+/** BookOrbit's `chapterTitle` limit (CreateAnnotationDto). */
+const MAX_CHAPTER_TITLE = 500;
 
 /** Sections are joined with a blank line in get_book_text's coordinates. */
 export const BOOK_TEXT_SEPARATOR = "\n\n";
@@ -360,6 +379,82 @@ export class BookService {
   }
 
   /**
+   * Find `quote` in one MCP section of a book's EPUB and compute the range CFI
+   * BookOrbit's web reader would store for it. Live and uncached: the book's
+   * access and file are checked, then the EPUB structure, the package
+   * document and the section's XHTML are read through the reader routes.
+   * Nothing is written. EPUB only.
+   */
+  async placeQuote(
+    bookId: number,
+    chapter: number,
+    quote: string,
+    opts: { occurrence?: number; fileId?: number } = {},
+  ): Promise<QuotePlacement> {
+    const book = await this.client.getBook(bookId);
+    const { file, format } = selectTextFile(book, opts.fileId);
+    if (format !== "epub")
+      throw new Error(
+        `create_annotation is EPUB only for now: book ${bookId}'s file ${file.id} is a PDF, and PDF annotations are not supported yet.`,
+      );
+    const info = await this.client.getEpubInfo(bookId, file.id);
+    const sections = resolveSections(info);
+    const section = sections[chapter];
+    if (!section)
+      throw new Error(
+        `chapter ${chapter} does not exist: book ${bookId} has ${sections.length} chapters (0-${sections.length - 1}); see list_chapters.`,
+      );
+    const where = `chapter ${chapter} (${section.label})`;
+    const items = info.spine.filter((item) => item.href === section.spineHref);
+    if (items.length !== 1)
+      throw new Error(
+        `Cannot annotate ${where}: its file ${section.spineHref} is listed ${items.length} times in the EPUB spine, so its position is ambiguous.`,
+      );
+    const [item] = items;
+    if (item.mediaType !== "application/xhtml+xml")
+      throw new Error(
+        `Cannot annotate ${where}: its file is ${item.mediaType}, not XHTML, so BookOrbit's reader does not parse it as XHTML.`,
+      );
+    const ordinal = info.spine
+      .filter((other) => other.idref === item.idref)
+      .indexOf(item);
+    const [xhtml, opf] = await Promise.all([
+      this.fetchFile(bookId, file.id, section.spineHref),
+      this.fetchFile(bookId, file.id, info.containerPath),
+    ]);
+    try {
+      const spineCfi = spineItemCfi(opf, item.idref, ordinal);
+      const placed = anchorQuote(xhtml, {
+        quote,
+        spineCfi,
+        startAnchor: section.startAnchor,
+        endAnchor: section.endAnchor,
+        occurrence: opts.occurrence,
+      });
+      // The cached chapter text comes from the same file; both views must agree.
+      const extracted = countOccurrences(
+        normalizeQuote(htmlToText(xhtml, section.startAnchor, section.endAnchor)),
+        normalizeQuote(quote),
+      );
+      if (extracted !== placed.occurrences)
+        throw new AnchorError(
+          `the chapter text has the quote ${extracted} times but its markup ${placed.occurrences}, so the MCP cannot tell which passage is meant`,
+        );
+      return {
+        ...placed,
+        bookId,
+        fileId: file.id,
+        chapter,
+        label: section.label.slice(0, MAX_CHAPTER_TITLE),
+      };
+    } catch (error) {
+      if (error instanceof AnchorError)
+        throw new Error(`Cannot annotate ${where}: ${error.message}.`, { cause: error });
+      throw error;
+    }
+  }
+
+  /**
    * Prune unusable cache data (old parser versions, expired superseded
    * generations) without blocking: at most once an hour, errors only logged.
    * Called at startup and after each published build.
@@ -601,6 +696,18 @@ function pdfPageAt(text: string, at: number, fallback: number): number {
     page = Number(match[1]);
   }
   return page;
+}
+
+/** Matches of `needle` in `haystack`, overlapping ones included. */
+function countOccurrences(haystack: string, needle: string): number {
+  let count = 0;
+  for (
+    let at = haystack.indexOf(needle);
+    at !== -1;
+    at = haystack.indexOf(needle, at + 1)
+  )
+    count++;
+  return count;
 }
 
 function formatMiB(bytes: number): string {

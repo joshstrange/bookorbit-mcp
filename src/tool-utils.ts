@@ -87,7 +87,20 @@ export function shapeRelatedBook(b: RelatedBook) {
 }
 
 /** Shape one annotation into the trimmed, model-friendly object the tools return. */
-export function shapeAnnotation(a: Annotation) {
+/** Whether an annotation carries the MCP's marker color (compared case-insensitively). */
+export function hasMarkerColor(
+  color: string | null | undefined,
+  markerColor: string,
+): boolean {
+  return color?.toUpperCase() === markerColor.toUpperCase();
+}
+
+/**
+ * One annotation for tool output. `createdByMcp` is true when its color is
+ * the MCP's marker (BOOKORBIT_AI_ANNOTATION_COLOR): what create_annotation
+ * stores and delete_annotation requires.
+ */
+export function shapeAnnotation(a: Annotation, markerColor: string) {
   return {
     id: a.id,
     text: a.text,
@@ -107,6 +120,7 @@ export function shapeAnnotation(a: Annotation) {
     positionStatus: a.positionStatus,
     pdf: a.pdf,
     starredAt: a.starredAt,
+    createdByMcp: hasMarkerColor(a.color, markerColor),
   };
 }
 

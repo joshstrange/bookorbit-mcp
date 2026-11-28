@@ -184,3 +184,22 @@ test("a merged book points to the surviving book id from errorMeta", async () =>
   assert.deepEqual(error.errorMeta, { targetBookId: 44 });
   assert.match((await hintOf(error)) ?? "", /bookId 44/);
 });
+
+test("an annotation 404 means not found or already deleted; a book 404 there names the book tools", async () => {
+  assert.match(
+    (await hintOf(
+      new BookOrbitError(
+        "Annotation 55 not found for book 7",
+        404,
+        "/books/7/annotations/55",
+      ),
+    )) ?? "",
+    /not found or already deleted.*trash.*get_annotations/,
+  );
+  assert.match(
+    (await hintOf(
+      new BookOrbitError("Book 7 not found", 404, "/books/7/annotations/55"),
+    )) ?? "",
+    /search_books/,
+  );
+});

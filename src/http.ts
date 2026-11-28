@@ -26,7 +26,11 @@ function main(): void {
   void service.sweepCache();
 
   const handler = createMcpHttpHandler(
-    () => buildServer(client, service, { readOnly: config.readOnly }),
+    () =>
+      buildServer(client, service, {
+        readOnly: config.readOnly,
+        annotationColor: config.annotationColor,
+      }),
     {
       allowedHosts,
     },

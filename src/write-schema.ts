@@ -182,3 +182,93 @@ export type UpdateCollectionInput = z.input<typeof updateCollectionInputSchema>;
 export const collectionBooksInputShape = { collectionId, bookIds: writeBookIds };
 export const collectionBooksInputSchema = z.object(collectionBooksInputShape);
 export type CollectionBooksInput = z.input<typeof collectionBooksInputSchema>;
+
+/** `ANNOTATION_STYLES` in `annotation.constants.ts`. */
+export const ANNOTATION_STYLES = [
+  "highlight",
+  "underline",
+  "strikethrough",
+  "squiggly",
+  "invert",
+] as const;
+/** A passage, not a chapter: KOReader's own sidecar truncates highlights at 10,000. */
+export const MAX_QUOTE_CHARS = 5000;
+export const MAX_NOTE_CHARS = 10_000;
+
+export const createAnnotationInputShape = {
+  bookId: z
+    .number()
+    .int()
+    .positive()
+    .describe("The book, from search_books or get_book."),
+  chapter: z
+    .number()
+    .int()
+    .min(0)
+    .describe(
+      "The MCP chapter (section) index the quote is in, as list_chapters, get_chapter and get_book_text's sections number it.",
+    ),
+  quote: z
+    .string()
+    .min(1)
+    .max(MAX_QUOTE_CHARS)
+    .describe(
+      `The exact passage to highlight, copied from get_chapter or get_book_text text, at most ${MAX_QUOTE_CHARS} characters. Whitespace, curly vs straight quotes and soft hyphens may differ; everything else must match (case-sensitive).`,
+    ),
+  note: z
+    .string()
+    .max(MAX_NOTE_CHARS)
+    .optional()
+    .describe(`An optional note on the highlight, at most ${MAX_NOTE_CHARS} characters.`),
+  style: z
+    .enum(ANNOTATION_STYLES)
+    .optional()
+    .describe("How the reader draws it. Default highlight."),
+  color: z
+    .string()
+    .regex(/^#[0-9A-Fa-f]{6}$/, "Use a #RRGGBB color")
+    .optional()
+    .describe(
+      "A #RRGGBB color. Omit it: the default is this MCP's marker color, which is how list_annotations and get_annotations flag createdByMcp and what delete_annotation requires. Any other color makes an ordinary annotation that delete_annotation will refuse.",
+    ),
+  occurrence: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      "Which match to use (1-based) when the quote appears more than once in the chapter; required then.",
+    ),
+  fileId: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      "An EPUB file from get_book. Default: the primary EPUB, else the sole EPUB. PDF files are refused.",
+    ),
+};
+export const createAnnotationInputSchema = z.object(createAnnotationInputShape);
+export type CreateAnnotationInput = z.input<typeof createAnnotationInputSchema>;
+
+export const deleteAnnotationInputShape = {
+  bookId: z.number().int().positive().describe("The annotation's book."),
+  annotationId: z
+    .number()
+    .int()
+    .positive()
+    .describe(
+      "The annotation id, from create_annotation, get_annotations or list_annotations.",
+    ),
+};
+
+/** The `CreateAnnotationDto` body for an EPUB (`cfi` + `text`) annotation. */
+export interface CreateAnnotationBody {
+  cfi: string;
+  text: string;
+  bookFileId: number;
+  color: string;
+  style: (typeof ANNOTATION_STYLES)[number];
+  note?: string;
+  chapterTitle: string;
+}

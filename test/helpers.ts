@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { BookOrbitClient } from "../src/bookorbit-client.js";
 import type { BookService } from "../src/book-service.js";
-import { registerTools } from "../src/tools.js";
+import { registerTools, type ToolOptions } from "../src/tools.js";
 
 /** Shared synthetic harness: a real client over a fake upstream, and the registered tools. */
 export const json = (body: unknown, status = 200) =>
@@ -42,7 +42,11 @@ type ToolConfig = {
 };
 
 /** Register every tool against `client`; `call` validates arguments like the MCP SDK does. */
-export function tools(client: BookOrbitClient) {
+export function tools(
+  client: BookOrbitClient,
+  service: BookService = {} as BookService,
+  options: ToolOptions = {},
+) {
   const handlers = new Map<string, (args: never) => Promise<unknown>>();
   const configs = new Map<string, ToolConfig>();
   const server = {
@@ -51,7 +55,7 @@ export function tools(client: BookOrbitClient) {
       handlers.set(name, fn);
     },
   };
-  registerTools(server as never, client, {} as BookService);
+  registerTools(server as never, client, service, options);
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const fn = handlers.get(name);
     assert.ok(fn, `missing tool ${name}`);

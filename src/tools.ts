@@ -8,6 +8,8 @@ import { registerServerInfoTools } from "./server-info-tools.js";
 import { registerReadingStateTools } from "./reading-state-tools.js";
 import { registerBrowseTools } from "./browse-tools.js";
 import { registerWriteTools } from "./write-tools.js";
+import { registerAnnotationWriteTools } from "./annotation-write-tools.js";
+import { DEFAULT_AI_ANNOTATION_COLOR } from "./config.js";
 import {
   EXTERNAL_READ_ANNOTATIONS,
   READ_ONLY_ANNOTATIONS,
@@ -107,6 +109,8 @@ function locators(section: {
 export interface ToolOptions {
   /** Register no write tool (BOOKORBIT_READ_ONLY). Default false. */
   readOnly?: boolean;
+  /** The marker color of the MCP's annotations (BOOKORBIT_AI_ANNOTATION_COLOR). */
+  annotationColor?: string;
 }
 
 export function registerTools(
@@ -116,6 +120,7 @@ export function registerTools(
   options: ToolOptions = {},
 ): void {
   const writes = !options.readOnly;
+  const markerColor = options.annotationColor ?? DEFAULT_AI_ANNOTATION_COLOR;
   server.registerTool(
     "search_books",
     {
@@ -455,7 +460,7 @@ export function registerTools(
       title: "List annotations",
       annotations: READ_ONLY_ANNOTATIONS,
       description:
-        "Search the user's live highlights and notes across the library, with 1-based pagination and optional book, text, source/style/color, date, note/review and trash filters. Location chapter indices are the reader's, not this MCP's TOC-section indices.",
+        "Search the user's live highlights and notes across the library, with 1-based pagination and optional book, text, source/style/color, date, note/review and trash filters. Location chapter indices are the reader's, not this MCP's TOC-section indices. createdByMcp is true for annotations carrying this MCP's marker color (written through this MCP).",
       inputSchema: annotationHubInputShape,
     },
     async (opts) =>
@@ -467,7 +472,7 @@ export function registerTools(
           pageSize: result.pageSize,
           stats: result.stats,
           annotations: result.items.map((a) => ({
-            ...shapeAnnotation(a),
+            ...shapeAnnotation(a, markerColor),
             bookId: a.bookId,
             bookTitle: a.bookTitle,
             author: a.author,
@@ -498,7 +503,7 @@ export function registerTools(
       title: "Get a book's annotations",
       annotations: READ_ONLY_ANNOTATIONS,
       description:
-        "Read a bounded page of the user's annotations for a book, in server position order by default. annotationCount is the total matching count; page/pageSize navigate results. Preserve CFI/file locators; chapterIndex is the BookOrbit reader index, not the MCP section index.",
+        "Read a bounded page of the user's annotations for a book, in server position order by default. annotationCount is the total matching count; page/pageSize navigate results. Preserve CFI/file locators; chapterIndex is the BookOrbit reader index, not the MCP section index. createdByMcp is true for annotations carrying this MCP's marker color (written through this MCP).",
       inputSchema: { bookId: z.number().int().positive(), ...bookAnnotationInputShape },
     },
     async ({ bookId, ...opts }) =>
@@ -510,7 +515,7 @@ export function registerTools(
           page: result.page,
           pageSize: result.pageSize,
           stats: result.stats,
-          annotations: result.items.map(shapeAnnotation),
+          annotations: result.items.map((a) => shapeAnnotation(a, markerColor)),
         });
       }),
   );
@@ -1313,5 +1318,8 @@ export function registerTools(
   registerBrowseTools(server, client);
   registerBookRequestTools(server, client, { writes });
   registerServerInfoTools(server, client, { writes });
-  if (writes) registerWriteTools(server, client);
+  if (writes) {
+    registerWriteTools(server, client);
+    registerAnnotationWriteTools(server, client, service, markerColor);
+  }
 }

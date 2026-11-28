@@ -1,0 +1,474 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { isRetryableRequest } from "../src/bookorbit-client.js";
+import { BookService } from "../src/book-service.js";
+import { BookCache } from "../src/cache.js";
+import { DEFAULT_AI_ANNOTATION_COLOR } from "../src/config.js";
+import { json, recordingClient, tools } from "./helpers.js";
+
+const MARKER = DEFAULT_AI_ANNOTATION_COLOR;
+
+const epubFile = {
+  id: 70,
+  format: "epub",
+  role: "primary",
+  sizeBytes: 100,
+  filename: "synthetic.epub",
+  absolutePath: "/library/synthetic.epub",
+  durationSeconds: null,
+  createdAt: "2026-11-01T00:00:00Z",
+};
+const book = (id: number, files: object[]) => ({
+  id,
+  title: "Synthetic Book",
+  authors: [{ id: 1, name: "Synthetic Author", sortName: null }],
+  seriesName: null,
+  seriesIndex: null,
+  files,
+  libraryId: 1,
+  updatedAt: "2026-11-01T00:00:00Z",
+  subtitle: null,
+  language: null,
+  publisher: null,
+  publishedYear: null,
+  description: null,
+  genres: [],
+  tags: [],
+});
+const info = {
+  containerPath: "OEBPS/content.opf",
+  rootPath: "OEBPS/",
+  spine: ["c1", "c2", "c3"].map((idref) => ({
+    idref,
+    href: `OEBPS/${idref}.xhtml`,
+    mediaType: "application/xhtml+xml",
+    linear: true,
+  })),
+  manifest: [],
+  toc: {
+    label: "Contents",
+    children: [
+      { label: "Opening", href: "OEBPS/c1.xhtml" },
+      { label: "The Bell", href: "OEBPS/c2.xhtml" },
+      { label: "Aftermath", href: "OEBPS/c2.xhtml#after" },
+      { label: "Code", href: "OEBPS/c3.xhtml" },
+    ],
+  },
+  metadata: { title: "Synthetic Book" },
+};
+const OPF = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata/>
+  <manifest>
+    <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="c1"/><itemref idref="c2"/><itemref idref="c3"/></spine>
+</package>`;
+const page = (body: string, title: string) => `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>${title}</title></head>
+<body>
+${body}
+</body>
+</html>`;
+const FILES: Record<string, string> = {
+  "OEBPS/content.opf": OPF,
+  "OEBPS/c1.xhtml": page("<p>Waves came in. Waves went out.</p>", "Opening"),
+  "OEBPS/c2.xhtml": page(
+    `  <h1>The Bell</h1>
+  <p>The bell rang twice, <em>loudly</em>, over the harbour.</p>
+  <h2 id="after">Aftermath</h2>
+  <p>The bell rang once more.</p>`,
+    "The Bell",
+  ),
+  // The text cache keeps <pre> content as raw markup, so its text and the DOM disagree.
+  "OEBPS/c3.xhtml": page("<pre>x <b>y</b></pre>", "Code"),
+};
+
+type Reply = Response | "network";
+/** A fake BookOrbit with one EPUB book (7) and one PDF-only book (8). */
+function upstream(writes: (method: string, path: string, body: unknown) => Reply) {
+  return (path: string, init: RequestInit): Response => {
+    const method = init.method ?? "GET";
+    const route = path.split("?")[0];
+    if (method !== "GET") {
+      const reply = writes(
+        method,
+        path,
+        init.body ? JSON.parse(String(init.body)) : null,
+      );
+      if (reply === "network") throw new TypeError("connection lost");
+      return reply;
+    }
+    if (route === "/books/7") return json(book(7, [epubFile]));
+    if (route === "/books/8")
+      return json(book(8, [{ ...epubFile, id: 80, format: "pdf", filename: "s.pdf" }]));
+    if (route === "/epub/7/info") return json(info);
+    const file = /^\/epub\/7\/file\/(.+)$/.exec(route)?.[1];
+    if (file && FILES[file])
+      return new Response(FILES[file], {
+        headers: { "content-type": "application/xhtml+xml" },
+      });
+    if (route === "/books/7/annotations") return json(annotationPage([saved()]));
+    throw new Error(`Unexpected request: ${method} ${path}`);
+  };
+}
+
+function saved(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 55,
+    bookId: 7,
+    cfi: "epubcfi(/6/4!/4/4,/1:9,/3:6)",
+    jumpFileId: 70,
+    pageno: null,
+    text: "rang twice, loudly, over",
+    color: MARKER,
+    style: "highlight",
+    note: null,
+    chapterTitle: "The Bell",
+    origin: "web",
+    positionStatus: "exact",
+    chapterIndex: null,
+    highlightedAt: "2026-11-27T12:00:00.000Z",
+    createdAt: "2026-11-27T12:00:00.000Z",
+    pdf: null,
+    updatedAt: "2026-11-27T12:00:00.000Z",
+    starredAt: null,
+    ...overrides,
+  };
+}
+function annotationPage(items: object[], total = items.length) {
+  return {
+    items,
+    total,
+    page: 1,
+    pageSize: 100,
+    stats: {
+      totalHighlights: total,
+      colorBreakdown: [],
+      originBreakdown: [],
+      chaptersWithHighlights: 0,
+      highlightsWithNotes: 0,
+      highlightsNeedingReview: 0,
+      chapters: [],
+      chapterBreakdown: [],
+      activity: [],
+    },
+  };
+}
+
+async function harness(
+  t: TestContext,
+  writes: (method: string, path: string, body: unknown) => Reply = (_m, _p, body) =>
+    json(saved(body as object), 201),
+  options: { annotationColor?: string } = {},
+) {
+  const dir = await mkdtemp(join(tmpdir(), "bookorbit-annotation-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { client, requests } = recordingClient(upstream(writes));
+  const service = new BookService(client, new BookCache(dir));
+  const { call, configs } = tools(client, service, options);
+  const writesSent = () => requests.filter((r) => r.method !== "GET");
+  return { call, configs, requests, writesSent };
+}
+
+const QUOTE = { bookId: 7, chapter: 1, quote: "rang twice, loudly, over" };
+
+test("create_annotation posts the CFI BookOrbit's reader would store, with the MCP marker", async (t) => {
+  const { call, writesSent, requests } = await harness(t);
+  const { result, data } = await call("create_annotation", {
+    ...QUOTE,
+    note: "Repetition sets the rhythm.",
+  });
+  assert.notEqual(result.isError, true, JSON.stringify(result.content));
+  assert.deepEqual(writesSent(), [
+    {
+      method: "POST",
+      path: "/books/7/annotations",
+      body: {
+        cfi: "epubcfi(/6/4!/4/4,/1:9,/3:6)",
+        text: "rang twice, loudly, over",
+        bookFileId: 70,
+        color: MARKER,
+        style: "highlight",
+        note: "Repetition sets the rhythm.",
+        chapterTitle: "The Bell",
+      },
+    },
+  ]);
+  // The package document and the chapter are read through the reader's file route.
+  assert.ok(requests.some((r) => r.path === "/epub/7/file/OEBPS/content.opf?fileId=70"));
+  assert.ok(requests.some((r) => r.path === "/epub/7/file/OEBPS/c2.xhtml?fileId=70"));
+  assert.equal(data.httpStatus, 201);
+  assert.equal(data.annotation.id, 55);
+  assert.equal(data.annotation.createdByMcp, true);
+  assert.deepEqual(
+    {
+      bookId: data.bookId,
+      fileId: data.fileId,
+      chapter: data.chapter,
+      occurrence: data.occurrence,
+      occurrences: data.occurrences,
+    },
+    { bookId: 7, fileId: 70, chapter: 1, occurrence: 1, occurrences: 1 },
+  );
+});
+
+test("create_annotation sends style and an explicit color, which drops the marker", async (t) => {
+  const { call, writesSent } = await harness(t);
+  const { data } = await call("create_annotation", {
+    ...QUOTE,
+    style: "underline",
+    color: "#facc15",
+  });
+  assert.equal(writesSent()[0].body && (writesSent()[0].body as any).style, "underline");
+  assert.equal((writesSent()[0].body as any).color, "#FACC15");
+  assert.equal((writesSent()[0].body as any).note, undefined);
+  assert.equal(data.annotation.createdByMcp, false);
+  assert.match(data.note, /delete_annotation will refuse it/);
+});
+
+test("the marker color follows BOOKORBIT_AI_ANNOTATION_COLOR", async (t) => {
+  const { call, writesSent } = await harness(t, undefined, {
+    annotationColor: "#123456",
+  });
+  const { data } = await call("create_annotation", QUOTE);
+  assert.equal((writesSent()[0].body as any).color, "#123456");
+  assert.equal(data.annotation.createdByMcp, true);
+});
+
+test("create_annotation searches only the section's anchor range", async (t) => {
+  const { call, writesSent } = await harness(t);
+  const { data } = await call("create_annotation", {
+    bookId: 7,
+    chapter: 2,
+    quote: "The bell rang",
+  });
+  assert.equal((writesSent()[0].body as any).cfi, "epubcfi(/6/4!/4/8,/1:0,/1:13)");
+  assert.equal((writesSent()[0].body as any).chapterTitle, "Aftermath");
+  assert.equal(data.occurrences, 1);
+});
+
+test("an ambiguous or missing quote is refused before anything is sent", async (t) => {
+  const { call, writesSent } = await harness(t);
+  const ambiguous = await call("create_annotation", {
+    bookId: 7,
+    chapter: 0,
+    quote: "Waves",
+  });
+  assert.equal(ambiguous.result.isError, true);
+  assert.match(
+    ambiguous.text,
+    /chapter 0 \(Opening\).*appears 2 times.*occurrence \(1-2\)/,
+  );
+  const missing = await call("create_annotation", {
+    bookId: 7,
+    chapter: 1,
+    quote: "Waves came in",
+  });
+  assert.equal(missing.result.isError, true);
+  assert.match(missing.text, /was not found in this chapter/);
+  const range = await call("create_annotation", { bookId: 7, chapter: 9, quote: "x" });
+  assert.match(range.text, /chapter 9 does not exist: book 7 has 4 chapters \(0-3\)/);
+  assert.equal(writesSent().length, 0);
+  // The chosen occurrence is the second one.
+  await call("create_annotation", {
+    bookId: 7,
+    chapter: 0,
+    quote: "Waves",
+    occurrence: 2,
+  });
+  assert.equal((writesSent()[0].body as any).cfi, "epubcfi(/6/2!/4/2,/1:15,/1:20)");
+});
+
+test("create_annotation is EPUB only: a PDF is refused without downloading it", async (t) => {
+  const { call, writesSent, requests } = await harness(t);
+  const out = await call("create_annotation", { bookId: 8, chapter: 0, quote: "text" });
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /EPUB only for now.*PDF/);
+  assert.equal(writesSent().length, 0);
+  assert.ok(!requests.some((r) => r.path.includes("/serve")));
+  const explicit = await call("create_annotation", {
+    bookId: 8,
+    chapter: 0,
+    quote: "text",
+    fileId: 80,
+  });
+  assert.match(explicit.text, /EPUB only for now/);
+});
+
+test("create_annotation is never retried and reports 502/503/504/network as unconfirmed", async (t) => {
+  assert.equal(isRetryableRequest("POST", "/books/7/annotations"), false);
+  assert.equal(isRetryableRequest("DELETE", "/books/7/annotations/55"), false);
+  for (const reply of [502, 503, 504, "network"] as const) {
+    const { call, writesSent } = await harness(t, () =>
+      reply === "network" ? "network" : json({ message: "gateway" }, reply),
+    );
+    const out = await call("create_annotation", QUOTE);
+    assert.equal(out.result.isError, true, String(reply));
+    assert.match(
+      out.text,
+      /Could not confirm the annotation create; BookOrbit may or may not have applied it/,
+    );
+    assert.match(out.text, /get_annotations/);
+    assert.match(out.text, /duplicate/);
+    assert.equal(writesSent().length, 1, String(reply));
+  }
+});
+
+test("a refused create says nothing was created", async (t) => {
+  const { call } = await harness(t, () =>
+    json({ statusCode: 400, message: ["text should not be empty"] }, 400),
+  );
+  const out = await call("create_annotation", QUOTE);
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /400/);
+  assert.doesNotMatch(out.text, /Could not confirm/);
+});
+
+test("delete_annotation deletes an MCP annotation after checking its marker", async (t) => {
+  const { call, writesSent, requests } = await harness(
+    t,
+    () => new Response(null, { status: 204 }),
+  );
+  const { result, data } = await call("delete_annotation", {
+    bookId: 7,
+    annotationId: 55,
+  });
+  assert.notEqual(result.isError, true, JSON.stringify(result.content));
+  const lookup = requests.find((r) => r.path.startsWith("/books/7/annotations?"))!;
+  const params = new URL(`https://x.invalid${lookup.path}`).searchParams;
+  assert.equal(params.get("colors"), `${MARKER},${MARKER.toLowerCase()}`);
+  assert.equal(params.get("page"), "1");
+  assert.equal(params.get("pageSize"), "100");
+  assert.deepEqual(writesSent(), [{ method: "DELETE", path: "/books/7/annotations/55" }]);
+  assert.equal(data.deleted, true);
+  assert.equal(data.annotationId, 55);
+  assert.equal(data.text, "rang twice, loudly, over");
+  assert.match(data.note, /trash/);
+});
+
+test("delete_annotation refuses an annotation without the MCP marker", async (t) => {
+  const { call, writesSent } = await harness(
+    t,
+    () => new Response(null, { status: 204 }),
+  );
+  const absent = await call("delete_annotation", { bookId: 7, annotationId: 99 });
+  assert.equal(absent.result.isError, true);
+  assert.match(absent.text, /Refusing to delete annotation 99/);
+  assert.match(absent.text, /only deletes annotations this MCP created/);
+  assert.equal(writesSent().length, 0);
+});
+
+test("delete_annotation refuses a matching id whose color is not the marker", async () => {
+  const { client, requests } = recordingClient((_path, init) => {
+    if ((init.method ?? "GET") === "GET")
+      return json(annotationPage([saved({ color: "#FACC15", origin: "koreader" })]));
+    return new Response(null, { status: 204 });
+  });
+  const out = await tools(client).call("delete_annotation", {
+    bookId: 7,
+    annotationId: 55,
+  });
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /Refusing to delete annotation 55/);
+  assert.ok(!requests.some((r) => r.method === "DELETE"));
+});
+
+test("delete_annotation reports a 404 as not found or already deleted", async (t) => {
+  const { call } = await harness(t, () =>
+    json({ statusCode: 404, message: "Annotation 55 not found for book 7" }, 404),
+  );
+  const out = await call("delete_annotation", { bookId: 7, annotationId: 55 });
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /not found or already deleted/);
+});
+
+test("delete_annotation is never retried and reports 502/503/504/network as unconfirmed", async (t) => {
+  for (const reply of [502, 503, 504, "network"] as const) {
+    const { call, writesSent } = await harness(t, () =>
+      reply === "network" ? "network" : json({ message: "gateway" }, reply),
+    );
+    const out = await call("delete_annotation", { bookId: 7, annotationId: 55 });
+    assert.equal(out.result.isError, true, String(reply));
+    assert.match(out.text, /Could not confirm the annotation delete/);
+    assert.match(out.text, /get_annotations/);
+    assert.equal(writesSent().length, 1, String(reply));
+  }
+});
+
+test("list_annotations and get_annotations flag the MCP's annotations", async () => {
+  const items = [saved(), saved({ id: 56, color: "#FACC15" })];
+  const { client } = recordingClient((path) =>
+    path.startsWith("/annotations")
+      ? json({
+          items: items.map((a) => ({
+            ...a,
+            bookTitle: "Synthetic Book",
+            author: "Synthetic Author",
+            deletedAt: null,
+            jumpFileFormat: "epub",
+          })),
+          total: 2,
+          page: 1,
+          pageSize: 25,
+          stats: { books: 1, withNotes: 0, originBreakdown: [] },
+        })
+      : json(annotationPage(items)),
+  );
+  const { call } = tools(client);
+  const hub = await call("list_annotations", {});
+  assert.deepEqual(
+    hub.data.annotations.map((a: { createdByMcp: boolean }) => a.createdByMcp),
+    [true, false],
+  );
+  const one = await call("get_annotations", { bookId: 7 });
+  assert.deepEqual(
+    one.data.annotations.map((a: { createdByMcp: boolean }) => a.createdByMcp),
+    [true, false],
+  );
+});
+
+test("the annotation writes carry WRITE descriptions and accurate annotations", async (t) => {
+  const { configs } = await harness(t);
+  assert.deepEqual(configs.get("create_annotation")!.annotations, {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  });
+  assert.deepEqual(configs.get("delete_annotation")!.annotations, {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  });
+  for (const name of ["create_annotation", "delete_annotation"])
+    assert.match(configs.get(name)!.description ?? "", /^WRITE:/, name);
+  assert.match(configs.get("create_annotation")!.description ?? "", /EPUB only/);
+  assert.match(configs.get("delete_annotation")!.description ?? "", /marker/);
+});
+
+test("a quote the chapter text and the markup disagree on is refused", async (t) => {
+  const { call, writesSent } = await harness(t);
+  const out = await call("create_annotation", { bookId: 7, chapter: 3, quote: "x y" });
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /chapter text has the quote 0 times but its markup 1/);
+  assert.equal(writesSent().length, 0);
+});
+
+test("a create BookOrbit accepted with an unexpected reply is not reported as refused", async (t) => {
+  const { call, writesSent } = await harness(t, () => json({ unexpected: true }, 201));
+  const out = await call("create_annotation", QUOTE);
+  assert.equal(out.result.isError, true);
+  assert.match(
+    out.text,
+    /accepted the annotation but returned an unexpected response.*get_annotations/,
+  );
+  assert.doesNotMatch(out.text, /no annotation was created/);
+  assert.equal(writesSent().length, 1);
+});
