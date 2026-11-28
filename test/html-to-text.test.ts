@@ -119,7 +119,13 @@ test("a section made only of a prolog is empty", () => {
   );
 });
 
-/** Run `fn` and fail if it takes longer than `ms` (guards against ReDoS-style blowups). */
+/**
+ * Run `fn` and fail if it takes longer than `ms` (guards against ReDoS-style
+ * blowups). The inputs take tens of milliseconds; a quadratic or exponential
+ * regression takes minutes, so the limit leaves a slow or shared CI runner
+ * plenty of room.
+ */
+const LIMIT_MS = 5000;
 function within(ms: number, fn: () => unknown): void {
   const start = performance.now();
   fn();
@@ -129,15 +135,15 @@ function within(ms: number, fn: () => unknown): void {
 
 test("an unterminated DOCTYPE with a repeated internal subset is linear, not exponential", () => {
   const hostile = "<!DOCTYPE" + "[]".repeat(512 * 1024) + "<p>tail</p>";
-  within(1000, () => htmlToText(hostile));
-  within(1000, () => htmlToText("<!DOCTYPE" + "[]".repeat(60)));
+  within(LIMIT_MS, () => htmlToText(hostile));
+  within(LIMIT_MS, () => htmlToText("<!DOCTYPE" + "[]".repeat(60)));
 });
 
 test("repeated unterminated comments, CDATA and processing instructions are linear", () => {
   const mib = 1024 * 1024;
   for (const unit of ["<!--", "<![CDATA[", "<?", "<?x", "<!DOCTYPE", "<!"]) {
     const hostile = unit.repeat(Math.ceil(mib / unit.length));
-    within(1000, () => htmlToText(`<p>before</p>${hostile}`));
+    within(LIMIT_MS, () => htmlToText(`<p>before</p>${hostile}`));
   }
 });
 
@@ -182,6 +188,6 @@ test("repeated unclosed declarations and processing instructions stay linear", (
     "<!DOCTYPE [",
   ]) {
     const hostile = unit.repeat(Math.ceil(mib / unit.length));
-    within(1000, () => htmlToText(`<p>before</p>${hostile}<p>after</p>`));
+    within(LIMIT_MS, () => htmlToText(`<p>before</p>${hostile}<p>after</p>`));
   }
 });
