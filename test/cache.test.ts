@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { BookCache } from "../src/cache.js";
@@ -66,4 +74,159 @@ test("legacy book-only cache is ignored without deleting it", async (t) => {
   await cache.write(identity, snapshot("current"));
   assert.equal(JSON.parse(await readFile(legacy, "utf8")).title, "Synthetic");
   assert.ok((await readdir(dir)).includes("1.json"));
+});
+
+// --- sweep -----------------------------------------------------------------
+
+const HOUR = 60 * 60 * 1000;
+
+async function tree(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true, recursive: true });
+  return entries
+    .map((entry) => join(entry.parentPath, entry.name).slice(dir.length + 1))
+    .sort();
+}
+
+/** The fingerprint directory holding an identity's generations. */
+async function generationsOf(dir: string, id: typeof identity): Promise<string[]> {
+  const before = new Set(await tree(dir));
+  const probe = new BookCache(dir);
+  await probe.write(id, snapshot("probe"));
+  const added = (await tree(dir)).filter((path) => !before.has(path));
+  const current = added.find((path) => path.endsWith("/current"))!;
+  const fingerprintDir = join(dir, current.slice(0, -"/current".length));
+  await rm(fingerprintDir, { recursive: true, force: true });
+  return [fingerprintDir];
+}
+
+async function sweepDir(t: import("node:test").TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), "bookorbit-sweep-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("the sweep deletes old generations that are not current and keeps the current one", async (t) => {
+  const dir = await sweepDir(t);
+  const [fingerprintDir] = await generationsOf(dir, identity);
+  const clock = { now: 0 };
+  const cache = new BookCache(dir, () => clock.now);
+  await cache.write(identity, snapshot("first"));
+  const [first] = (await readdir(fingerprintDir)).filter((name) => name !== "current");
+  clock.now = 20 * HOUR;
+  await cache.write(identity, snapshot("second"));
+  const current = await readFile(join(fingerprintDir, "current"), "utf8");
+  clock.now = 25 * HOUR;
+  await cache.write(identity, snapshot("third"));
+  const third = await readFile(join(fingerprintDir, "current"), "utf8");
+
+  const stats = await cache.sweep([identity.parserVersion]);
+  assert.equal(stats.removed, 1, "only the generation older than 24 hours");
+  const left = await readdir(fingerprintDir);
+  assert.ok(!left.includes(first));
+  assert.ok(left.includes(current), "a superseded generation under 24 hours old is kept");
+  assert.ok(left.includes(third));
+  assert.equal((await cache.read(identity))!.texts[0], "third");
+
+  // Even long expired, the generation `current` points at is never deleted.
+  clock.now = 500 * HOUR;
+  await cache.sweep([identity.parserVersion]);
+  assert.ok((await readdir(fingerprintDir)).includes(third));
+  assert.equal(await readFile(join(fingerprintDir, "current"), "utf8"), third);
+});
+
+test("the sweep deletes parser-version directories other than the current ones", async (t) => {
+  const dir = await sweepDir(t);
+  const cache = new BookCache(dir);
+  const epub = { ...identity, parserVersion: "toc-v3" };
+  const pdf = { ...identity, parserVersion: "pdf-v1" };
+  const stale = { ...identity, parserVersion: "toc-v2" };
+  const otherBook = { ...identity, bookId: 2, parserVersion: "toc-v1" };
+  for (const id of [epub, pdf, stale]) await cache.write(id, snapshot(id.parserVersion));
+  await cache.write(otherBook, {
+    ...snapshot("other"),
+    parsed: { ...snapshot("other").parsed, bookId: 2 },
+  });
+  await writeFile(join(dir, "1.json"), "legacy");
+
+  const stats = await cache.sweep(["toc-v3", "pdf-v1"]);
+  assert.equal(stats.removed, 2);
+  assert.equal((await cache.read(epub))!.texts[0], "toc-v3");
+  assert.equal((await cache.read(pdf))!.texts[0], "pdf-v1");
+  assert.equal(await cache.read(stale), null);
+  assert.equal(await cache.read(otherBook), null);
+  assert.ok(
+    (await readdir(dir)).includes("1.json"),
+    "legacy caches outside v2 are left alone",
+  );
+});
+
+test("a recent unpublished generation is kept and an abandoned one is deleted", async (t) => {
+  const dir = await sweepDir(t);
+  const [fingerprintDir] = await generationsOf(dir, identity);
+  const cache = new BookCache(dir);
+  await cache.write(identity, snapshot("published"));
+  const pending = join(fingerprintDir, "00000000-0000-4000-8000-000000000001");
+  const abandoned = join(fingerprintDir, "00000000-0000-4000-8000-000000000002");
+  const pointer = join(fingerprintDir, "00000000-0000-4000-8000-000000000003.current");
+  for (const path of [pending, abandoned]) {
+    await mkdir(path);
+    await writeFile(join(path, "section-000.json"), "{}");
+  }
+  await writeFile(pointer, "x");
+  const old = new Date(Date.now() - 48 * HOUR);
+  await utimes(abandoned, old, old);
+  await utimes(pointer, old, old);
+
+  await cache.sweep([identity.parserVersion]);
+  const left = await readdir(fingerprintDir);
+  assert.ok(left.includes("00000000-0000-4000-8000-000000000001"), "a build in progress");
+  assert.ok(!left.includes("00000000-0000-4000-8000-000000000002"));
+  assert.ok(!left.includes("00000000-0000-4000-8000-000000000003.current"));
+  assert.equal((await cache.read(identity))!.texts[0], "published");
+});
+
+test("the sweep stops after its entry budget", async (t) => {
+  const dir = await sweepDir(t);
+  const cache = new BookCache(dir);
+  for (let book = 1; book <= 5; book++)
+    await cache.write(
+      { ...identity, bookId: book, parserVersion: "old" },
+      { ...snapshot("x"), parsed: { ...snapshot("x").parsed, bookId: book } },
+    );
+  const stats = await cache.sweep(["new"], { maxEntries: 4 });
+  assert.ok(stats.removed < 5, `removed ${stats.removed}`);
+  assert.equal(stats.complete, false);
+  const rest = await cache.sweep(["new"]);
+  assert.equal(stats.removed + rest.removed, 5);
+  assert.equal(rest.complete, true);
+});
+
+test("a missing cache directory sweeps nothing", async (t) => {
+  const dir = await sweepDir(t);
+  const cache = new BookCache(join(dir, "missing"));
+  assert.deepEqual(await cache.sweep(["toc-v3"]), { removed: 0, complete: true });
+});
+
+test("background sweeps are throttled and their errors are logged, never thrown", async (t) => {
+  const dir = await sweepDir(t);
+  const errors = t.mock.method(console, "error", () => undefined);
+  // `v2` is a file, so listing it fails with ENOTDIR.
+  await writeFile(join(dir, "v2"), "not a directory");
+  const cache = new BookCache(dir);
+  await cache.sweepInBackground(["toc-v3"]);
+  assert.equal(errors.mock.callCount(), 1);
+  assert.match(
+    String(errors.mock.calls[0].arguments[0]),
+    /^bookorbit-mcp: cache cleanup failed \(ENOTDIR\)/,
+  );
+
+  await rm(join(dir, "v2"));
+  await cache.write({ ...identity, parserVersion: "old" }, snapshot("old"));
+  await cache.sweepInBackground(["toc-v3"]);
+  assert.equal(
+    (await cache.read({ ...identity, parserVersion: "old" })) !== null,
+    true,
+    "throttled",
+  );
+  assert.equal(errors.mock.callCount(), 1);
 });

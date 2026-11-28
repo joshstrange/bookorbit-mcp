@@ -23,6 +23,8 @@ async function main(): Promise<void> {
   const service = new BookService(client, cache, undefined, {
     extractTimeoutMs: config.pdfExtractTimeoutMs,
   });
+  // Prune old cache generations in the background; it never blocks a request.
+  void service.sweepCache();
 
   const server = buildServer(client, service);
 

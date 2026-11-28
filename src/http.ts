@@ -22,6 +22,8 @@ function main(): void {
   const service = new BookService(client, cache, undefined, {
     extractTimeoutMs: config.pdfExtractTimeoutMs,
   });
+  // Prune old cache generations in the background; it never blocks a request.
+  void service.sweepCache();
 
   const handler = createMcpHttpHandler(() => buildServer(client, service), {
     allowedHosts,

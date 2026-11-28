@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import type { Dirent } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ParsedBook } from "./types.js";
@@ -18,6 +19,19 @@ export interface CachedBook {
 }
 
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** Background sweeps run at most this often per cache. */
+const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+/** Directory entries one sweep visits at most; the next sweep starts over. */
+const SWEEP_MAX_ENTRIES = 100_000;
+const GENERATION_NAME = /^[a-f0-9-]{36}$/;
+const POINTER_NAME = /^[a-f0-9-]{36}\.current$/;
+
+export interface SweepResult {
+  /** Parser-version directories, generations and stray pointer files deleted. */
+  removed: number;
+  /** False when the entry budget ran out before the whole cache was visited. */
+  complete: boolean;
+}
 const nonnegativeInteger = z.number().int().nonnegative();
 const pageNumber = z.number().int().positive();
 const parsedSchema = z.object({
@@ -55,15 +69,131 @@ function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
+function isMissing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException)?.code === "ENOENT";
+}
+
 /** Immutable generations are published by atomically replacing a small pointer.
  * A reader keeps its generation for the entire read, including every section.
  * Old book-only caches are outside this layout and are never read or removed.
+ * `sweep` deletes what no reader can use any more.
  */
 export class BookCache {
+  private sweeping: Promise<void> | undefined;
+  private lastSweep = -Infinity;
+
   constructor(
     private readonly baseDir: string,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /**
+   * Delete unusable cache data under `v2`: every parser-version directory
+   * not in `keepParserVersions`, and, in the kept ones, generations that are
+   * not the `current` target and are older than the 24-hour expiry (by their
+   * `createdAt`, or the directory's mtime for an unfinished build), plus
+   * stray pointer files that old. The generation `current` points at is never
+   * deleted. A reader racing the sweep can only miss and rebuild: whatever
+   * it deletes is expired or unpublished. At most `maxEntries` entries are
+   * visited.
+   */
+  async sweep(
+    keepParserVersions: readonly string[],
+    { maxEntries = SWEEP_MAX_ENTRIES }: { maxEntries?: number } = {},
+  ): Promise<SweepResult> {
+    const keep = new Set(keepParserVersions.map(digest));
+    let budget = maxEntries;
+    let removed = 0;
+    const remove = async (path: string) => {
+      await rm(path, { recursive: true, force: true });
+      removed++;
+    };
+    const list = async (dir: string): Promise<Dirent[]> => {
+      try {
+        return await readdir(dir, { withFileTypes: true });
+      } catch (error) {
+        if (isMissing(error)) return [];
+        throw error;
+      }
+    };
+    const expired = async (path: string, generation: boolean): Promise<boolean> => {
+      let since: number | undefined;
+      if (generation)
+        try {
+          const created = JSON.parse(
+            await readFile(join(path, "book.json"), "utf8"),
+          )?.createdAt;
+          if (typeof created === "number") since = created;
+        } catch {
+          // Unfinished or damaged: fall back to the directory's age.
+        }
+      try {
+        since ??= (await stat(path)).mtimeMs;
+      } catch (error) {
+        if (isMissing(error)) return false;
+        throw error;
+      }
+      return this.now() - since > MAX_AGE_MS;
+    };
+    const sweepFingerprint = async (dir: string): Promise<boolean> => {
+      let current: string | undefined;
+      try {
+        current = (await readFile(join(dir, "current"), "utf8")).trim();
+      } catch (error) {
+        if (!isMissing(error)) throw error;
+      }
+      for (const entry of await list(dir)) {
+        if (budget-- <= 0) return false;
+        const path = join(dir, entry.name);
+        if (entry.isDirectory() && GENERATION_NAME.test(entry.name)) {
+          if (entry.name !== current && (await expired(path, true))) await remove(path);
+        } else if (entry.isFile() && POINTER_NAME.test(entry.name)) {
+          if (await expired(path, false)) await remove(path);
+        }
+      }
+      return true;
+    };
+    // v2/<namespace>/<book>/<file>/<parser version>/<fingerprint>/<generation>
+    const walk = async (dir: string, depth: number): Promise<boolean> => {
+      for (const entry of await list(dir)) {
+        if (budget-- <= 0) return false;
+        if (!entry.isDirectory()) continue;
+        const path = join(dir, entry.name);
+        if (depth === 3 && !keep.has(entry.name)) await remove(path);
+        else if (!(await (depth === 4 ? sweepFingerprint(path) : walk(path, depth + 1))))
+          return false;
+      }
+      return true;
+    };
+    const complete = await walk(join(this.baseDir, "v2"), 0);
+    return { removed, complete };
+  }
+
+  /**
+   * `sweep`, at most once an hour, for callers that do not wait for it: a
+   * failure is one stderr line, never an error, and the text cache keeps
+   * working. Resolves when that sweep (or the one already running) is done.
+   */
+  sweepInBackground(keepParserVersions: readonly string[]): Promise<void> {
+    if (this.sweeping) return this.sweeping;
+    if (Date.now() - this.lastSweep < SWEEP_INTERVAL_MS) return Promise.resolve();
+    this.lastSweep = Date.now();
+    this.sweeping = this.sweep(keepParserVersions)
+      .then(
+        () => undefined,
+        (error: unknown) => {
+          const reason =
+            (error as NodeJS.ErrnoException)?.code ?? (error as Error)?.message ?? error;
+          console.error(
+            `bookorbit-mcp: cache cleanup failed (${reason}); the text cache still works.`,
+          );
+        },
+      )
+      .finally(() => {
+        this.sweeping = undefined;
+      });
+    return this.sweeping;
+  }
 
   private bookDir(identity: CacheIdentity): string {
     return join(

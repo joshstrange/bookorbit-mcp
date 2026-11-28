@@ -856,3 +856,41 @@ test("a PDF download cut off at the byte limit is reported as too large", async 
     /Book 327's PDF is too large to extract: over the 67108864-byte download limit \(64 MiB\)/,
   );
 });
+
+test("a published build sweeps the cache, removing old parser versions and keeping current text", async (t) => {
+  const { service, cache, fileFetches } = await freshService(t);
+  const stale = {
+    namespace: "server-a-user-a",
+    bookId: 327,
+    fileId: 901,
+    fingerprint: "an-old-fingerprint",
+    parserVersion: "toc-v2",
+  };
+  const parsed = {
+    bookId: 327,
+    fileId: 901,
+    format: "epub" as const,
+    title: "Old",
+    author: "Old",
+    totalChars: 3,
+    sections: [
+      {
+        index: 0,
+        label: "Old",
+        spineHref: "old.xhtml",
+        startAnchor: null,
+        endAnchor: null,
+        charCount: 3,
+        wordCount: 1,
+      },
+    ],
+  };
+  await cache.write(stale, { parsed, texts: ["old"] });
+  assert.ok(await cache.read(stale));
+  await service.getParsedBook(327);
+  await service.sweepCache();
+  assert.equal(await cache.read(stale), null);
+  const fetched = fileFetches.length;
+  await service.getParsedBook(327);
+  assert.equal(fileFetches.length, fetched, "the current build is still cached");
+});

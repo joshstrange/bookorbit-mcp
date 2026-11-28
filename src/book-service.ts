@@ -78,6 +78,8 @@ const SNIPPET_CONTEXT = 140;
 const PARSER_VERSION = "toc-v3";
 /** The same for PDF text extraction (pdf.js), versioned separately. */
 const PDF_PARSER_VERSION = "pdf-v1";
+/** Cache parser versions in use; the cache sweep deletes every other one. */
+const TEXT_PARSER_VERSIONS: readonly string[] = [PARSER_VERSION, PDF_PARSER_VERSION];
 const MAX_HITS_PER_SECTION = 5;
 
 /**
@@ -338,6 +340,15 @@ export class BookService {
     return { fileId: parsed.fileId, format: parsed.format, hits };
   }
 
+  /**
+   * Prune unusable cache data (old parser versions, expired superseded
+   * generations) without blocking: at most once an hour, errors only logged.
+   * Called at startup and after each published build.
+   */
+  sweepCache(): Promise<void> {
+    return this.cache.sweepInBackground(TEXT_PARSER_VERSIONS);
+  }
+
   // --- build ---------------------------------------------------------------
 
   /** Reserve a slot before waking the next waiter, so different builds share the bound. */
@@ -512,6 +523,7 @@ export class BookService {
         `Book ${bookId} changed while its text was being extracted; try again.`,
       );
     await this.cache.write(identity, book);
+    void this.sweepCache();
     return book;
   }
 }
