@@ -29,6 +29,8 @@ interface UpstreamState {
   valid: number;
   revoked?: boolean;
   failNetwork?: boolean;
+  /** Answer /auth/refresh with this status, as a proxy in front of BookOrbit might. */
+  refreshStatus?: number;
   /** Password login: refused with 401 when true. */
   loginRejected?: boolean;
   /** Set once a password login succeeds; that access token is then accepted. */
@@ -52,6 +54,8 @@ function upstream(state: UpstreamState) {
       // Let concurrent callers pile up on the one in-flight refresh.
       await new Promise((resolve) => setTimeout(resolve, 10));
       if (state.failNetwork) throw new TypeError("fetch failed");
+      if (state.refreshStatus)
+        return json({ message: "Forbidden by proxy" }, state.refreshStatus);
       const n = Number(/^synthetic-refresh-(\d+)$/.exec(body.refreshToken)?.[1]);
       if (state.revoked || n !== state.valid)
         return json({ message: "Unauthorized", statusCode: 401 }, 401);
@@ -257,6 +261,97 @@ test("a rejected SSO session falls back to the configured password, naming only 
   assert.equal(saved.refreshToken, "synthetic-refresh-1");
   assert.equal(saved.savedAt, syntheticSession().savedAt);
   assert.ok(saved.rejectedAt && Date.parse(saved.rejectedAt) > 0);
+});
+
+test("a refresh token that expires while the process runs falls back to the password", async (t) => {
+  const errors = t.mock.method(console, "error", () => undefined);
+  // Valid at startup, it expires a minute later, while the process runs.
+  const session = syntheticSession({
+    accessTokenExpiresAt: PAST,
+    refreshTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  const { client, path, onDisk, refreshes, logins, calls } = await setup(
+    t,
+    session,
+    { valid: 1 },
+    true,
+  );
+  assert.equal(client.authMode, "sso");
+  const later = Date.parse(session.refreshTokenExpiresAt) + 1;
+  t.mock.method(Date, "now", () => later);
+  assert.equal((await client.getBook(1)).id, 1);
+  assert.equal((await client.getBook(2)).id, 2);
+  assert.equal(client.authMode, "password");
+  assert.equal(refreshes().length, 0, "an expired refresh token is never sent");
+  assert.equal(logins().length, 1);
+  assert.equal(calls.at(-1)?.auth, "Bearer synthetic-password-access");
+
+  assert.equal(errors.mock.callCount(), 1);
+  const line = String(errors.mock.calls[0].arguments[0]);
+  assert.ok(line.includes(path), line);
+  assert.match(line, /^bookorbit-mcp: the SSO session in .* has expired; using /);
+  assert.match(line, /BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD/);
+  assert.doesNotMatch(line, /synthetic-(access|refresh|password)/);
+  // Startup already skips an expired file, so it is left untouched.
+  assert.deepEqual(await onDisk(), session);
+});
+
+test("a refresh token that expires while the process runs, with no password, fails with 'run login again'", async (t) => {
+  const { client, refreshes, logins } = await setup(
+    t,
+    syntheticSession({ accessTokenExpiresAt: PAST }),
+    { valid: 1 },
+  );
+  t.mock.method(Date, "now", () => Date.parse("2099-02-01T00:00:01.000Z"));
+  for (let attempt = 0; attempt < 2; attempt++)
+    await assert.rejects(
+      client.getBook(1),
+      /SSO session was revoked or expired \(its refresh token has expired\)\. Run bookorbit-mcp login again/,
+    );
+  assert.equal(refreshes().length, 0);
+  assert.equal(logins().length, 0);
+  assert.equal(client.authMode, "sso");
+});
+
+test("a 403 on the SSO refresh is an error, not a rejection: no fallback and no mark", async (t) => {
+  const errors = t.mock.method(console, "error", () => undefined);
+  const state: UpstreamState = { valid: 1, refreshStatus: 403 };
+  const { client, onDisk, refreshes, logins } = await setup(
+    t,
+    syntheticSession({ accessTokenExpiresAt: PAST }),
+    state,
+    true,
+  );
+  await assert.rejects(
+    client.getBook(1),
+    (error: Error & { status?: number }) =>
+      error.status === 403 &&
+      /Forbidden by proxy/.test(error.message) &&
+      !/login again/.test(error.message),
+  );
+  assert.equal(client.authMode, "sso");
+  assert.equal(logins().length, 0, "no password fallback on a 403");
+  assert.equal(errors.mock.callCount(), 0);
+  assert.equal((await onDisk()).rejectedAt, undefined, "the file is not marked");
+  // The session is still usable once the proxy lets the refresh through.
+  delete state.refreshStatus;
+  assert.equal((await client.getBook(1)).id, 1);
+  assert.equal(refreshes().length, 2);
+  assert.equal((await onDisk()).refreshToken, "synthetic-refresh-2");
+});
+
+test("a 401 on the SSO refresh marks the file rejected and falls back to the password", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  const { client, onDisk, logins } = await setup(
+    t,
+    syntheticSession({ accessTokenExpiresAt: PAST }),
+    { valid: 1, refreshStatus: 401 },
+    true,
+  );
+  assert.equal((await client.getBook(1)).id, 1);
+  assert.equal(client.authMode, "password");
+  assert.equal(logins().length, 1);
+  assert.ok((await onDisk()).rejectedAt);
 });
 
 test("the password fallback keeps the login cooldown", async (t) => {

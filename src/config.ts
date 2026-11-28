@@ -63,7 +63,8 @@ export const API_KEY_PATTERN = /^bok_[0-9A-Za-z]{49}$/;
  * `BOOKORBIT_TOKEN`, then the SSO session file (when it exists, is valid
  * for this BOOKORBIT_URL and is not marked rejected), then
  * `BOOKORBIT_USERNAME` + `BOOKORBIT_PASSWORD`. With a session, a configured
- * username and password are kept as the fallback for a rejected session.
+ * username and password are kept as the fallback for a session that
+ * BookOrbit rejects or that expires while the process runs.
  * The losing methods are not passed to the client and are reported by name.
  * Error messages never include a credential value.
  */
@@ -238,7 +239,7 @@ export function authNotice(config: AppConfig): string | undefined {
   if (config.authMode === "sso" && config.client.password)
     return (
       "bookorbit-mcp: authenticating with the SSO session file; BOOKORBIT_USERNAME and " +
-      "BOOKORBIT_PASSWORD are used only if BookOrbit rejects the session."
+      "BOOKORBIT_PASSWORD are used only if BookOrbit rejects the session or it expires."
     );
   if (!config.ignoredAuthVariables.length) return undefined;
   return (

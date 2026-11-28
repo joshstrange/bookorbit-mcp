@@ -1872,30 +1872,32 @@ export class BookOrbitClient {
   /**
    * SSO refresh, inside the shared authentication operation: adopt a newer
    * session from disk, otherwise rotate the refresh token and save the result
-   * before any caller uses it. A rejected refresh token is remembered and
-   * never sent again; only a new session on disk (`bookorbit-mcp login`)
-   * clears that.
+   * before any caller uses it. A refresh token that BookOrbit rejected (401)
+   * or that has expired is remembered and never sent again; only a new
+   * session on disk (`bookorbit-mcp login`) clears that. With a username and
+   * password configured, either one falls back to the password instead. Any
+   * other refusal, such as a 403 from a proxy in front of BookOrbit, is
+   * returned as is: the session may still be valid, so it is kept and tried
+   * again on the next call.
    */
   private async refreshSession(): Promise<void> {
     if ((await this.adoptStoredSession()) && this.accessTokenExpiresAt > Date.now())
       return;
     if (this.sessionFailure) throw this.sessionFailure;
+    const canFallBack = Boolean(this.config.username && this.config.password);
     if (this.refreshTokenExpiresAt <= Date.now()) {
       this.sessionFailure = this.sessionError("its refresh token has expired");
+      if (canFallBack) return this.fallBackToPassword("expired");
       throw this.sessionFailure;
     }
     try {
       await this.refresh();
     } catch (error) {
-      if (
-        error instanceof BookOrbitError &&
-        (error.status === 401 || error.status === 403)
-      ) {
+      if (error instanceof BookOrbitError && error.status === 401) {
         this.sessionFailure = this.sessionError(
           `BookOrbit rejected its refresh token: ${error.message}`,
         );
-        if (this.config.username && this.config.password)
-          return this.fallBackToPassword();
+        if (canFallBack) return this.fallBackToPassword("rejected");
         throw this.sessionFailure;
       }
       throw error;
@@ -1904,13 +1906,14 @@ export class BookOrbitClient {
   }
 
   /**
-   * BookOrbit rejected the SSO session and a username and password are
-   * configured: drop the session and log in with the password (cooldown
-   * included) for the rest of this process. The file is kept, marked as
-   * rejected so a restart prefers the password too; one stderr line names
-   * its path, never its contents.
+   * The SSO session is unusable (BookOrbit rejected its refresh token, or the
+   * token expired) and a username and password are configured: drop the
+   * session and log in with the password (cooldown included) for the rest of
+   * this process. The file is kept. A rejected one is marked so a restart
+   * prefers the password too; an expired one needs no mark, because startup
+   * already skips it. One stderr line names its path, never its contents.
    */
-  private async fallBackToPassword(): Promise<void> {
+  private async fallBackToPassword(reason: "rejected" | "expired"): Promise<void> {
     const rejected = this.refreshToken;
     const path = this.sessionStore!.path;
     this.session = undefined;
@@ -1922,9 +1925,11 @@ export class BookOrbitClient {
     // The password may belong to another account: re-resolve the cache namespace.
     this.sessionUser = null;
     this.identityInFlight = null;
-    await this.markSessionRejected(rejected);
+    if (reason === "rejected") await this.markSessionRejected(rejected);
     console.error(
-      `bookorbit-mcp: BookOrbit rejected the SSO session in ${path}; using ` +
+      (reason === "rejected"
+        ? `bookorbit-mcp: BookOrbit rejected the SSO session in ${path}; using `
+        : `bookorbit-mcp: the SSO session in ${path} has expired; using `) +
         "BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD instead, now and after restarts. " +
         "To use SSO again, run bookorbit-mcp login again or remove the file.",
     );

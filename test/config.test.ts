@@ -256,7 +256,7 @@ test("an SSO session file in CACHE_DIR is used before the password", async (t) =
   assert.deepEqual(config.ignoredAuthVariables, []);
   assert.equal(
     authNotice(config),
-    "bookorbit-mcp: authenticating with the SSO session file; BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD are used only if BookOrbit rejects the session.",
+    "bookorbit-mcp: authenticating with the SSO session file; BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD are used only if BookOrbit rejects the session or it expires.",
   );
 });
 
