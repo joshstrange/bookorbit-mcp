@@ -349,6 +349,22 @@ const PDF_WORKER_URL = new URL(
   import.meta.url,
 );
 
+/**
+ * Start the worker. The compiled `.js` worker loads directly. The `.ts`
+ * source (tests, `npm run dev`) needs tsx inside the worker thread, and not
+ * every Node version passes the parent's `--import tsx` loader on to workers
+ * (Node 20 fails with "Unknown file extension .ts"), so register it there
+ * first. tsx is a dev dependency and is only resolved on this path.
+ */
+function spawnWorker(url: URL, options: WorkerOptions): Worker {
+  if (!url.pathname.endsWith(".ts")) return new Worker(url, options);
+  const tsxApi = import.meta.resolve("tsx/esm/api");
+  const bootstrap =
+    `import(${JSON.stringify(tsxApi)})` +
+    `.then((tsx) => { tsx.register(); return import(${JSON.stringify(url.href)}); });`;
+  return new Worker(bootstrap, { ...options, eval: true });
+}
+
 /** Bytes whose whole ArrayBuffer can be transferred; a view onto a larger buffer is copied. */
 function ownBytes(data: Uint8Array): Uint8Array<ArrayBuffer> {
   return data.buffer instanceof ArrayBuffer &&
@@ -389,7 +405,7 @@ export function extractPdfTextInWorker(
     const url = options.workerUrl ?? PDF_WORKER_URL;
     const worker = options.createWorker
       ? options.createWorker(url, workerOptions)
-      : new Worker(url, workerOptions);
+      : spawnWorker(url, workerOptions);
     let threadExited!: () => void;
     const exitEvent = new Promise<void>((done) => (threadExited = done));
     worker.on("exit", () => threadExited());
