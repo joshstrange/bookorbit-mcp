@@ -75,8 +75,12 @@ export interface BookTextPage {
 export const BOOK_TEXT_SEPARATOR = "\n\n";
 
 const SNIPPET_CONTEXT = 140;
-/** Part of the cache identity; bump it whenever the extraction or fingerprint changes. */
-const PARSER_VERSION = "toc-v3";
+/**
+ * Part of the cache identity; bump it whenever the extraction or fingerprint
+ * changes. toc-v4: XML declarations, DOCTYPEs, processing instructions and
+ * comments no longer leak into the text.
+ */
+const PARSER_VERSION = "toc-v4";
 /** The same for PDF text extraction (pdf.js), versioned separately. */
 const PDF_PARSER_VERSION = "pdf-v1";
 /** Cache parser versions in use; the cache sweep deletes every other one. */

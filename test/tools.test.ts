@@ -607,6 +607,67 @@ test("search_in_book returns re-fetchable locations", async () => {
   assert.match(hit.snippet, /the/i);
 });
 
+test("no text tool returns XML declarations, doctypes, processing instructions or comments", async () => {
+  const prologs = [
+    '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n',
+    '<?xml version="1.0" encoding="utf-8" standalone="no"?>\n' +
+      '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">\n',
+    "<!DOCTYPE html>\n",
+  ];
+  let served = 0;
+  const client = stubClient();
+  client.getEpubFile = async (_id: number, path: string) => {
+    const prolog = prologs[served++ % prologs.length];
+    // The bundle already starts with an XML declaration; give it a doctype too.
+    if (path.endsWith("bundle.xhtml"))
+      return chapterXhtml.replace(
+        "?>",
+        '?>\n<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "x.dtd">',
+      );
+    return (
+      `${prolog}<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title></head>` +
+      `<body><!-- spine-comment ${path} --><?pagebreak?><p>Body of ${path}.</p></body></html>`
+    );
+  };
+  const dir = await mkdtemp(join(tmpdir(), "bookorbit-tools-"));
+  const service = new BookService(client, new BookCache(dir));
+  const { server, call } = fakeServer();
+  registerTools(server as never, client, service);
+  const leak = /<!|<\?|DOCTYPE|xml version|pagebreak|spine-comment|-->/i;
+
+  const { data: toc } = await call("list_chapters", { bookId: 327 });
+  const { data: whole } = await call("get_book_text", { bookId: 327, maxChars: 50_000 });
+  assert.equal(whole.hasMore, false);
+  assert.doesNotMatch(whole.text, leak);
+  assert.equal(
+    whole.text.slice(0, "Body of text/cover.xhtml.".length),
+    "Body of text/cover.xhtml.",
+  );
+  let sum = 0;
+  for (const chapter of toc.chapters) {
+    const { data } = await call("get_chapter", {
+      bookId: 327,
+      chapter: chapter.chapter,
+      maxChars: 50_000,
+    });
+    assert.doesNotMatch(data.text, leak, `chapter ${chapter.chapter}`);
+    assert.equal(
+      data.text.length,
+      chapter.charCount,
+      "list_chapters counts the clean text",
+    );
+    sum += chapter.charCount;
+  }
+  assert.equal(toc.totalChars, sum);
+  for (const query of ["DOCTYPE", "xml version", "W3C", "pagebreak", "spine-comment"]) {
+    const { data } = await call("search_in_book", { bookId: 327, query });
+    assert.equal(data.hitCount, 0, `search for ${query}`);
+  }
+  assert.ok(
+    (await call("search_in_book", { bookId: 327, query: "Body of" })).data.hitCount > 0,
+  );
+});
+
 const LOCATOR_KEYS = ["spineHref", "startAnchor", "endAnchor"];
 const hasLocators = (entry: Record<string, unknown>) =>
   LOCATOR_KEYS.every((key) => key in entry);

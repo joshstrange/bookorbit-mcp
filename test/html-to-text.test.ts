@@ -51,3 +51,70 @@ test("real bundled chapter file: slicing isolates one chapter", () => {
   const whole = htmlToText(chapterXhtml);
   assert.ok(whole.length > first.length);
 });
+
+// --- markup that is not content --------------------------------------------
+
+const XHTML_BODY =
+  '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title></head>' +
+  "<body><p>Hello.</p></body></html>";
+
+test("an XML declaration and a bare DOCTYPE never reach the text", () => {
+  assert.equal(
+    htmlToText(`<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n${XHTML_BODY}`),
+    "Hello.",
+  );
+});
+
+test("a DOCTYPE with a public and system id, after an XML declaration, never reaches the text", () => {
+  assert.equal(
+    htmlToText(
+      '<?xml version="1.0" encoding="utf-8" standalone="no"?>\n' +
+        '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN"\n' +
+        '  "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">\n' +
+        XHTML_BODY,
+    ),
+    "Hello.",
+  );
+});
+
+test("a lowercase doctype, an internal subset and other declarations are dropped", () => {
+  assert.equal(htmlToText(`<!doctype html>\n${XHTML_BODY}`), "Hello.");
+  assert.equal(
+    htmlToText(
+      '<!DOCTYPE html [\n  <!ENTITY nbsp "&#160;">\n  <!ENTITY book "Synthetic">\n]>\n' +
+        XHTML_BODY,
+    ),
+    "Hello.",
+  );
+});
+
+test("processing instructions and comments anywhere are dropped", () => {
+  assert.equal(
+    htmlToText(
+      '<?xml-stylesheet href="s.css"?><html><body><!-- a note --><p>One<?pagebreak 3?> two.</p>' +
+        "<!--\n<p>commented out</p>\n--><p>Three.</p></body></html>",
+    ),
+    "One two.\n\nThree.",
+  );
+});
+
+test("a CDATA section keeps its content as text, never its markers", () => {
+  assert.equal(
+    htmlToText("<body><p>a <![CDATA[x < y & <?z?>]]> b</p></body>"),
+    "a x < y & <?z?> b",
+  );
+});
+
+test("escaped markup in the content is still text", () => {
+  assert.equal(
+    htmlToText("<body><p>&lt;!DOCTYPE html&gt; and &lt;?xml?&gt; are markup.</p></body>"),
+    "<!DOCTYPE html> and <?xml?> are markup.",
+  );
+});
+
+test("a section made only of a prolog is empty", () => {
+  assert.equal(
+    htmlToText('<?xml version="1.0"?>\n<!DOCTYPE html>\n<html><body></body></html>'),
+    "",
+  );
+});

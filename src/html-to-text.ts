@@ -33,6 +33,29 @@ const BLOCK_TAGS = new Set([
   "HR",
 ]);
 
+/**
+ * Markup that is not content but that node-html-parser keeps as text nodes:
+ * the XML declaration and other processing instructions (`<?…?>`), the
+ * DOCTYPE (with or without a public id, or an internal subset) and other
+ * `<!…>` declarations. Comments are matched too, so that markup inside one
+ * is not mistaken for any of these, and CDATA sections so that their content
+ * is kept as text. One left-to-right pass, so whichever starts first wins.
+ * Well-formed XHTML escapes a literal `<` in text, so these patterns only
+ * ever match markup.
+ */
+const NON_CONTENT_MARKUP =
+  /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE(?:[^>[]|\[[\s\S]*?\])*>|<![A-Za-z][^>]*>/gi;
+
+const escapeText = (text: string) =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** Remove `NON_CONTENT_MARKUP`, keeping a CDATA section's content (escaped). */
+function stripNonContentMarkup(html: string): string {
+  return html.replace(NON_CONTENT_MARKUP, (_match, cdata: string | undefined) =>
+    cdata === undefined ? "" : escapeText(cdata),
+  );
+}
+
 type Token =
   { kind: "text"; value: string } | { kind: "break" } | { kind: "anchor"; id: string };
 
@@ -84,7 +107,8 @@ function renderTokens(tokens: Token[]): string {
 
 /**
  * Convert an XHTML document (or an anchor-delimited slice of one) to plain
- * text, preserving paragraph breaks.
+ * text, preserving paragraph breaks. Declarations, the DOCTYPE, processing
+ * instructions and comments never appear in the text.
  *
  * @param html        The raw XHTML string.
  * @param startAnchor Element id where extraction begins; null = document start.
@@ -95,7 +119,7 @@ export function htmlToText(
   startAnchor: string | null = null,
   endAnchor: string | null = null,
 ): string {
-  const root = parse(html, { comment: false });
+  const root = parse(stripNonContentMarkup(html), { comment: false });
   const tokens: Token[] = [];
   tokenize(root, tokens);
 
