@@ -403,7 +403,9 @@ function parseChapter(xhtml: string) {
   } catch (error) {
     if (error instanceof XmlError)
       throw new AnchorError(
-        `this chapter is not well-formed XHTML (${error.message}), so BookOrbit's reader parses it as HTML and the MCP cannot compute a position it would place reliably`,
+        error.unsupported
+          ? `this chapter has ${error.message}, so the MCP cannot compute a position the reader would place reliably`
+          : `this chapter is not well-formed XHTML (${error.message}), so BookOrbit's reader parses it as HTML and the MCP cannot compute a position it would place reliably`,
       );
     throw error;
   }

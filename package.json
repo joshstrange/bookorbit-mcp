@@ -44,6 +44,7 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "node-html-parser": "^7.0.1",
     "pdfjs-dist": "~5.6.205",
+    "saxes": "^6.0.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {

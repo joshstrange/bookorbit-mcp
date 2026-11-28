@@ -1,4 +1,5 @@
 import { parse as parseHtml } from "node-html-parser";
+import { SaxesParser } from "saxes";
 
 /**
  * A small, strict XML parser producing the DOM a browser's XML parser builds
@@ -11,6 +12,9 @@ import { parse as parseHtml } from "node-html-parser";
  * back to HTML parsing when the document is not well-formed or has no
  * namespace. Anything that would take that fallback is an `XmlError` here,
  * because HTML parsing can build a different tree and so different CFIs.
+ * Well-formedness (XML 1.0 and Namespaces in XML, as Chromium's libxml2
+ * enforces them) is checked first by `saxes`, a conformant namespace-aware
+ * parser; the tree below is built only for a document it accepts.
  */
 
 export interface XmlNode {
@@ -35,13 +39,47 @@ export interface XmlDocument {
 }
 
 export class XmlError extends Error {
-  constructor(message: string) {
+  /**
+   * True for markup a browser accepts that this parser does not handle (an
+   * internal DTD subset, very deep nesting); false when the document is not
+   * well-formed, so a browser's XML parser rejects it.
+   */
+  readonly unsupported: boolean;
+  constructor(message: string, { unsupported = false } = {}) {
     super(message);
     this.name = "XmlError";
+    this.unsupported = unsupported;
   }
 }
 
-const XML_ENTITIES: Record<string, string> = {
+/**
+ * The DOCTYPE public identifiers for which Chromium resolves HTML named
+ * entities (`&nbsp;`) in an XML document: an exact, case-sensitive match
+ * (Blink's XMLDocumentParser, checked against Chromium 1248). Any other
+ * DOCTYPE makes `&nbsp;` a fatal error, so the reader falls back to HTML.
+ */
+export const XHTML_ENTITY_PUBLIC_IDS: ReadonlySet<string> = new Set([
+  "-//W3C//DTD XHTML 1.0 Transitional//EN",
+  "-//W3C//DTD XHTML 1.1//EN",
+  "-//W3C//DTD XHTML 1.0 Strict//EN",
+  "-//W3C//DTD XHTML 1.0 Frameset//EN",
+  "-//W3C//DTD XHTML Basic 1.0//EN",
+  "-//W3C//DTD XHTML 1.1 plus MathML 2.0//EN",
+  "-//W3C//DTD XHTML 1.1 plus MathML 2.0 plus SVG 1.1//EN",
+  "-//W3C//DTD MathML 2.0//EN",
+  "-//WAPFORUM//DTD XHTML Mobile 1.0//EN",
+  "-//WAPFORUM//DTD XHTML Mobile 1.1//EN",
+  "-//WAPFORUM//DTD XHTML Mobile 1.2//EN",
+]);
+
+/**
+ * Elements nested deeper than this are refused as unsupported. Chromium's
+ * own limit is 5,000; real books stay far below 1,000, and the CFI code
+ * walks the tree recursively.
+ */
+export const MAX_ELEMENT_DEPTH = 1000;
+
+const XML_ENTITIES: Readonly<Record<string, string>> = {
   lt: "<",
   gt: ">",
   amp: "&",
@@ -52,13 +90,82 @@ const NAME = /[^\s/>=]+/y;
 const SPACE = /\s*/y;
 const REFERENCE = /&(?:#x([0-9a-fA-F]+)|#([0-9]+)|([A-Za-z][A-Za-z0-9]*));/y;
 
-/**
- * Browsers resolve HTML named entities in XHTML only when the DOCTYPE names an
- * XHTML DTD (Chromium and Firefox load a built-in entity table for those
- * public identifiers). Without one, `&nbsp;` is a fatal XML error.
- */
+/** Chromium resolves HTML named entities only for an exact XHTML public identifier. */
 function isXhtmlPublicId(publicId: string | null): boolean {
-  return publicId !== null && /\bDTD XHTML\b/.test(publicId);
+  return publicId !== null && XHTML_ENTITY_PUBLIC_IDS.has(publicId);
+}
+
+const NAME_START =
+  ":A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF" +
+  "\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD" +
+  "\\u{10000}-\\u{EFFFF}";
+// Combining marks first: after another character ESLint reads them as one.
+const NAME_CHAR = `\\u0300-\\u036F${NAME_START}\\-.0-9\\u00B7\\u203F-\\u2040`;
+const S = "[ \\t\\r\\n]+";
+const PUBID = "[ \\r\\na-zA-Z0-9\\-'()+,./:=?;!*#@$_%]";
+const SYSTEM_LITERAL = `(?:"[^"]*"|'[^']*')`;
+/**
+ * A DOCTYPE without an internal subset (XML 1.0 production [28]), as the
+ * text between `<!DOCTYPE` and `>`: its name, then SYSTEM or PUBLIC with
+ * the literals. One of the two capture groups is the public identifier.
+ */
+const DOCTYPE = new RegExp(
+  `^${S}[${NAME_START}][${NAME_CHAR}]*` +
+    `(?:${S}(?:SYSTEM${S}${SYSTEM_LITERAL}|PUBLIC${S}(?:"(${PUBID}*)"|'(${PUBID.replace("'", "")}*)')${S}${SYSTEM_LITERAL}))?` +
+    "[ \\t\\r\\n]*$",
+  "u",
+);
+
+/**
+ * Check `source` the way Chromium's XML parser does, throwing the first
+ * error; returns the DOCTYPE's public identifier (null without one).
+ * `saxes` enforces XML 1.0 (the Char and Name productions, comments,
+ * processing instructions, the XML declaration only at the very start, one
+ * DOCTYPE before the root, references) and Namespaces in XML (bound
+ * prefixes, no `xmlns:p=""`, no duplicate expanded attribute names). The
+ * DOCTYPE's own syntax and the HTML entity table are checked here.
+ */
+function checkWellFormed(source: string): string | null {
+  const parser = new SaxesParser({ xmlns: true, position: true });
+  let publicId: string | null = null;
+  const name = new RegExp(`^[${NAME_START}][${NAME_CHAR}]*$`, "u");
+  // Every reference is resolved here: the five XML entities, and HTML named
+  // entities only under one of Chromium's XHTML public identifiers. An object
+  // lookup would also find `&toString;` on Object.prototype.
+  parser.ENTITIES = new Proxy(Object.create(null) as Record<string, string>, {
+    get: (_, entity) => {
+      if (typeof entity !== "string") return undefined;
+      const value = Object.hasOwn(XML_ENTITIES, entity)
+        ? XML_ENTITIES[entity]
+        : isXhtmlPublicId(publicId)
+          ? htmlNamedEntity(entity)
+          : null;
+      if (value !== null) return value;
+      // Not a name: saxes reports the malformed reference itself.
+      if (!name.test(entity)) return undefined;
+      throw new XmlError(
+        isXhtmlPublicId(publicId)
+          ? `an unknown entity &${entity};`
+          : `the named entity &${entity}; without an XHTML DOCTYPE`,
+      );
+    },
+  });
+  parser.on("error", (error) => {
+    throw new XmlError(error.message.replace(/\.$/, ""));
+  });
+  parser.on("doctype", (text) => {
+    const declared = DOCTYPE.exec(text);
+    if (!declared) {
+      if (/^[^"']*(?:(?:"[^"]*"|'[^']*')[^"']*)*\[/.test(text))
+        throw new XmlError("an internal DTD subset, which the MCP does not evaluate", {
+          unsupported: true,
+        });
+      throw new XmlError("a malformed DOCTYPE");
+    }
+    publicId = declared[1] ?? declared[2] ?? null;
+  });
+  parser.write(source).close();
+  return publicId;
 }
 
 const namedEntityCache = new Map<string, string | null>();
@@ -76,6 +183,7 @@ function htmlNamedEntity(name: string): string | null {
 }
 
 export function parseXml(source: string): XmlDocument {
+  const declaredPublicId = checkWellFormed(source);
   const src = source.replace(/\r\n?/g, "\n");
   const root: XmlNode = { type: "root", parent: null, children: [] };
   const stack: XmlNode[] = [root];
@@ -107,7 +215,7 @@ export function parseXml(source: string): XmlDocument {
         if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) || code === 0)
           fail(`an invalid character reference ${whole}`);
         out += String.fromCodePoint(code);
-      } else if (XML_ENTITIES[name] !== undefined) {
+      } else if (Object.hasOwn(XML_ENTITIES, name)) {
         out += XML_ENTITIES[name];
       } else {
         const value = isXhtmlPublicId(publicId) ? htmlNamedEntity(name) : null;
@@ -179,6 +287,7 @@ export function parseXml(source: string): XmlDocument {
         src.slice(start, pos),
       );
       publicId = declared ? (declared[1] ?? declared[2]) : null;
+      if (publicId !== declaredPublicId) fail("an unexpected DOCTYPE");
     } else if (src.startsWith("</", pos)) {
       pos += 2;
       NAME.lastIndex = pos;
@@ -255,6 +364,10 @@ export function parseXml(source: string): XmlDocument {
         parent: null,
         children: [],
       };
+      if (stack.length > MAX_ELEMENT_DEPTH)
+        throw new XmlError(`elements nested more than ${MAX_ELEMENT_DEPTH} deep`, {
+          unsupported: true,
+        });
       if (stack.length === 1) {
         if (documentElement) fail("a second document element");
         documentElement = element;
