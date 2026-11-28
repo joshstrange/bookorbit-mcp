@@ -1,6 +1,6 @@
 # BookOrbit HTTP API reference
 
-This reference supports **bookorbit-mcp v0.4.0** against **BookOrbit v3.10.0**, re-audited **2026-11-27** from source. The pinned stable commit is `cf04f93832a0a89323da16fd82f32ffbc8f59fde` (`v3.10.0`). The original audit (2026-10-02) pinned v3.2.0 `d1b3fae7f701ba5e0e95192804aeec95ad49353b`; the re-audit diffed every consumed controller, DTO and shared type v3.2.0 → v3.9.0 → v3.10.0 and wrote new pages for the endpoints added since. See the [coverage review](../coverage-review-2026-11.md).
+This reference supports **bookorbit-mcp v0.5.0** against **BookOrbit v3.10.0**, re-audited **2026-11-27** from source. The pinned stable commit is `cf04f93832a0a89323da16fd82f32ffbc8f59fde` (`v3.10.0`). The original audit (2026-10-02) pinned v3.2.0 `d1b3fae7f701ba5e0e95192804aeec95ad49353b`; the re-audit diffed every consumed controller, DTO and shared type v3.2.0 → v3.9.0 → v3.10.0 and wrote new pages for the endpoints added since. See the [coverage review](../coverage-review-2026-11.md).
 
 The live `GET /api/docs-json` identified v3.2.0 and **655 paths** during the original audit; the November re-audit made no live calls. It establishes routes and request schemas, but many response schemas are opaque. Pinned upstream controllers, DTOs, services, and shared types establish the selected response contracts documented here. A future live spec may describe a different release; it does not replace this versioned audit.
 
