@@ -232,3 +232,24 @@ test("a closed connection's hint names a BookOrbit restart or crash as well as a
     assert.match(hint!, /idle connection/, code);
   }
 });
+
+test("every common TLS certificate code gets the TLS hint, not the generic one", async () => {
+  for (const code of [
+    "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+    "UNABLE_TO_GET_ISSUER_CERT",
+    "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+    "UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY",
+    "SELF_SIGNED_CERT_IN_CHAIN",
+    "DEPTH_ZERO_SELF_SIGNED_CERT",
+    "CERT_HAS_EXPIRED",
+    "CERT_NOT_YET_VALID",
+    "INVALID_CA",
+    "HOSTNAME_MISMATCH",
+    "ERR_TLS_CERT_ALTNAME_INVALID",
+  ])
+    assert.match(
+      (await hintOf(dropped(code)))!,
+      /^Hint: BookOrbit's TLS certificate was not accepted/,
+      code,
+    );
+});

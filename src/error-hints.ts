@@ -1,4 +1,8 @@
-import type { BookOrbitError, UpstreamNetworkError } from "./bookorbit-client.js";
+import {
+  TLS_CERTIFICATE_CODES,
+  type BookOrbitError,
+  type UpstreamNetworkError,
+} from "./bookorbit-client.js";
 
 const APP_ATTEST_HINT =
   "This BookOrbit route requires App Attest, which only the iOS/Android apps can provide; no MCP credential can call it, so use the BookOrbit app for this data.";
@@ -157,7 +161,7 @@ export function networkHint(error: UpstreamNetworkError): string {
     return "BookOrbit did not answer within 30 s; check that it is running and not overloaded.";
   const hint = NETWORK_HINTS[error.detail];
   if (hint) return hint;
-  if (/CERT|SSL|TLS/.test(error.detail))
+  if (TLS_CERTIFICATE_CODES.has(error.detail) || /CERT|SSL|TLS/.test(error.detail))
     return "BookOrbit's TLS certificate was not accepted; check the host name in BOOKORBIT_URL, or let Node trust the certificate (NODE_EXTRA_CA_CERTS).";
   return "Check that BookOrbit is reachable at BOOKORBIT_URL from where this server runs.";
 }
