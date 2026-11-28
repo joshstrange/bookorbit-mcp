@@ -410,6 +410,12 @@ export class WriteNotSentError extends Error {
 
 /** Errors raised by authentication instead of sending (or re-sending) a request. */
 const authFailures = new WeakSet<object>();
+/** Errors raised before a request left this process (nothing was transmitted). */
+const neverSentErrors = new WeakSet<Error>();
+function markNeverSent(error: Error): Error {
+  neverSentErrors.add(error);
+  return error;
+}
 function markAuthFailure(error: unknown): never {
   if (typeof error === "object" && error !== null) authFailures.add(error);
   throw error;
@@ -947,6 +953,10 @@ export class BookOrbitClient {
           `Book request was not submitted: authentication failed before BookOrbit accepted it (${authFailureDetail(error)}). Search again or retry when BookOrbit is reachable.`,
           { cause: error },
         );
+      if (error instanceof Error && neverSentErrors.has(error))
+        throw new WriteNotSentError(notSentMessage("the book request", error.message), {
+          cause: error,
+        });
       if (error instanceof UpstreamNetworkError && neverSent(error))
         throw new WriteNotSentError(
           notSentMessage(
@@ -1858,6 +1868,10 @@ export class BookOrbitClient {
           `${what[0].toUpperCase()}${what.slice(1)} was not applied: authentication failed before BookOrbit accepted it (${authFailureDetail(error)}).`,
           { cause: error },
         );
+      if (error instanceof Error && neverSentErrors.has(error))
+        throw new WriteNotSentError(notSentMessage(what, error.message), {
+          cause: error,
+        });
       // A 401 then a re-sign-in may come first, but BookOrbit refused that attempt.
       if (error instanceof UpstreamNetworkError && neverSent(error))
         throw new WriteNotSentError(
@@ -1902,10 +1916,12 @@ export class BookOrbitClient {
       // Headers.set would throw an error that quotes the whole value, token included.
       if (!isHeaderSafe(this.accessToken))
         return Promise.reject(
-          new Error(
-            "The BookOrbit credential cannot be sent in an HTTP header (it holds a line break, " +
-              "space, control character or non-ASCII character), so nothing was sent; " +
-              "check BOOKORBIT_TOKEN or BOOKORBIT_API_KEY.",
+          markNeverSent(
+            new Error(
+              "The BookOrbit credential cannot be sent in an HTTP header (it holds a line break, " +
+                "space, control character or non-ASCII character), so nothing was sent; " +
+                "check BOOKORBIT_TOKEN or BOOKORBIT_API_KEY.",
+            ),
           ),
         );
       headers.set("Authorization", `Bearer ${this.accessToken}`);

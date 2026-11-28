@@ -325,7 +325,7 @@ test("an invalid-header error from fetch never carries the token into tool text 
   });
   const out = await tools(client).call("get_book", { bookId: 1 });
   assert.equal(out.result.isError, true);
-  assert.match(out.text, /invalid header value/);
+  assert.match(out.text, /header value was invalid/);
   assert.doesNotMatch(out.text, /SECRET/);
   assert.ok(lines().length > 0);
   assert.doesNotMatch(lines().join("\n"), /SECRET/);
@@ -384,7 +384,7 @@ test("errorText removes a quoted header value and a bearer credential from any e
   );
   assert.equal(
     errorText(leaked),
-    'Error: Headers.set: "[redacted]" is an invalid header value.',
+    "Error: A request header value was invalid, so the request was not sent (the value is not shown).",
   );
 });
 
