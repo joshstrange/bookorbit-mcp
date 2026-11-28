@@ -28,6 +28,38 @@ export interface AppConfig {
   ignoredAuthVariables: string[];
   /** Auth variables that are set but blank, and therefore ignored (names only). */
   blankAuthVariables: string[];
+  /** BOOKORBIT_* names (any case or stray whitespace) the server does not read. */
+  unknownVariables: string[];
+}
+
+/** Every BOOKORBIT_* variable the server reads. */
+export const BOOKORBIT_VARIABLES: readonly string[] = [
+  "BOOKORBIT_URL",
+  "BOOKORBIT_API_KEY",
+  "BOOKORBIT_TOKEN",
+  "BOOKORBIT_USERNAME",
+  "BOOKORBIT_PASSWORD",
+  "BOOKORBIT_SESSION_FILE",
+  "BOOKORBIT_READ_ONLY",
+  "BOOKORBIT_AI_ANNOTATION_COLOR",
+];
+
+/**
+ * Names that look like this server's settings but are not one, such as a
+ * misspelled BOOKORBIT_READONLY (which would silently leave writes on), a
+ * lower-case name, or one with stray whitespace from a compose file.
+ */
+function unknownVariables(env: NodeJS.ProcessEnv): string[] {
+  const known = new Set(BOOKORBIT_VARIABLES);
+  return Object.keys(env).filter(
+    (name) => /^\s*bookorbit_/i.test(name) && !known.has(name),
+  );
+}
+
+/** The known variable an unknown name most likely meant: same letters and digits. */
+function likelyMeant(name: string): string | undefined {
+  const squash = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return BOOKORBIT_VARIABLES.find((known) => squash(known) === squash(name));
 }
 
 function cacheDirectory(env: NodeJS.ProcessEnv): string {
@@ -157,6 +189,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     annotationColor: annotationColor(env),
     sessionFile,
     blankAuthVariables,
+    unknownVariables: unknownVariables(env),
   };
 
   if (apiKey || token) {
@@ -234,8 +267,16 @@ function usableSession(
 
 /** Every startup notice for stderr, one line each; names only, never values. */
 export function configNotices(config: AppConfig): string[] {
-  const notices = config.blankAuthVariables.map(
-    (name) => `bookorbit-mcp: ${name} is set but empty; ignoring it.`,
+  const notices = config.unknownVariables.map((name) => {
+    const meant = likelyMeant(name);
+    // Quoted when whitespace is part of the name, so the stray space shows.
+    const shown = /\s/.test(name) ? JSON.stringify(name) : name;
+    return `bookorbit-mcp: unknown environment variable ${shown} has no effect${meant ? ` (did you mean ${meant}?)` : ""}.`;
+  });
+  notices.push(
+    ...config.blankAuthVariables.map(
+      (name) => `bookorbit-mcp: ${name} is set but empty; ignoring it.`,
+    ),
   );
   if (config.sessionNotice) notices.push(config.sessionNotice);
   const notice = authNotice(config);

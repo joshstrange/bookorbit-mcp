@@ -428,3 +428,37 @@ test("BOOKORBIT_AI_ANNOTATION_COLOR must be a #RRGGBB color outside BookOrbit's 
       bad,
     );
 });
+
+test("an unknown BOOKORBIT_* variable is a startup warning naming it, never its value", () => {
+  const config = loadConfig({
+    ...PASSWORD_ENV,
+    BOOKORBIT_READONLY: "1",
+    " BOOKORBIT_READ_ONLY": "true",
+    bookorbit_url: "https://secret-value.invalid",
+    BOOKORBIT_CACHE_DIR: "/tmp/x",
+    BOOKORBITX: "not ours",
+  });
+  // The misspellings change nothing: writes stay on.
+  assert.equal(config.readOnly, false);
+  const notices = configNotices(config);
+  assert.deepEqual(notices, [
+    "bookorbit-mcp: unknown environment variable BOOKORBIT_READONLY has no effect (did you mean BOOKORBIT_READ_ONLY?).",
+    'bookorbit-mcp: unknown environment variable " BOOKORBIT_READ_ONLY" has no effect (did you mean BOOKORBIT_READ_ONLY?).',
+    "bookorbit-mcp: unknown environment variable bookorbit_url has no effect (did you mean BOOKORBIT_URL?).",
+    "bookorbit-mcp: unknown environment variable BOOKORBIT_CACHE_DIR has no effect.",
+  ]);
+  for (const notice of notices) assert.doesNotMatch(notice, /secret-value|\/tmp\/x|true/);
+  // Every variable the server reads is known.
+  assert.deepEqual(
+    configNotices(
+      loadConfig({
+        ...PASSWORD_ENV,
+        BOOKORBIT_SESSION_FILE: join(process.env.HOME!, "none.json"),
+        BOOKORBIT_READ_ONLY: "",
+        BOOKORBIT_AI_ANNOTATION_COLOR: "",
+        BOOKORBIT_TOKEN: "",
+      }),
+    ),
+    [],
+  );
+});
