@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { SessionStore, type StoredSession } from "./session-store.js";
 import { readMetadataStream } from "./metadata-stream.js";
 import {
   searchRequestInputSchema,
@@ -191,6 +192,12 @@ export interface ClientConfig {
   password?: string;
   /** Static Bearer token (dev only; not auto-refreshed). */
   token?: string;
+  /** A native SSO session from `bookorbit-mcp login`, refreshed and re-saved on rotation. */
+  session?: StoredSession;
+  /** Where `session` is persisted; required with `session` unless `sessionStore` is given. */
+  sessionFile?: string;
+  /** Injectable for tests; defaults to a store on `sessionFile`. */
+  sessionStore?: SessionStore;
   /** Injectable for tests; defaults to global fetch. */
   fetchImpl?: typeof fetch;
   /** Injectable for tests; defaults to `RETRY_DELAY_MS`. */
@@ -360,6 +367,16 @@ function limitBody(res: Response, path: string, maxBytes: number): Response {
   });
 }
 
+/** BOOKORBIT_URL without credentials, query, fragment or trailing slashes. */
+export function normalizeBaseUrl(baseUrl: string): string {
+  const url = new URL(baseUrl);
+  url.username = "";
+  url.password = "";
+  url.search = "";
+  url.hash = "";
+  return url.toString().replace(/\/+$/, "");
+}
+
 /** Encode an internal EPUB path, preserving "/" separators. */
 function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
@@ -377,6 +394,11 @@ export class BookOrbitClient {
   private sessionUser: { id: number } | null = null;
   private authInFlight: Promise<void> | null = null;
   private loginFailure: { error: BookOrbitError; until: number } | undefined;
+  /** SSO: the session's identity fields and where it is saved. */
+  private session: StoredSession | undefined;
+  private readonly sessionStore: SessionStore | undefined;
+  /** SSO: set once BookOrbit rejects the refresh token, so it is never presented again. */
+  private sessionFailure: BookOrbitError | undefined;
   private identityInFlight: Promise<string> | null = null;
   private readonly normalizedBaseUrl: string;
   /** Short-lived selection metadata only, never request/ownership state. */
@@ -386,26 +408,35 @@ export class BookOrbitClient {
   >();
 
   constructor(private readonly config: ClientConfig) {
-    const url = new URL(config.baseUrl);
-    url.username = "";
-    url.password = "";
-    url.search = "";
-    url.hash = "";
-    this.normalizedBaseUrl = url.toString().replace(/\/+$/, "");
+    this.normalizedBaseUrl = normalizeBaseUrl(config.baseUrl);
     this.apiBase = `${this.normalizedBaseUrl}/api/v1`;
     this.fetchImpl = config.fetchImpl ?? fetch;
     this.limits = { ...RESPONSE_LIMITS, ...config.responseLimits };
     this.accessToken = config.apiKey ?? config.token ?? null;
+    if (config.session && !config.apiKey && !config.token) {
+      this.sessionStore =
+        config.sessionStore ??
+        (config.sessionFile ? new SessionStore(config.sessionFile) : undefined);
+      if (!this.sessionStore) throw new Error("An SSO session needs a session file.");
+      this.applySession(config.session);
+    }
+  }
+
+  /** The normalized BOOKORBIT_URL (no credentials, query or trailing slash). */
+  get baseUrl(): string {
+    return this.normalizedBaseUrl;
   }
 
   /** Which credential this client uses (never the credential itself). */
-  get authMode(): "api_key" | "token" | "password" {
+  get authMode(): "api_key" | "token" | "sso" | "password" {
     if (this.config.apiKey) return "api_key";
     if (this.config.token) return "token";
+    if (this.session) return "sso";
     return "password";
   }
 
   private get canReauthenticate(): boolean {
+    if (this.authMode === "sso") return true;
     return (
       this.authMode === "password" &&
       Boolean(this.config.username && this.config.password)
@@ -459,6 +490,62 @@ export class BookOrbitClient {
     assertRange(fileId, 1, Number.MAX_SAFE_INTEGER, "fileId");
     const res = await this.authFetch(`/books/files/${fileId}/serve`, {}, maxBytes);
     return new Uint8Array(await res.arrayBuffer());
+  }
+
+  // --- SSO sign-in (public routes, used by `bookorbit-mcp login`) ----------
+
+  /** Enabled and disabled SSO providers with their client IDs and scopes. */
+  async listOidcProviders(): Promise<z.infer<typeof schemas.oidcProviderSchema>[]> {
+    const path = "/app-settings/oidc/providers/public";
+    return this.validate(
+      await this.publicRequest(path),
+      z.array(schemas.oidcProviderSchema),
+      path,
+    );
+  }
+
+  /** A one-use OIDC state (five minutes upstream) and the IdP authorization endpoint. */
+  async createOidcState(slug: string): Promise<z.infer<typeof schemas.oidcStateSchema>> {
+    const path = `/auth/oidc/${encodeURIComponent(slug)}/state`;
+    return this.validate(
+      await this.publicRequest(path, {}),
+      schemas.oidcStateSchema,
+      path,
+    );
+  }
+
+  /** Exchange the authorization code for a native BookOrbit session. */
+  async completeOidcLogin(body: {
+    code: string;
+    codeVerifier: string;
+    redirectUri: string;
+    nonce: string;
+    state: string;
+    clientKind: "native";
+    deviceLabel: string;
+  }): Promise<z.infer<typeof schemas.oidcLoginSchema>> {
+    const path = "/auth/oidc/callback";
+    return this.validate(
+      await this.publicRequest(path, body),
+      schemas.oidcLoginSchema,
+      path,
+    );
+  }
+
+  /** An unauthenticated request (a POST when `body` is given); never retried. */
+  private async publicRequest(path: string, body?: unknown): Promise<unknown> {
+    const res = await this.upstreamFetch(path, {
+      ...(body === undefined
+        ? {}
+        : {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw await this.extractError(res, path);
+    return res.json();
   }
 
   async listAnnotatedBooks(opts?: AnnotatedBooksOpts): Promise<AnnotatedBookSummary[]> {
@@ -1459,7 +1546,7 @@ export class BookOrbitClient {
   }
 
   private async ensureAuthentication(): Promise<void> {
-    if (this.authMode !== "password") return;
+    if (this.authMode === "api_key" || this.authMode === "token") return;
     if (!this.canReauthenticate)
       throw new BookOrbitError(
         "Configure BOOKORBIT_API_KEY, BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD, or BOOKORBIT_TOKEN.",
@@ -1477,6 +1564,7 @@ export class BookOrbitClient {
     if (failedToken && this.accessToken !== failedToken) return Promise.resolve();
     if (!this.authInFlight) {
       this.authInFlight = (async () => {
+        if (this.authMode === "sso") return this.refreshSession();
         if (this.refreshToken) {
           try {
             await this.refresh();
@@ -1509,6 +1597,14 @@ export class BookOrbitClient {
       const error = await this.extractError(res, path);
       if (res.status === 401 && this.authMode === "api_key")
         throw this.apiKeyError(error);
+      if (res.status === 401 && this.authMode === "sso")
+        throw new BookOrbitError(
+          `${error.message}. BookOrbit did not accept the SSO session; run bookorbit-mcp login again.`,
+          error.status,
+          path,
+          error.errorCode,
+          error.retryAfterSeconds,
+        );
       if (res.status === 401 && this.authMode === "token")
         throw new BookOrbitError(
           `${error.message}. Replace BOOKORBIT_TOKEN or configure BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD for automatic refresh.`,
@@ -1735,6 +1831,109 @@ export class BookOrbitClient {
 
   private refresh(): Promise<void> {
     return this.authRequest("/auth/refresh", { refreshToken: this.refreshToken });
+  }
+
+  /** Load a stored SSO session's tokens and identity. */
+  private applySession(session: StoredSession): void {
+    if (this.session && this.session.userId !== session.userId)
+      this.identityInFlight = null;
+    this.session = session;
+    this.accessToken = session.accessToken;
+    this.accessTokenExpiresAt = Date.parse(session.accessTokenExpiresAt);
+    this.refreshToken = session.refreshToken;
+    this.refreshTokenExpiresAt = Date.parse(session.refreshTokenExpiresAt);
+    this.sessionId = session.sessionId;
+    this.sessionUser = { id: session.userId };
+    this.sessionFailure = undefined;
+  }
+
+  /**
+   * Adopt the session file when it holds a newer session than ours: a
+   * rotation saved by another process using the same file, or a new
+   * `bookorbit-mcp login`. BookOrbit revokes the whole session when a rotated
+   * refresh token is reused after its grace period, so a stale token must
+   * never be presented when a newer one is on disk.
+   */
+  private async adoptStoredSession(): Promise<boolean> {
+    const state = await this.sessionStore!.read();
+    if (state.status !== "ok") return false;
+    const stored = state.session;
+    if (
+      stored.baseUrl !== this.normalizedBaseUrl ||
+      stored.refreshToken === this.refreshToken ||
+      Date.parse(stored.savedAt) <= Date.parse(this.session!.savedAt)
+    )
+      return false;
+    this.applySession(stored);
+    return true;
+  }
+
+  /**
+   * SSO refresh, inside the shared authentication operation: adopt a newer
+   * session from disk, otherwise rotate the refresh token and save the result
+   * before any caller uses it. A rejected refresh token is remembered and
+   * never sent again; only a new session on disk (`bookorbit-mcp login`)
+   * clears that.
+   */
+  private async refreshSession(): Promise<void> {
+    if ((await this.adoptStoredSession()) && this.accessTokenExpiresAt > Date.now())
+      return;
+    if (this.sessionFailure) throw this.sessionFailure;
+    if (this.refreshTokenExpiresAt <= Date.now()) {
+      this.sessionFailure = this.sessionError("its refresh token has expired");
+      throw this.sessionFailure;
+    }
+    try {
+      await this.refresh();
+    } catch (error) {
+      if (
+        error instanceof BookOrbitError &&
+        (error.status === 401 || error.status === 403)
+      ) {
+        this.sessionFailure = this.sessionError(
+          `BookOrbit rejected its refresh token: ${error.message}`,
+        );
+        throw this.sessionFailure;
+      }
+      throw error;
+    }
+    await this.saveSession();
+  }
+
+  private sessionError(detail: string): BookOrbitError {
+    return new BookOrbitError(
+      `The SSO session was revoked or expired (${detail}). Run bookorbit-mcp login again; ` +
+        "in the container: docker exec -it <container> node dist/login.js.",
+      401,
+      "/auth/refresh",
+    );
+  }
+
+  /** Persist the rotated tokens; a failed write is reported, never with a secret. */
+  private async saveSession(): Promise<void> {
+    const previous = this.session!;
+    const savedAt = new Date(
+      Math.max(Date.now(), Date.parse(previous.savedAt) + 1),
+    ).toISOString();
+    const session: StoredSession = {
+      ...previous,
+      sessionId: this.sessionId ?? previous.sessionId,
+      accessToken: this.accessToken!,
+      accessTokenExpiresAt: new Date(this.accessTokenExpiresAt).toISOString(),
+      refreshToken: this.refreshToken!,
+      refreshTokenExpiresAt: new Date(this.refreshTokenExpiresAt).toISOString(),
+      savedAt,
+    };
+    this.session = session;
+    try {
+      await this.sessionStore!.save(session);
+    } catch (error) {
+      console.error(
+        `bookorbit-mcp: could not save the rotated SSO session to ${this.sessionStore!.path} ` +
+          `(${(error as NodeJS.ErrnoException).code ?? (error as Error).message}); ` +
+          "it stays valid in memory, but after a restart run bookorbit-mcp login again.",
+      );
+    }
   }
 
   private async extractError(res: Response, path: string): Promise<BookOrbitError> {

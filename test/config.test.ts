@@ -1,6 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { authNotice, configNotices, loadConfig, loadHttpConfig } from "../src/config.js";
+import { SessionStore } from "../src/session-store.js";
+import { syntheticSession } from "./session-fixture.js";
+import { mkdtempSync, rmSync } from "node:fs";
+
+// The default CACHE_DIR is under HOME, where a real SSO session could live.
+process.env.HOME = mkdtempSync(join(tmpdir(), "bookorbit-home-"));
+process.on("exit", () => rmSync(process.env.HOME!, { recursive: true, force: true }));
 
 test("HTTP mode listens on 0.0.0.0:8000 by default", () => {
   assert.deepEqual(loadHttpConfig({}), { host: "0.0.0.0", port: 8000 });
@@ -132,7 +142,7 @@ test("auth precedence is API key, then static token, then username and password"
 test("missing credentials name every supported auth method", () => {
   assert.throws(
     () => loadConfig({ ...URL_ONLY, BOOKORBIT_USERNAME: "synthetic-user" }),
-    /BOOKORBIT_API_KEY.*BOOKORBIT_USERNAME.*BOOKORBIT_TOKEN/s,
+    /BOOKORBIT_API_KEY.*BOOKORBIT_TOKEN.*bookorbit-mcp login.*BOOKORBIT_USERNAME/s,
   );
 });
 
@@ -197,4 +207,116 @@ test("startup notices combine the ignored-variables notice and are empty by defa
     BOOKORBIT_PASSWORD: "synthetic-password",
   });
   assert.deepEqual(configNotices(config), [authNotice(config)]);
+});
+
+// --- SSO session file ------------------------------------------------------
+
+async function sessionDir(t: import("node:test").TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), "bookorbit-config-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("an SSO session file in CACHE_DIR is used before the password", async (t) => {
+  const dir = await sessionDir(t);
+  await new SessionStore(join(dir, "sso-session.json")).save(syntheticSession());
+  const config = loadConfig({
+    BOOKORBIT_URL: "https://bookorbit.invalid/",
+    CACHE_DIR: dir,
+    BOOKORBIT_USERNAME: "u",
+    BOOKORBIT_PASSWORD: "p",
+  });
+  assert.equal(config.authMode, "sso");
+  assert.equal(config.sessionFile, join(dir, "sso-session.json"));
+  assert.deepEqual(config.client.session, syntheticSession());
+  assert.equal(config.client.username, undefined);
+  assert.equal(config.client.password, undefined);
+  assert.deepEqual(config.ignoredAuthVariables, [
+    "BOOKORBIT_USERNAME",
+    "BOOKORBIT_PASSWORD",
+  ]);
+  assert.equal(
+    authNotice(config),
+    "bookorbit-mcp: authenticating with the SSO session file; ignoring BOOKORBIT_USERNAME, BOOKORBIT_PASSWORD.",
+  );
+});
+
+test("BOOKORBIT_SESSION_FILE overrides the default path", async (t) => {
+  const dir = await sessionDir(t);
+  const path = join(dir, "elsewhere", "s.json");
+  await new SessionStore(path).save(syntheticSession());
+  const config = loadConfig({ ...URL_ONLY, BOOKORBIT_SESSION_FILE: ` ${path} ` });
+  assert.equal(config.authMode, "sso");
+  assert.equal(config.sessionFile, path);
+  assert.deepEqual(configNotices(config), []);
+});
+
+test("the API key and static token win over an SSO session, which is named as ignored", async (t) => {
+  const dir = await sessionDir(t);
+  await new SessionStore(join(dir, "sso-session.json")).save(syntheticSession());
+  const keyed = loadConfig({ ...URL_ONLY, CACHE_DIR: dir, BOOKORBIT_API_KEY: FAKE_KEY });
+  assert.equal(keyed.authMode, "api_key");
+  assert.equal(keyed.client.session, undefined);
+  assert.deepEqual(keyed.ignoredAuthVariables, [
+    `the SSO session file (${join(dir, "sso-session.json")})`,
+  ]);
+  const token = loadConfig({
+    ...URL_ONLY,
+    BOOKORBIT_SESSION_FILE: join(dir, "sso-session.json"),
+    BOOKORBIT_TOKEN: "synthetic-jwt",
+  });
+  assert.equal(token.authMode, "token");
+  assert.deepEqual(token.ignoredAuthVariables, ["BOOKORBIT_SESSION_FILE"]);
+});
+
+test("a session for another BookOrbit URL, expired, or invalid falls back to the password with a notice", async (t) => {
+  const dir = await sessionDir(t);
+  const store = new SessionStore(join(dir, "sso-session.json"));
+  const env = {
+    ...URL_ONLY,
+    CACHE_DIR: dir,
+    BOOKORBIT_USERNAME: "u",
+    BOOKORBIT_PASSWORD: "p",
+  };
+  for (const [write, reason] of [
+    [
+      () => store.save(syntheticSession({ baseUrl: "https://other.invalid" })),
+      /belongs to https:\/\/other\.invalid/,
+    ],
+    [
+      () =>
+        store.save(
+          syntheticSession({ refreshTokenExpiresAt: "2020-01-01T00:00:00.000Z" }),
+        ),
+      /expired/,
+    ],
+    [
+      () => writeFile(join(dir, "sso-session.json"), "{", { mode: 0o600 }),
+      /not valid JSON/,
+    ],
+  ] as const) {
+    await write();
+    const config = loadConfig(env);
+    assert.equal(config.authMode, "password");
+    const notices = configNotices(config);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /^bookorbit-mcp: ignoring the SSO session file \(.*\): /);
+    assert.match(notices[0], reason);
+    assert.match(notices[0], /run bookorbit-mcp login again/);
+  }
+});
+
+test("with no usable method, the error says how to sign in, including SSO", async (t) => {
+  const dir = await sessionDir(t);
+  assert.throws(
+    () => loadConfig({ ...URL_ONLY, CACHE_DIR: dir }),
+    /BOOKORBIT_API_KEY.*bookorbit-mcp login.*BOOKORBIT_USERNAME/s,
+  );
+  await new SessionStore(join(dir, "sso-session.json")).save(
+    syntheticSession({ refreshTokenExpiresAt: "2020-01-01T00:00:00.000Z" }),
+  );
+  assert.throws(
+    () => loadConfig({ ...URL_ONLY, CACHE_DIR: dir }),
+    /SSO session file .* expired.*run bookorbit-mcp login again/s,
+  );
 });

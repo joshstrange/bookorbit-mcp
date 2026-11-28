@@ -15,6 +15,7 @@ import { BookCache } from "../src/cache.js";
 import { registerTools } from "../src/tools.js";
 import { buildServer } from "../src/build-server.js";
 import { createMcpHttpHandler } from "../src/http-server.js";
+import { SessionStore, type StoredSession } from "../src/session-store.js";
 
 const searchResult = {
   id: 1,
@@ -348,4 +349,68 @@ test("/health is exempt from the Origin and Host checks", async (t) => {
   });
   assert.equal(res.status, 200);
   assert.deepEqual(JSON.parse(res.body), { ok: true });
+});
+
+test("in HTTP mode, concurrent calls with an expired SSO session refresh once and save once", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "bookorbit-http-sso-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const stats = { refreshes: 0, saves: 0 };
+  class CountingStore extends SessionStore {
+    override async save(session: StoredSession) {
+      stats.saves++;
+      await super.save(session);
+    }
+  }
+  const session: StoredSession = {
+    version: 1,
+    baseUrl: "https://synthetic.invalid",
+    userId: 12,
+    username: "synthetic-user",
+    sessionId: 1,
+    accessToken: "synthetic-stale",
+    accessTokenExpiresAt: "2020-01-01T00:00:00.000Z",
+    refreshToken: "synthetic-sso-refresh",
+    refreshTokenExpiresAt: "2099-02-01T00:00:00.000Z",
+    savedAt: "2026-11-27T00:00:00.000Z",
+  };
+  const store = new CountingStore(join(dir, "sso-session.json"));
+  await store.save(session);
+  stats.saves = 0;
+  const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/v1/auth/refresh") {
+      stats.refreshes++;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return json({ ...credentials, user: undefined });
+    }
+    assert.equal(
+      new Headers(init.headers).get("authorization"),
+      "Bearer synthetic-access",
+    );
+    if (url.pathname === "/api/v1/books/search") return json([searchResult]);
+    throw new Error(`Unexpected upstream request: ${url.pathname}`);
+  }) as typeof fetch;
+  const client = new BookOrbitClient({
+    baseUrl: "https://synthetic.invalid",
+    session,
+    sessionStore: store,
+    fetchImpl,
+  });
+  const service = new BookService(client, new BookCache(dir));
+  const server = createServer(createMcpHttpHandler(() => buildServer(client, service)));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  const { port } = server.address() as AddressInfo;
+  const mcp = await connectClient(t, `http://127.0.0.1:${port}`);
+  const results = await Promise.all(
+    ["one", "two", "three"].map((query) =>
+      mcp.callTool({ name: "search_books", arguments: { query } }),
+    ),
+  );
+  for (const result of results) assert.notEqual(result.isError, true);
+  assert.deepEqual(stats, { refreshes: 1, saves: 1 });
+  assert.equal((await store.read()).status, "ok");
 });

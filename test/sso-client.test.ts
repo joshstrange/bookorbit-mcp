@@ -1,0 +1,280 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BookOrbitClient } from "../src/bookorbit-client.js";
+import { SessionStore, type StoredSession } from "../src/session-store.js";
+import { syntheticSession } from "./session-fixture.js";
+
+const BASE = "https://bookorbit.invalid";
+const PAST = "2020-01-01T00:00:00.000Z";
+
+/** Counts writes, so a test can prove a rotation is persisted exactly once. */
+class CountingStore extends SessionStore {
+  saves = 0;
+  override async save(session: StoredSession): Promise<void> {
+    this.saves++;
+    await super.save(session);
+  }
+}
+
+/**
+ * A synthetic BookOrbit that rotates native refresh tokens: refresh token
+ * `synthetic-refresh-N` becomes `synthetic-refresh-(N+1)` with access token
+ * `synthetic-access-(N+1)`. Only the newest access token is accepted.
+ */
+function upstream(state: { valid: number; revoked?: boolean; failNetwork?: boolean }) {
+  const calls: Array<{ path: string; auth: string | null; body?: unknown }> = [];
+  const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    const path = url.pathname.replace("/api/v1", "");
+    const auth = new Headers(init.headers).get("authorization");
+    const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ path, auth, body });
+    const json = (value: unknown, status = 200) =>
+      new Response(JSON.stringify(value), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+    if (path === "/auth/refresh") {
+      // Let concurrent callers pile up on the one in-flight refresh.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (state.failNetwork) throw new TypeError("fetch failed");
+      const n = Number(/^synthetic-refresh-(\d+)$/.exec(body.refreshToken)?.[1]);
+      if (state.revoked || n !== state.valid)
+        return json({ message: "Unauthorized", statusCode: 401 }, 401);
+      state.valid = n + 1;
+      return json({
+        accessToken: `synthetic-access-${n + 1}`,
+        refreshToken: `synthetic-refresh-${n + 1}`,
+        accessTokenExpiresAt: "2099-01-01T00:00:00.000Z",
+        refreshTokenExpiresAt: "2099-03-01T00:00:00.000Z",
+        sessionId: 34,
+      });
+    }
+    if (auth !== `Bearer synthetic-access-${state.valid}`)
+      return json({ message: "Unauthorized", statusCode: 401 }, 401);
+    if (path === "/auth/me") return json({ id: 12 });
+    if (/^\/books\/\d+$/.test(path))
+      return json({
+        id: Number(path.split("/")[2]),
+        title: "Synthetic",
+        subtitle: null,
+        authors: [],
+        libraryId: 1,
+        updatedAt: "2026-11-27T00:00:00.000Z",
+        seriesName: null,
+        seriesIndex: null,
+        publishedYear: null,
+        language: null,
+        genres: [],
+        tags: [],
+        publisher: null,
+        description: null,
+        files: [],
+      });
+    throw new Error(`unexpected path ${path}`);
+  }) as typeof fetch;
+  return {
+    calls,
+    fetchImpl,
+    refreshes: () => calls.filter((c) => c.path === "/auth/refresh"),
+  };
+}
+
+async function setup(
+  t: TestContext,
+  session: StoredSession,
+  state: { valid: number; revoked?: boolean; failNetwork?: boolean },
+) {
+  const dir = await mkdtemp(join(tmpdir(), "bookorbit-sso-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "sso-session.json");
+  const store = new CountingStore(path);
+  await store.save(session);
+  store.saves = 0;
+  const fake = upstream(state);
+  const client = new BookOrbitClient({
+    baseUrl: BASE,
+    session,
+    sessionStore: store,
+    fetchImpl: fake.fetchImpl,
+    retryDelayMs: 0,
+  });
+  const onDisk = async () => JSON.parse(await readFile(path, "utf8")) as StoredSession;
+  return { client, store, path, onDisk, ...fake };
+}
+
+test("a stored, unexpired access token is used as is", async (t) => {
+  const { client, refreshes, calls } = await setup(t, syntheticSession(), { valid: 1 });
+  assert.equal(client.authMode, "sso");
+  assert.equal((await client.getBook(7)).id, 7);
+  assert.equal(calls[0].auth, "Bearer synthetic-access-1");
+  assert.equal(refreshes().length, 0);
+});
+
+test("an expired access token is refreshed once for concurrent calls, and the rotation is saved once", async (t) => {
+  const { client, store, path, onDisk, refreshes } = await setup(
+    t,
+    syntheticSession({ accessTokenExpiresAt: PAST }),
+    { valid: 1 },
+  );
+  const books = await Promise.all([
+    client.getBook(1),
+    client.getBook(2),
+    client.getBook(3),
+  ]);
+  assert.deepEqual(
+    books.map((b) => b.id),
+    [1, 2, 3],
+  );
+  assert.equal(refreshes().length, 1);
+  assert.deepEqual(refreshes()[0].body, { refreshToken: "synthetic-refresh-1" });
+  assert.equal(store.saves, 1);
+  const saved = await onDisk();
+  assert.equal(saved.refreshToken, "synthetic-refresh-2");
+  assert.equal(saved.accessToken, "synthetic-access-2");
+  assert.equal(saved.refreshTokenExpiresAt, "2099-03-01T00:00:00.000Z");
+  assert.equal(saved.username, "synthetic-user", "identity fields are kept");
+  assert.ok(Date.parse(saved.savedAt) > Date.parse(syntheticSession().savedAt));
+  if (process.platform !== "win32") assert.equal((await stat(path)).mode & 0o777, 0o600);
+});
+
+test("a 401 on a request refreshes, retries once and saves the rotation", async (t) => {
+  // The stored access token looks unexpired, but BookOrbit no longer accepts it.
+  const { client, store, refreshes, calls } = await setup(
+    t,
+    syntheticSession({ accessToken: "synthetic-access-0" }),
+    { valid: 1 },
+  );
+  assert.equal((await client.getBook(1)).id, 1);
+  assert.deepEqual(
+    calls.map((call) => [call.path, call.auth]),
+    [
+      ["/books/1", "Bearer synthetic-access-0"],
+      ["/auth/refresh", null],
+      ["/books/1", "Bearer synthetic-access-2"],
+    ],
+  );
+  assert.equal(refreshes().length, 1);
+  assert.equal(store.saves, 1);
+});
+
+test("a revoked session fails with a 'run login again' error and is not refreshed again", async (t) => {
+  const { client, refreshes } = await setup(
+    t,
+    syntheticSession({ accessTokenExpiresAt: PAST }),
+    { valid: 1, revoked: true },
+  );
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await assert.rejects(client.getBook(1), (error: Error) => {
+      assert.match(error.message, /SSO session .*revoked or expired/);
+      assert.match(error.message, /bookorbit-mcp login/);
+      assert.doesNotMatch(error.message, /synthetic-(access|refresh)/);
+      return true;
+    });
+  }
+  assert.equal(
+    refreshes().length,
+    1,
+    "a rejected refresh token is never presented again",
+  );
+});
+
+test("a new session written by login is adopted without a restart", async (t) => {
+  const { client, store, refreshes } = await setup(
+    t,
+    syntheticSession({
+      accessTokenExpiresAt: PAST,
+      refreshToken: "synthetic-refresh-old",
+    }),
+    { valid: 1, revoked: true },
+  );
+  await assert.rejects(client.getBook(1), /bookorbit-mcp login/);
+  // `bookorbit-mcp login` (perhaps via docker exec) writes a fresh session.
+  await store.save(
+    syntheticSession({
+      sessionId: 99,
+      accessToken: "synthetic-access-1",
+      refreshToken: "synthetic-refresh-1",
+      savedAt: new Date().toISOString(),
+    }),
+  );
+  assert.equal((await client.getBook(5)).id, 5);
+  assert.equal(refreshes().length, 1, "the new session's access token is used directly");
+});
+
+test("a rotation saved by another process is adopted instead of reusing a stale refresh token", async (t) => {
+  // BookOrbit revokes the whole session when a rotated refresh token is reused
+  // outside its grace window, so presenting our stale token would be fatal.
+  const { client, store, refreshes } = await setup(
+    t,
+    syntheticSession({ accessTokenExpiresAt: PAST }),
+    { valid: 3 },
+  );
+  await store.save(
+    syntheticSession({
+      accessToken: "synthetic-access-2",
+      accessTokenExpiresAt: PAST,
+      refreshToken: "synthetic-refresh-3",
+      savedAt: new Date().toISOString(),
+    }),
+  );
+  assert.equal((await client.getBook(1)).id, 1);
+  assert.deepEqual(
+    refreshes().map((call) => call.body),
+    [{ refreshToken: "synthetic-refresh-3" }],
+  );
+});
+
+test("an older copy on disk is not adopted", async (t) => {
+  const session = syntheticSession({
+    accessTokenExpiresAt: PAST,
+    savedAt: "2026-11-27T12:00:00.000Z",
+  });
+  const { client, store, refreshes } = await setup(t, session, { valid: 1 });
+  await store.save({
+    ...session,
+    refreshToken: "synthetic-refresh-0",
+    savedAt: "2026-11-27T11:00:00.000Z",
+  });
+  await client.getBook(1);
+  assert.deepEqual(
+    refreshes().map((call) => call.body),
+    [{ refreshToken: "synthetic-refresh-1" }],
+  );
+});
+
+test("a network failure during refresh is retried on the next call, once per call", async (t) => {
+  const state = { valid: 1, failNetwork: true };
+  const { client, refreshes } = await setup(
+    t,
+    syntheticSession({ accessTokenExpiresAt: PAST }),
+    state,
+  );
+  await assert.rejects(client.getBook(1), /fetch failed/);
+  assert.equal(refreshes().length, 1);
+  state.failNetwork = false;
+  assert.equal((await client.getBook(1)).id, 1);
+  assert.equal(refreshes().length, 2);
+});
+
+test("an adopted session for another user changes the cache namespace", async (t) => {
+  const state = { valid: 1 };
+  const { client, store } = await setup(t, syntheticSession(), state);
+  const first = await client.getCacheNamespace();
+  // Another login, for another account, replaced the session on disk.
+  state.valid = 2;
+  await store.save(
+    syntheticSession({
+      userId: 13,
+      sessionId: 77,
+      accessToken: "synthetic-access-2",
+      refreshToken: "synthetic-refresh-2",
+      savedAt: new Date().toISOString(),
+    }),
+  );
+  assert.equal((await client.getBook(1)).id, 1);
+  assert.notEqual(await client.getCacheNamespace(), first);
+});

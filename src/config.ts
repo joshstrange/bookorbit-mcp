@@ -1,18 +1,38 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ClientConfig } from "./bookorbit-client.js";
+import { normalizeBaseUrl, type ClientConfig } from "./bookorbit-client.js";
+import { readSessionFileSync, type StoredSession } from "./session-store.js";
 
-export type AuthMode = "api_key" | "token" | "password";
+export type AuthMode = "api_key" | "token" | "sso" | "password";
+
+/** Where `bookorbit-mcp login` stores the SSO session unless BOOKORBIT_SESSION_FILE is set. */
+export const DEFAULT_SESSION_FILE_NAME = "sso-session.json";
 
 export interface AppConfig {
   client: ClientConfig;
   cacheDir: string;
+  /** The SSO session file path (used for SSO, and written by `bookorbit-mcp login`). */
+  sessionFile: string;
+  /** Why an existing session file is not used, for a stderr notice (never a secret). */
+  sessionNotice?: string;
   /** The one auth method in use; see `loadConfig` for the precedence. */
   authMode: AuthMode;
   /** Configured auth variables that lose to a higher-precedence method (names only). */
   ignoredAuthVariables: string[];
   /** Auth variables that are set but blank, and therefore ignored (names only). */
   blankAuthVariables: string[];
+}
+
+function cacheDirectory(env: NodeJS.ProcessEnv): string {
+  return env.CACHE_DIR?.trim() || join(homedir(), ".cache", "bookorbit-mcp");
+}
+
+/** BOOKORBIT_SESSION_FILE, or sso-session.json in CACHE_DIR. */
+export function sessionFilePath(env: NodeJS.ProcessEnv = process.env): string {
+  return (
+    env.BOOKORBIT_SESSION_FILE?.trim() ||
+    join(cacheDirectory(env), DEFAULT_SESSION_FILE_NAME)
+  );
 }
 
 /** BookOrbit API key shape: `bok_`, a 43-character base62 secret and a 6-character checksum. */
@@ -22,8 +42,9 @@ export const API_KEY_PATTERN = /^bok_[0-9A-Za-z]{49}$/;
  * Build config from environment variables, validating required fields.
  *
  * Exactly one auth method is used. Precedence: `BOOKORBIT_API_KEY`, then
- * `BOOKORBIT_TOKEN`, then `BOOKORBIT_USERNAME` + `BOOKORBIT_PASSWORD`. The
- * losing variables are not passed to the client and are reported by name.
+ * `BOOKORBIT_TOKEN`, then the SSO session file (when it exists and is valid
+ * for this BOOKORBIT_URL), then `BOOKORBIT_USERNAME` + `BOOKORBIT_PASSWORD`.
+ * The losing methods are not passed to the client and are reported by name.
  * Error messages never include a credential value.
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -50,45 +71,84 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     );
   }
 
-  const cacheDir = env.CACHE_DIR?.trim() || join(homedir(), ".cache", "bookorbit-mcp");
+  const cacheDir = cacheDirectory(env);
+  const sessionFile = sessionFilePath(env);
   const present = (names: string[]) => names.filter((name) => env[name]?.trim());
   const passwordVars = ["BOOKORBIT_USERNAME", "BOOKORBIT_PASSWORD"];
   // A blank key usually means a template or secret mount left it empty: warn, then fall back.
   const blankAuthVariables =
     env.BOOKORBIT_API_KEY !== undefined && !apiKey ? ["BOOKORBIT_API_KEY"] : [];
+  const sessionName = env.BOOKORBIT_SESSION_FILE?.trim()
+    ? "BOOKORBIT_SESSION_FILE"
+    : `the SSO session file (${sessionFile})`;
+  const base = { cacheDir, sessionFile, blankAuthVariables };
 
-  if (apiKey) {
-    return {
-      client: { baseUrl, apiKey },
-      cacheDir,
-      authMode: "api_key",
-      ignoredAuthVariables: present(["BOOKORBIT_TOKEN", ...passwordVars]),
-      blankAuthVariables,
-    };
+  if (apiKey || token) {
+    const sessionExists = readSessionFileSync(sessionFile).status !== "missing";
+    const ignored = [
+      ...(apiKey ? present(["BOOKORBIT_TOKEN"]) : []),
+      ...(sessionExists ? [sessionName] : []),
+      ...present(passwordVars),
+    ];
+    return apiKey
+      ? {
+          ...base,
+          client: { baseUrl, apiKey },
+          authMode: "api_key",
+          ignoredAuthVariables: ignored,
+        }
+      : {
+          ...base,
+          client: { baseUrl, token },
+          authMode: "token",
+          ignoredAuthVariables: ignored,
+        };
   }
-  if (token) {
+
+  const { session, unusable } = usableSession(sessionFile, baseUrl);
+  const sessionNotice = unusable
+    ? `bookorbit-mcp: ignoring the SSO session file (${sessionFile}): ${unusable}; run bookorbit-mcp login again.`
+    : undefined;
+  if (session) {
     return {
-      client: { baseUrl, token },
-      cacheDir,
-      authMode: "token",
+      ...base,
+      client: { baseUrl, session, sessionFile },
+      authMode: "sso",
       ignoredAuthVariables: present(passwordVars),
-      blankAuthVariables,
     };
   }
   if (!(username && password)) {
     throw new Error(
-      "Provide BOOKORBIT_API_KEY, or BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD, " +
-        "or a static BOOKORBIT_TOKEN." +
-        (blankAuthVariables.length ? " BOOKORBIT_API_KEY is set but empty." : ""),
+      unusable
+        ? `The SSO session file (${sessionFile}) cannot be used: ${unusable}; run bookorbit-mcp login again, or configure another method.`
+        : "Provide BOOKORBIT_API_KEY, a static BOOKORBIT_TOKEN, an SSO session (run bookorbit-mcp login), " +
+            "or BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD." +
+            (blankAuthVariables.length ? " BOOKORBIT_API_KEY is set but empty." : ""),
     );
   }
   return {
+    ...base,
+    sessionNotice,
     client: { baseUrl, username, password },
-    cacheDir,
     authMode: "password",
     ignoredAuthVariables: [],
-    blankAuthVariables,
   };
+}
+
+/** The session in `path` when it exists, is valid and belongs to `baseUrl`. */
+function usableSession(
+  path: string,
+  baseUrl: string,
+): { session?: StoredSession; unusable?: string } {
+  const state = readSessionFileSync(path);
+  if (state.status === "missing") return {};
+  if (state.status === "invalid") return { unusable: state.reason };
+  const { session } = state;
+  if (session.baseUrl !== normalizeBaseUrl(baseUrl))
+    return { unusable: `it belongs to ${session.baseUrl}, not this BOOKORBIT_URL` };
+  if (Date.parse(session.refreshTokenExpiresAt) <= Date.now())
+    return { unusable: "its refresh token has expired" };
+  return { session };
 }
 
 /** Every startup notice for stderr, one line each; names only, never values. */
@@ -96,6 +156,7 @@ export function configNotices(config: AppConfig): string[] {
   const notices = config.blankAuthVariables.map(
     (name) => `bookorbit-mcp: ${name} is set but empty; ignoring it.`,
   );
+  if (config.sessionNotice) notices.push(config.sessionNotice);
   const notice = authNotice(config);
   if (notice) notices.push(notice);
   return notices;
@@ -142,6 +203,7 @@ export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpConfig
 const AUTH_VARIABLE: Record<AuthMode, string> = {
   api_key: "BOOKORBIT_API_KEY",
   token: "BOOKORBIT_TOKEN",
+  sso: "the SSO session file",
   password: "BOOKORBIT_USERNAME/BOOKORBIT_PASSWORD",
 };
 

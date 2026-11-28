@@ -1,28 +1,20 @@
 #!/usr/bin/env node
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { configNotices, loadConfig } from "./config.js";
 import { BookOrbitClient } from "./bookorbit-client.js";
 import { BookCache } from "./cache.js";
 import { BookService } from "./book-service.js";
 import { buildServer } from "./build-server.js";
-
-/** Load a local .env for convenience when running directly (best-effort). */
-function loadDotEnv(): void {
-  const path = join(process.cwd(), ".env");
-  if (!existsSync(path)) return;
-  try {
-    (process as NodeJS.Process & { loadEnvFile?: (p: string) => void }).loadEnvFile?.(
-      path,
-    );
-  } catch {
-    // ignore malformed/absent .env
-  }
-}
+import { loadDotEnv } from "./env-file.js";
 
 async function main(): Promise<void> {
   loadDotEnv();
+  // `bookorbit-mcp login`: SSO sign-in instead of serving.
+  if (process.argv[2] === "login") {
+    const { runLoginCli } = await import("./sso-login.js");
+    process.exitCode = await runLoginCli(process.argv.slice(3));
+    return;
+  }
   const config = loadConfig();
   for (const notice of configNotices(config)) console.error(notice);
 

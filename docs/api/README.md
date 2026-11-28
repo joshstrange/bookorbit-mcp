@@ -22,7 +22,7 @@ All examples are synthetic placeholders. Nullable fields stay nullable, series i
 
 | Reference                                                       | Contracts                                                                     |
 | --------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| [Authentication](authentication.md)                             | API keys, native password login, body refresh, active-session static JWTs     |
+| [Authentication](authentication.md)                             | API keys, native password and SSO login, body refresh, static session JWTs    |
 | [Global search](search.md)                                      | `/search` groups, matched fields, limits                                      |
 | [Structured query](query.md)                                    | Read-only `/books/query`, nested filters, sorting, zero-based wire pagination |
 | [Custom metadata](custom-metadata.md)                           | Active fields for `custom:<id>` rules/sorts                                   |

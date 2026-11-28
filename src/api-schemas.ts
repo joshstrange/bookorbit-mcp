@@ -205,6 +205,26 @@ export const nativeCredentialsSchema = z
     user: userSchema.optional(),
   })
   .passthrough();
+/** GET /app-settings/oidc/providers/public (public): enabled SSO providers. */
+export const oidcProviderSchema = z
+  .object({
+    slug: z.string().min(1),
+    displayName: z.string().nullish(),
+    enabled: z.boolean(),
+    clientId: z.string().min(1),
+    scopes: z.string(),
+  })
+  .passthrough();
+/** POST /auth/oidc/{slug}/state (public). */
+export const oidcStateSchema = z.object({
+  state: z.string().min(1),
+  authorizationEndpoint: z.string(),
+});
+/** POST /auth/oidc/callback with clientKind "native": a login with native credentials. */
+export const oidcLoginSchema = nativeCredentialsSchema.extend({
+  mode: z.literal("login"),
+  user: z.object({ id, username: z.string().nullish() }).passthrough(),
+});
 const tocSchema: z.ZodType<unknown> = z.lazy(() =>
   z
     .object({

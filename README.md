@@ -155,20 +155,33 @@ Use BookOrbit **v3.10.0** with an account that can access the desired libraries.
 
 Set environment variables, or use a gitignored local `.env` (see `.env.example`):
 
-| Variable             | Required    | Notes                                                                                              |
-| -------------------- | ----------- | -------------------------------------------------------------------------------------------------- |
-| `BOOKORBIT_URL`      | yes         | Base URL, for example `https://bookorbit.example.com`; trailing slash is accepted.                 |
-| `BOOKORBIT_API_KEY`  | alternative | BookOrbit API key (`bok_…`, v3.8+). Sent as a bearer token; no login or refresh. Takes precedence. |
-| `BOOKORBIT_USERNAME` | recommended | Use with password for automatic login and refresh.                                                 |
-| `BOOKORBIT_PASSWORD` | recommended | Account password.                                                                                  |
-| `BOOKORBIT_TOKEN`    | alternative | Static active-session JWT bearer token with a session ID (`sid`); no automatic refresh.            |
-| `CACHE_DIR`          | optional    | Extracted text cache; default `~/.cache/bookorbit-mcp`.                                            |
+| Variable                 | Required    | Notes                                                                                                                          |
+| ------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `BOOKORBIT_URL`          | yes         | Base URL, for example `https://bookorbit.example.com`; trailing slash is accepted.                                             |
+| `BOOKORBIT_API_KEY`      | alternative | BookOrbit API key (`bok_…`, v3.8+). Sent as a bearer token; no login or refresh. Takes precedence.                             |
+| `BOOKORBIT_USERNAME`     | recommended | Use with password for automatic login and refresh.                                                                             |
+| `BOOKORBIT_PASSWORD`     | recommended | Account password.                                                                                                              |
+| `BOOKORBIT_TOKEN`        | alternative | Static active-session JWT bearer token with a session ID (`sid`); no automatic refresh.                                        |
+| `BOOKORBIT_SESSION_FILE` | optional    | Where [`bookorbit-mcp login`](#sso-login) saves the SSO session and the server reads it; default `CACHE_DIR/sso-session.json`. |
+| `CACHE_DIR`              | optional    | Extracted text cache; default `~/.cache/bookorbit-mcp`.                                                                        |
 
-Configure one method. If several are set, `BOOKORBIT_API_KEY` wins, then `BOOKORBIT_TOKEN`, then username and password; the server names the ignored variables (never their values) on stderr. A `BOOKORBIT_API_KEY` that is set but empty or whitespace (for example an unfilled template or secret) is ignored with a one-line stderr warning, and the next configured method is used.
+Configure one method. If several are set, `BOOKORBIT_API_KEY` wins, then `BOOKORBIT_TOKEN`, then an [SSO session file](#sso-login) that exists and belongs to this `BOOKORBIT_URL`, then username and password; the server names the ignored methods (never their values) on stderr. An SSO session file that cannot be used (another URL, expired, unreadable, malformed or readable by other users) is skipped with a one-line stderr notice saying why. A `BOOKORBIT_API_KEY` that is set but empty or whitespace (for example an unfilled template or secret) is ignored with a one-line stderr warning, and the next configured method is used.
 
 An **API key** avoids storing a password, which suits the container. The key is validated at startup (`bok_` plus 49 letters and digits), sent only as `Authorization: Bearer`, and never refreshed; a 401 means the key is invalid, expired or revoked and must be replaced. A **read** key cannot use `list_currently_reading`, the batch-based `get_dashboard_widget` kinds, `search_requestable_books`, `request_book` or any [write tool](#writes), because those use POST, PATCH or DELETE routes BookOrbit does not mark read-safe. The [write tools](#writes) need a **write** key; the request tools also need the `book_request_access` permission, and `set_rating` needs `library_edit_metadata`. BookOrbit's App Attest routes refuse every key; the MCP does not use them.
 
 Password authentication uses BookOrbit's **native-client** login with device label `bookorbit-mcp`. Access and rotating refresh tokens, including expiries, remain in memory. Concurrent refreshes share one request; authenticated HTTP requests time out after 30 seconds. A rejected login (401/403/429) is not retried for 60 seconds (or the server's Retry-After), so a wrong password can't trip BookOrbit's account lockout; tool calls fail fast with the original error until then. A static bearer token must still belong to an active session; it is not a long-lived API key. See [authentication](docs/api/authentication.md).
+
+### SSO login
+
+For an account that signs in through an identity provider (OIDC), enroll a native session once:
+
+```bash
+BOOKORBIT_URL=https://bookorbit.example.com npm run login   # or: node dist/login.js, or: bookorbit-mcp login
+```
+
+The command prints an authorization URL. Open it, sign in, then copy the address the browser ends up on (`…/oauth2-callback?code=…&state=…`; BookOrbit's page there says it cannot finish the sign-in, which is expected) and paste it, or just its code, within five minutes. The command exchanges the code itself (PKCE and a nonce, as BookOrbit's mobile apps do), prints the signed-in user and never prints a token. Options: `--provider <slug>` when the server has several providers, and `--redirect-uri <uri>` when `BOOKORBIT_URL` is not BookOrbit's public `APP_URL` (BookOrbit accepts only `APP_URL/oauth2-callback` or `bookorbit://oauth2-callback`, and the IdP must allow it).
+
+The session (refresh token, expiries, server and user) is saved to `BOOKORBIT_SESSION_FILE` with mode `0600`, written atomically, and the server then uses it in place of a password. Each refresh rotates the token and rewrites the file. A server sharing the file with another process, or one running while you `login` again, adopts the newer file before refreshing, so it never reuses a rotated token (which BookOrbit treats as theft and answers by revoking the session). If the session is revoked or unused for longer than BookOrbit's refresh lifetime (seven days by default), tool calls fail with "run bookorbit-mcp login again"; the failed token is not retried, and the next call after a new login works without a restart. See [SSO login](docs/api/authentication.md#sso-oidc-login).
 
 Reads are retried **once**, after 300 ms, on a 502/503/504 or a network error: every `GET` except `/auth/*`, plus the read-only query POSTs (`/books/query`, `/smart-scopes/{id}/books/query`, `/genres|tags/{id}/books/query`, `/libraries/{id}/books/facets`, `/dashboard/widgets/batch`). A timed-out `GET` is retried; a timed-out POST is not. Login, refresh, `/auth/me`, request availability, `POST /book-requests`, `POST /books/bulk-set-status`, `POST /books/bulk-set-rating`, the collection writes and every other write are never retried. Each attempt has its own 30-second timeout.
 
@@ -214,7 +227,7 @@ BOOKORBIT_URL=https://bookorbit.example.com BOOKORBIT_USERNAME=... BOOKORBIT_PAS
 | `MCP_HTTP_PORT`     | `8000`    | Listen port.                                                                                                                                                                                             |
 | `MCP_ALLOWED_HOSTS` | unset     | Optional comma-separated `host[:port]` list, for example `bookorbit-mcp:8000` (how a gateway on the same Docker network reaches it). A `/mcp` request with any other `Host` gets `403`. Unset: no check. |
 
-The `BOOKORBIT_URL`, `BOOKORBIT_API_KEY`, `BOOKORBIT_USERNAME`, `BOOKORBIT_PASSWORD`, `BOOKORBIT_TOKEN` and `CACHE_DIR` variables work as above; `BOOKORBIT_API_KEY` keeps a password out of the container. HTTP mode reads only the process environment; it does not load `.env`.
+The `BOOKORBIT_URL`, `BOOKORBIT_API_KEY`, `BOOKORBIT_USERNAME`, `BOOKORBIT_PASSWORD`, `BOOKORBIT_TOKEN`, `BOOKORBIT_SESSION_FILE` and `CACHE_DIR` variables work as above; `BOOKORBIT_API_KEY` or an [SSO session](#sso-login) keeps a password out of the container. HTTP mode reads only the process environment; it does not load `.env`.
 
 | Route                 | Behavior                                                                                                         |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -225,7 +238,7 @@ The `BOOKORBIT_URL`, `BOOKORBIT_API_KEY`, `BOOKORBIT_USERNAME`, `BOOKORBIT_PASSW
 
 A `/mcp` request (any method) that carries an `Origin` header gets `403` with a JSON-RPC error: browsers send `Origin`, MCP gateways and SDK clients do not, so a web page cannot use DNS rebinding to reach a private listener. With `MCP_ALLOWED_HOSTS` set, a `/mcp` request whose `Host` is not listed also gets `403`; a listed name without a port matches any port, and matching ignores case. `/health` is exempt from both checks, so Docker's healthcheck on `127.0.0.1` keeps working.
 
-Request bodies over 4 MiB get `413`. One BookOrbit client, login, and text cache are shared by all requests in the process, so concurrent calls share a single login. **There is no inbound authentication:** run it only on a private network or behind an authenticating proxy, never on a public port. Logs go to stderr and never include credentials.
+Request bodies over 4 MiB get `413`. One BookOrbit client, login, and text cache are shared by all requests in the process, so concurrent calls share a single login, and an SSO refresh happens and is saved once. **There is no inbound authentication:** run it only on a private network or behind an authenticating proxy, never on a public port. Logs go to stderr and never include credentials.
 
 ### Container image
 
@@ -235,6 +248,14 @@ The `Dockerfile` builds `docker.io/joshstrange/bookorbit-mcp` (`node:24-slim`, `
 docker build -t bookorbit-mcp .
 docker run --rm -p 8000:8000 -e BOOKORBIT_URL=... -e BOOKORBIT_USERNAME=... -e BOOKORBIT_PASSWORD=... bookorbit-mcp
 ```
+
+For [SSO](#sso-login), the session lives in the `/cache` volume (`/cache/sso-session.json`). Enroll before the first start, with the same volume, user and `BOOKORBIT_URL` as the service, interactively:
+
+```bash
+docker run --rm -it --user 99:100 -v bookorbit-cache:/cache -e BOOKORBIT_URL=https://bookorbit.example.com bookorbit-mcp node dist/login.js
+```
+
+Then run the service with that volume and no password. To sign in again while it is running (for example after the session was revoked), use `docker exec -it <container> node dist/login.js`; the running server picks the new session up on its next call.
 
 ## Development
 

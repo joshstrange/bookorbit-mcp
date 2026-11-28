@@ -8,7 +8,10 @@ The MCP uses exactly one method. If more than one is configured, the first of th
 
 1. `BOOKORBIT_API_KEY`
 2. `BOOKORBIT_TOKEN`
-3. `BOOKORBIT_USERNAME` + `BOOKORBIT_PASSWORD`
+3. The SSO session file (`BOOKORBIT_SESSION_FILE`, default `CACHE_DIR/sso-session.json`), when it exists and is valid for this `BOOKORBIT_URL`
+4. `BOOKORBIT_USERNAME` + `BOOKORBIT_PASSWORD`
+
+A session file that cannot be used (another `BOOKORBIT_URL`, an expired refresh token, unreadable, malformed, or readable by other users) is skipped with one stderr line, `bookorbit-mcp: ignoring the SSO session file (<path>): <reason>; run bookorbit-mcp login again.`, and the password is used; with no password, startup fails with that reason.
 
 An empty or whitespace-only `BOOKORBIT_API_KEY` counts as not set: the server writes `bookorbit-mcp: BOOKORBIT_API_KEY is set but empty; ignoring it.` to stderr and uses the next method.
 
@@ -62,10 +65,28 @@ Refresh uses `POST /api/v1/auth/refresh` with JSON `refreshToken`. Refresh token
 
 Browser refresh cookies are a separate client flow. The native MCP flow uses the response body token rather than capturing or relying on a `refresh_token` cookie.
 
+## SSO (OIDC) login
+
+For accounts that sign in through an identity provider, `bookorbit-mcp login` (or `node dist/login.js`) enrolls a **native** BookOrbit session, like the mobile apps, and saves it to disk. Persisting it is what lets the rotating refresh token survive restarts. Routes, all verified against v3.10.0 ([`app-settings.controller.ts`](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/app-settings/app-settings.controller.ts), [`auth.controller.ts`](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/auth/auth.controller.ts), [`oidc.service.ts`](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/auth/oidc/oidc.service.ts), [`redirect-uri.ts`](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/auth/oidc/redirect-uri.ts), [`oidc-callback.dto.ts`](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/auth/dto/oidc-callback.dto.ts)):
+
+1. `GET /api/v1/app-settings/oidc/providers/public` (public): `[{ slug, displayName, enabled, iconUrl, clientId, scopes }]`. Disabled providers are skipped; with several, `--provider <slug>` picks one.
+2. `POST /api/v1/auth/oidc/{slug}/state` (public, 10 a minute): `{ state, authorizationEndpoint }`. The state is single-use and expires after five minutes (`oidcRuntime.stateTtlMs`).
+3. The command prints the IdP authorization URL with `response_type=code`, the provider's `client_id` and `scope`, `redirect_uri`, `state`, a random `nonce` and a PKCE `code_challenge` (S256 of a random 32-byte verifier). The endpoint must be HTTPS.
+4. You sign in, and the IdP redirects the browser to `redirect_uri?code=…&state=…`. With the default redirect, BookOrbit's web callback page shows "No PKCE data found for this state" and does not use the code; copy the address and paste it (or only the code) into the command. A pasted URL is refused if it carries an IdP `error`, a different or repeated `state`, or not exactly one `code`.
+5. `POST /api/v1/auth/oidc/callback` (public, 5 a minute) with `{ code, codeVerifier, redirectUri, nonce, state, clientKind: "native", deviceLabel: "bookorbit-mcp" }`. BookOrbit consumes the state, exchanges the code with the IdP, validates the ID token's nonce and returns `{ mode: "login", accessToken, refreshToken, accessTokenExpiresAt, refreshTokenExpiresAt, sessionId, user }`.
+
+**Redirect URI.** BookOrbit accepts only its `APP_URL` + `/oauth2-callback` (compared on origin and path, so any query is allowed) or the exact native URI (`NATIVE_REDIRECT_URI`, default `bookorbit://oauth2-callback`), and the IdP must allow it too. The default is `BOOKORBIT_URL/oauth2-callback`, the web client's own callback, which the IdP already allows when `BOOKORBIT_URL` is the public `APP_URL`; otherwise pass `--redirect-uri`. With `bookorbit://oauth2-callback` the browser cannot open the final address, so copy it from the address bar or the IdP's error page. The MCP has no callback listener of its own.
+
+**Session file.** `{ version, baseUrl, userId, username, sessionId, accessToken, accessTokenExpiresAt, refreshToken, refreshTokenExpiresAt, savedAt }`, written atomically (a `0600` temporary file in the same directory, flushed, then renamed; a new directory is `0700`). It holds credentials: it is never logged, and a file readable by other users is refused. Login replaces an existing file (the old session stays valid upstream until it expires or is revoked).
+
+**Refresh.** The server uses the stored access token while it is valid. When it expires (or a request gets 401), one shared operation first re-reads the file and adopts it if it is newer (by `savedAt`): a rotation saved by another process, or a new login. Otherwise it calls `POST /auth/refresh` with the stored refresh token, as for password login, and saves the rotated tokens before any caller uses them. This matters because BookOrbit revokes the **whole session** when a rotated refresh token is reused more than 30 seconds (`AUTH_REFRESH_ROTATION_GRACE_MS`) after rotation. Concurrent calls (including every HTTP-mode request, which share one client) share one refresh and one write. If the write fails, the server warns on stderr and keeps the tokens in memory.
+
+**Revoked or expired.** A refresh answered with 401 or 403 (revoked, signed out, user deactivated, OIDC disabled), or a refresh token past `refreshTokenExpiresAt` (seven days after the last refresh by default, `JWT_REFRESH_EXPIRES_IN`), fails every call with "The SSO session was revoked or expired (…). Run bookorbit-mcp login again". That refresh token is never sent again, so failures do not loop; a network error or 5xx is not remembered, and the next call tries once more. Running `login` again fixes it without a restart: the next call adopts the new file.
+
 ## Static bearer token
 
 `BOOKORBIT_TOKEN` bypasses password login. It must be a JWT for an active session, including the session identifier `sid`. Expired, revoked, or sessionless tokens cannot authorize requests. Static-token mode does not automatically refresh or create a replacement session. Configure an API key or username and password for ongoing use; a static bearer token is not a long-lived API key.
 
 Credentials and tokens must stay out of committed files, logs, fixtures, and generated documentation.
 
-The API key behaviour was verified against the v3.10.0 source (`server/src/common/guards/jwt-auth.guard.ts`, `api-key-policy.guard.ts`, `modules/api-key/api-key.authenticator.ts`, `modules/api-key/api-key-token.ts`, `modules/app-attest/app-attest.guard.ts`). Password login and refresh were verified against [authentication controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/auth/auth.controller.ts) and [authentication service](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/auth/auth.service.ts).
+The API key behaviour was verified against the v3.10.0 source (`server/src/common/guards/jwt-auth.guard.ts`, `api-key-policy.guard.ts`, `modules/api-key/api-key.authenticator.ts`, `modules/api-key/api-key-token.ts`, `modules/app-attest/app-attest.guard.ts`). SSO login was verified against the sources linked in its section, plus `auth-session.service.ts` and `auth-session.repository.ts` (refresh-token chains, the rotation grace window and reuse revocation). Password login and refresh were verified against [authentication controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/auth/auth.controller.ts) and [authentication service](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/auth/auth.service.ts).

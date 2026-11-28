@@ -1,6 +1,6 @@
 # Server info
 
-`get_server_info` combines three BookOrbit routes into one connection check. Each part is fetched independently; a failure becomes an `{ "error": "..." }` value for that part, so the tool tells "server down" (health unreachable or down) from "bad credentials" (401 on the user and app info). The MCP also reports its own name/version and the configured auth mode (`password`, `token` or `api_key`), never the credential.
+`get_server_info` combines three BookOrbit routes into one connection check. Each part is fetched independently; a failure becomes an `{ "error": "..." }` value for that part, so the tool tells "server down" (health unreachable or down) from "bad credentials" (401 on the user and app info). The MCP also reports its own name/version and the configured auth mode (`api_key`, `token`, `sso` or `password`), never the credential.
 
 Verified against the v3.10.0 source.
 
