@@ -1,0 +1,127 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  DEFAULT_PDF_EXTRACT_TIMEOUT_MS,
+  extractPdfTextInWorker,
+  PdfLimitError,
+  PdfReadError,
+  PdfTimeoutError,
+  type PdfTextLimits,
+} from "../src/pdf-text.js";
+import { makePdf } from "./pdf-fixture.js";
+
+const LIMITS: PdfTextLimits = { maxPages: 2000, maxTextChars: 10_000_000 };
+const TIMEOUT = { timeoutMs: DEFAULT_PDF_EXTRACT_TIMEOUT_MS };
+const hungWorker = new URL("./fixtures/hung-pdf-worker.mjs", import.meta.url);
+
+test("the default extraction deadline is 90 seconds", () => {
+  assert.equal(DEFAULT_PDF_EXTRACT_TIMEOUT_MS, 90_000);
+});
+
+test("a worker extraction returns the same text as an in-thread one", async () => {
+  const pdf = makePdf({
+    pages: [["Front matter."], ["Chapter one."], []],
+    outline: [{ title: "One", page: 2 }],
+  });
+  const result = await extractPdfTextInWorker(pdf, LIMITS, TIMEOUT);
+  assert.equal(result.pageCount, 3);
+  assert.deepEqual(result.emptyPages, [3]);
+  assert.deepEqual(
+    result.sections.map((s) => [s.label, s.pageStart, s.pageEnd]),
+    [
+      ["Page 1", 1, 1],
+      ["One", 2, 3],
+    ],
+  );
+  assert.equal(result.texts[1], "[Page 2]\nChapter one.\n\n[Page 3]\n");
+});
+
+test("the bytes are transferred to the worker, not copied", async () => {
+  const pdf = makePdf({ pages: [["Transferred."]] });
+  const pending = extractPdfTextInWorker(pdf, LIMITS, TIMEOUT);
+  assert.equal(pdf.byteLength, 0, "the caller's buffer is detached");
+  assert.match((await pending).texts[0], /Transferred\./);
+});
+
+test("a view onto a larger buffer is copied, leaving the rest of the buffer intact", async () => {
+  const pdf = makePdf({ pages: [["A view."]] });
+  const backing = new Uint8Array(pdf.byteLength + 8);
+  backing.set(pdf, 4);
+  const view = backing.subarray(4, 4 + pdf.byteLength);
+  assert.match(
+    (await extractPdfTextInWorker(view, LIMITS, TIMEOUT)).texts[0],
+    /A view\./,
+  );
+  assert.equal(backing.byteLength, pdf.byteLength + 8);
+});
+
+test("limit and read errors keep their types across the worker boundary", async () => {
+  const pdf = makePdf({ pages: [["One."], ["Two."]] });
+  await assert.rejects(
+    extractPdfTextInWorker(pdf, { ...LIMITS, maxPages: 1 }, TIMEOUT),
+    (error: unknown) =>
+      error instanceof PdfLimitError &&
+      /2 pages, over the 1-page limit/.test(error.detail),
+  );
+  await assert.rejects(
+    extractPdfTextInWorker(new TextEncoder().encode("not a PDF"), LIMITS, TIMEOUT),
+    (error: unknown) =>
+      error instanceof PdfReadError && /could not be read as a PDF/.test(error.message),
+  );
+});
+
+test("the deadline trips on a synthetic PDF given a tiny timeout", async () => {
+  const pdf = makePdf({ pages: [["Too slow for a one-millisecond deadline."]] });
+  await assert.rejects(
+    extractPdfTextInWorker(pdf, LIMITS, { timeoutMs: 1 }),
+    (error: unknown) =>
+      error instanceof PdfTimeoutError &&
+      error.timeoutMs === 1 &&
+      /took longer than the 1 ms limit/.test(error.message),
+  );
+});
+
+test("a hung extraction is terminated at the deadline", async () => {
+  const started = Date.now();
+  await assert.rejects(
+    extractPdfTextInWorker(makePdf({ pages: [["Never read."]] }), LIMITS, {
+      timeoutMs: 300,
+      workerUrl: hungWorker,
+    }),
+    (error: unknown) =>
+      error instanceof PdfTimeoutError && /the 300 ms limit/.test(error.message),
+  );
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 290 && elapsed < 5_000, `rejected after ${elapsed} ms`);
+  // A worker left spinning would keep this test process alive past the run.
+});
+
+test("timers keep running while a large PDF is extracted", async () => {
+  const line = "Synthetic filler text for a long page, the same on every line.";
+  const pdf = makePdf({
+    pages: Array.from({ length: 800 }, () => Array.from({ length: 45 }, () => line)),
+  });
+  let ticks = 0;
+  let last = performance.now();
+  let maxGap = 0;
+  const interval = setInterval(() => {
+    const now = performance.now();
+    maxGap = Math.max(maxGap, now - last);
+    last = now;
+    ticks++;
+  }, 10);
+  const started = performance.now();
+  try {
+    const result = await extractPdfTextInWorker(pdf, LIMITS, TIMEOUT);
+    assert.equal(result.pageCount, 800);
+  } finally {
+    clearInterval(interval);
+  }
+  const elapsed = performance.now() - started;
+  maxGap = Math.max(maxGap, performance.now() - last);
+  assert.ok(ticks >= 10, `${ticks} timer ticks in ${elapsed.toFixed(0)} ms`);
+  assert.ok(
+    maxGap < 250,
+    `the event loop stalled for ${maxGap.toFixed(0)} ms of ${elapsed.toFixed(0)} ms`,
+  );
+});

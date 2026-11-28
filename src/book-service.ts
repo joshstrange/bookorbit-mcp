@@ -1,7 +1,15 @@
 import type { BookOrbitClient } from "./bookorbit-client.js";
 import { ResponseTooLargeError } from "./bookorbit-client.js";
 import { createHash } from "node:crypto";
-import { extractPdfText, PdfLimitError, PdfReadError } from "./pdf-text.js";
+import {
+  DEFAULT_PDF_EXTRACT_TIMEOUT_MS,
+  describeMs,
+  extractPdfTextInWorker,
+  PdfLimitError,
+  PdfReadError,
+  PdfTimeoutError,
+  type PdfText,
+} from "./pdf-text.js";
 import type { BookCache, CacheIdentity, CachedBook } from "./cache.js";
 import { resolveSections } from "./epub-structure.js";
 import { htmlToText } from "./html-to-text.js";
@@ -104,7 +112,8 @@ export const EPUB_BUILD_LIMITS: Readonly<EpubBuildLimits> = Object.freeze({
  * are mostly page scans, which have no text to extract. 2,000 pages matches
  * the EPUB section cap (without an outline each page is a section), and 10
  * million characters allows 5,000 per page, above a dense printed page.
- * Only one PDF is downloaded and parsed at a time.
+ * Only one PDF is downloaded and parsed at a time, in a worker thread with a
+ * wall-clock deadline (PDF_EXTRACT_TIMEOUT_MS), so it bounds CPU time too.
  */
 export interface PdfBuildLimits {
   /** Bytes downloaded from /books/files/{id}/serve (also checked against sizeBytes first). */
@@ -112,12 +121,26 @@ export interface PdfBuildLimits {
   maxPages: number;
   /** Total characters of extracted text, page markers included. */
   maxTextChars: number;
+  /** Wall-clock limit on one extraction; the worker is stopped at the deadline. */
+  extractTimeoutMs: number;
 }
 export const PDF_BUILD_LIMITS: Readonly<PdfBuildLimits> = Object.freeze({
   maxPdfBytes: 64 * 1024 * 1024,
   maxPages: 2000,
   maxTextChars: 10_000_000,
+  extractTimeoutMs: DEFAULT_PDF_EXTRACT_TIMEOUT_MS,
 });
+
+/** Extracts one downloaded PDF's text; it takes ownership of `data`. */
+export type PdfExtractor = (data: Uint8Array, limits: PdfBuildLimits) => Promise<PdfText>;
+
+export interface BookServiceOptions {
+  /** Test hook; production extracts in a worker thread with `limits.extractTimeoutMs`. */
+  extractPdf?: PdfExtractor;
+}
+
+const extractInWorker: PdfExtractor = (data, limits) =>
+  extractPdfTextInWorker(data, limits, { timeoutMs: limits.extractTimeoutMs });
 
 /** Orchestrates the client, EPUB structure resolution, extraction, and cache. */
 export class BookService {
@@ -127,6 +150,7 @@ export class BookService {
 
   private readonly limits: EpubBuildLimits;
   private readonly pdfLimits: PdfBuildLimits;
+  private readonly extractPdf: PdfExtractor;
   /** PDF builds run one at a time, bounding memory to one document. */
   private pdfQueue: Promise<unknown> = Promise.resolve();
 
@@ -137,9 +161,11 @@ export class BookService {
     limits: Partial<EpubBuildLimits> = {},
     /** Overrides for tests; production uses `PDF_BUILD_LIMITS`. */
     pdfLimits: Partial<PdfBuildLimits> = {},
+    options: BookServiceOptions = {},
   ) {
     this.limits = { ...EPUB_BUILD_LIMITS, ...limits };
     this.pdfLimits = { ...PDF_BUILD_LIMITS, ...pdfLimits };
+    this.extractPdf = options.extractPdf ?? extractInWorker;
   }
 
   /** Resolve the live book before using cached content or an in-flight build. */
@@ -327,7 +353,10 @@ export class BookService {
     }
   }
 
-  /** Run one PDF build after any earlier one finishes, failed or not. */
+  /**
+   * Run one PDF build after any earlier one finishes, failed or not. A build
+   * past its extraction deadline rejects, which releases the slot.
+   */
   private serializePdf<T>(build: () => Promise<T>): Promise<T> {
     const run = this.pdfQueue.then(build, build);
     this.pdfQueue = run.catch(() => undefined);
@@ -359,9 +388,15 @@ export class BookService {
     }
     let extracted;
     try {
-      extracted = await extractPdfText(data, limits);
+      extracted = await this.extractPdf(data, limits);
     } catch (error) {
       if (error instanceof PdfLimitError) throw tooLarge(bookId, error.detail, "PDF");
+      if (error instanceof PdfTimeoutError)
+        throw new Error(
+          `Book ${bookId}'s PDF took too long to extract: it ran past the ` +
+            `${describeMs(error.timeoutMs)} limit (PDF_EXTRACT_TIMEOUT_MS). Nothing was cached.`,
+          { cause: error },
+        );
       if (error instanceof PdfReadError)
         throw new Error(`Book ${bookId}'s PDF could not be read: ${error.message}.`, {
           cause: error,

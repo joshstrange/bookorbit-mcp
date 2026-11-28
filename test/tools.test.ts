@@ -104,7 +104,8 @@ function stubClient() {
     },
     async getBookFileContent(fileId: number) {
       assert.equal(fileId, 70);
-      return samplePdf;
+      // A fresh buffer per download: extraction takes ownership of it.
+      return samplePdf.slice();
     },
     async searchBooks(_q: string) {
       return [

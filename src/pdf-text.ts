@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { Worker } from "node:worker_threads";
 import type { SectionWithSize } from "./types.js";
 
 type PdfJs = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -38,6 +39,19 @@ export class PdfReadError extends Error {
     super(message, options);
     this.name = "PdfReadError";
   }
+}
+
+/** The extraction ran past its deadline and its worker was stopped; nothing should be cached. */
+export class PdfTimeoutError extends Error {
+  constructor(readonly timeoutMs: number) {
+    super(`PDF text extraction took longer than the ${describeMs(timeoutMs)} limit`);
+    this.name = "PdfTimeoutError";
+  }
+}
+
+/** "90-second" for whole seconds, otherwise "250 ms". */
+export function describeMs(ms: number): string {
+  return ms >= 1000 && ms % 1000 === 0 ? `${ms / 1000}-second` : `${ms} ms`;
 }
 
 /** Outline entries read at most; real outlines have far fewer. */
@@ -221,4 +235,111 @@ export async function extractPdfText(
   } finally {
     await task.destroy();
   }
+}
+
+/**
+ * Default wall-clock limit on one PDF extraction (PDF_EXTRACT_TIMEOUT_MS
+ * overrides it). It stays under a typical 120-second gateway timeout, so the
+ * caller sees this error rather than a dropped request.
+ */
+export const DEFAULT_PDF_EXTRACT_TIMEOUT_MS = 90_000;
+
+/** How long to wait for a stopped worker to exit before releasing the caller anyway. */
+const TERMINATE_GRACE_MS = 2_000;
+
+export interface PdfWorkerOptions {
+  /** Wall-clock deadline for the whole extraction, worker start-up included. */
+  timeoutMs: number;
+  /** Test hook: run this worker module instead of `pdf-worker`. */
+  workerUrl?: URL;
+}
+
+/** What the worker module posts back: the text, or an error rebuilt on this side. */
+export type PdfWorkerReply =
+  | { ok: true; result: PdfText }
+  | { ok: false; kind: "limit" | "read" | "other"; message: string };
+
+/** The compiled worker beside this module, or its TypeScript source under tsx (tests, `npm run dev`). */
+const PDF_WORKER_URL = new URL(
+  import.meta.url.endsWith(".ts") ? "./pdf-worker.ts" : "./pdf-worker.js",
+  import.meta.url,
+);
+
+/** Bytes whose whole ArrayBuffer can be transferred; a view onto a larger buffer is copied. */
+function ownBytes(data: Uint8Array): Uint8Array<ArrayBuffer> {
+  return data.buffer instanceof ArrayBuffer &&
+    data.byteOffset === 0 &&
+    data.byteLength === data.buffer.byteLength
+    ? (data as Uint8Array<ArrayBuffer>)
+    : data.slice();
+}
+
+/**
+ * `extractPdfText` in a worker thread with a deadline, so a large or
+ * pathological PDF neither blocks the event loop (pdf.js in Node runs its
+ * "fake worker" on the calling thread) nor runs forever. The bytes are
+ * transferred, not copied: `data` is detached afterwards unless it was a view
+ * onto a larger buffer. At the deadline the worker is terminated and the
+ * promise rejects with `PdfTimeoutError`. Limit and read errors keep their
+ * types. Each call starts a fresh worker, which loads pdf.js again.
+ */
+export function extractPdfTextInWorker(
+  data: Uint8Array,
+  limits: PdfTextLimits,
+  options: PdfWorkerOptions,
+): Promise<PdfText> {
+  const bytes = ownBytes(data);
+  return new Promise<PdfText>((resolve, reject) => {
+    const worker = new Worker(options.workerUrl ?? PDF_WORKER_URL, {
+      workerData: {
+        data: bytes,
+        limits: { maxPages: limits.maxPages, maxTextChars: limits.maxTextChars },
+      },
+      transferList: [bytes.buffer],
+    });
+    let settled = false;
+    // Stop the thread before settling, so at most one extraction runs at a
+    // time; a thread stuck in native code gets a short grace, then is left.
+    const settle = (outcome: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      let grace: NodeJS.Timeout | undefined;
+      void Promise.race([
+        worker.terminate(),
+        new Promise((done) => (grace = setTimeout(done, TERMINATE_GRACE_MS))),
+      ])
+        .catch(() => undefined)
+        .finally(() => {
+          clearTimeout(grace);
+          outcome();
+        });
+    };
+    const deadline = setTimeout(
+      () => settle(() => reject(new PdfTimeoutError(options.timeoutMs))),
+      options.timeoutMs,
+    );
+    worker.on("message", (reply: PdfWorkerReply) =>
+      settle(() => {
+        if (reply.ok) resolve(reply.result);
+        else if (reply.kind === "limit") reject(new PdfLimitError(reply.message));
+        else if (reply.kind === "read") reject(new PdfReadError(reply.message));
+        else reject(new Error(`PDF text extraction failed: ${reply.message}`));
+      }),
+    );
+    worker.on("error", (error) =>
+      settle(() =>
+        reject(
+          new Error(`PDF text extraction failed: ${error?.message ?? error}`, {
+            cause: error,
+          }),
+        ),
+      ),
+    );
+    worker.on("exit", (code) =>
+      settle(() =>
+        reject(new Error(`PDF text extraction stopped unexpectedly (exit code ${code})`)),
+      ),
+    );
+  });
 }

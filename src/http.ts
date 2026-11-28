@@ -19,7 +19,9 @@ function main(): void {
 
   const client = new BookOrbitClient(config.client);
   const cache = new BookCache(config.cacheDir);
-  const service = new BookService(client, cache);
+  const service = new BookService(client, cache, undefined, {
+    extractTimeoutMs: config.pdfExtractTimeoutMs,
+  });
 
   const handler = createMcpHttpHandler(() => buildServer(client, service), {
     allowedHosts,

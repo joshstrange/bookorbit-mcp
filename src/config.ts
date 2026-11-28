@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { normalizeBaseUrl, type ClientConfig } from "./bookorbit-client.js";
+import { DEFAULT_PDF_EXTRACT_TIMEOUT_MS } from "./pdf-text.js";
 import { readSessionFileSync, type StoredSession } from "./session-store.js";
 
 export type AuthMode = "api_key" | "token" | "sso" | "password";
@@ -11,6 +12,8 @@ export const DEFAULT_SESSION_FILE_NAME = "sso-session.json";
 export interface AppConfig {
   client: ClientConfig;
   cacheDir: string;
+  /** Wall-clock limit on one PDF text extraction (PDF_EXTRACT_TIMEOUT_MS, default 90 s). */
+  pdfExtractTimeoutMs: number;
   /** The SSO session file path (used for SSO, and written by `bookorbit-mcp login`). */
   sessionFile: string;
   /** Why an existing session file is not used, for a stderr notice (never a secret). */
@@ -25,6 +28,21 @@ export interface AppConfig {
 
 function cacheDirectory(env: NodeJS.ProcessEnv): string {
   return env.CACHE_DIR?.trim() || join(homedir(), ".cache", "bookorbit-mcp");
+}
+
+/** setTimeout's largest delay; a longer one would fire immediately. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/** PDF_EXTRACT_TIMEOUT_MS: whole milliseconds, or the default when unset or blank. */
+function pdfExtractTimeout(env: NodeJS.ProcessEnv): number {
+  const raw = env.PDF_EXTRACT_TIMEOUT_MS?.trim();
+  if (!raw) return DEFAULT_PDF_EXTRACT_TIMEOUT_MS;
+  const ms = Number(raw);
+  if (!/^\d+$/.test(raw) || ms < 1 || ms > MAX_TIMER_MS)
+    throw new Error(
+      `PDF_EXTRACT_TIMEOUT_MS must be a whole number of milliseconds from 1 to ${MAX_TIMER_MS} (got "${raw}").`,
+    );
+  return ms;
 }
 
 /** BOOKORBIT_SESSION_FILE, or sso-session.json in CACHE_DIR. */
@@ -81,7 +99,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const sessionName = env.BOOKORBIT_SESSION_FILE?.trim()
     ? "BOOKORBIT_SESSION_FILE"
     : `the SSO session file (${sessionFile})`;
-  const base = { cacheDir, sessionFile, blankAuthVariables };
+  const pdfExtractTimeoutMs = pdfExtractTimeout(env);
+  const base = { cacheDir, pdfExtractTimeoutMs, sessionFile, blankAuthVariables };
 
   if (apiKey || token) {
     const sessionExists = readSessionFileSync(sessionFile).status !== "missing";

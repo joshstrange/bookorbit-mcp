@@ -195,6 +195,27 @@ test("an empty BOOKORBIT_API_KEY alone still asks for credentials", () => {
   );
 });
 
+test("PDF_EXTRACT_TIMEOUT_MS defaults to 90 seconds and accepts whole milliseconds", () => {
+  assert.equal(loadConfig(PASSWORD_ENV).pdfExtractTimeoutMs, 90_000);
+  assert.equal(
+    loadConfig({ ...PASSWORD_ENV, PDF_EXTRACT_TIMEOUT_MS: " 30000 " })
+      .pdfExtractTimeoutMs,
+    30_000,
+  );
+  assert.equal(
+    loadConfig({ ...PASSWORD_ENV, PDF_EXTRACT_TIMEOUT_MS: " " }).pdfExtractTimeoutMs,
+    90_000,
+  );
+});
+
+test("an invalid PDF_EXTRACT_TIMEOUT_MS is rejected by name", () => {
+  for (const bad of ["0", "-5", "1.5", "90s", "2147483648"])
+    assert.throws(
+      () => loadConfig({ ...PASSWORD_ENV, PDF_EXTRACT_TIMEOUT_MS: bad }),
+      new RegExp(`PDF_EXTRACT_TIMEOUT_MS must be .*\\(got "${bad}"\\)`),
+    );
+});
+
 test("startup notices combine the ignored-variables notice and are empty by default", () => {
   assert.deepEqual(configNotices(loadConfig(PASSWORD_ENV)), []);
   assert.deepEqual(

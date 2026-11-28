@@ -11,8 +11,10 @@ import {
   EPUB_BUILD_LIMITS,
   PDF_BUILD_LIMITS,
   type EpubBuildLimits,
+  type BookServiceOptions,
   type PdfBuildLimits,
 } from "../src/book-service.js";
+import { extractPdfTextInWorker } from "../src/pdf-text.js";
 import { makePdf } from "./pdf-fixture.js";
 import { ResponseTooLargeError, type BookOrbitClient } from "../src/bookorbit-client.js";
 import type { EpubInfo } from "../src/types.js";
@@ -62,6 +64,7 @@ async function freshService(
   dir?: string,
   limits?: Partial<EpubBuildLimits>,
   pdfLimits?: Partial<PdfBuildLimits>,
+  options?: BookServiceOptions,
 ) {
   dir ??= await mkdtemp(join(tmpdir(), "bookorbit-test-"));
   t.after(() => rm(dir!, { recursive: true, force: true }));
@@ -115,7 +118,8 @@ async function freshService(
           throw new ResponseTooLargeError("/books/files/950/serve", maxBytes);
         if (state.pdfDelay)
           await new Promise((resolve) => setTimeout(resolve, state.pdfDelay));
-        return state.pdf;
+        // A fresh buffer per download, as from the network: extraction takes ownership of it.
+        return state.pdf.slice();
       } finally {
         state.pdfActive--;
       }
@@ -149,7 +153,7 @@ async function freshService(
   return {
     dir,
     cache,
-    service: new BookService(client, cache, limits, pdfLimits),
+    service: new BookService(client, cache, limits, pdfLimits, options),
     state,
     fileFetches,
     pdfFetches,
@@ -693,7 +697,54 @@ test("PDF build limits default to the documented values", () => {
     maxPdfBytes: 64 * 1024 * 1024,
     maxPages: 2000,
     maxTextChars: 10_000_000,
+    extractTimeoutMs: 90_000,
   });
+});
+
+test("a PDF extraction past the deadline fails naming the limit and caches nothing", async (t) => {
+  const { service, state, dir } = await freshService(t, undefined, undefined, {
+    extractTimeoutMs: 1,
+  });
+  state.files = [pdfFile()];
+  await assert.rejects(
+    service.getParsedBook(327),
+    /^Error: Book 327's PDF took too long to extract: it ran past the 1 ms limit \(PDF_EXTRACT_TIMEOUT_MS\)\. Nothing was cached\.$/,
+  );
+  assert.ok(!(await diskFiles(dir)).some((path) => path.endsWith("book.json")));
+});
+
+test("a timed-out PDF build releases its slot, so the queued build runs", async (t) => {
+  const hung = new URL("./fixtures/hung-pdf-worker.mjs", import.meta.url);
+  const calls: number[] = [];
+  const { service, state, pdfFetches } = await freshService(
+    t,
+    undefined,
+    undefined,
+    undefined,
+    {
+      // The first extraction hangs until its 300 ms deadline; later ones are real.
+      extractPdf: (data, limits) =>
+        calls.push(calls.length) === 1
+          ? extractPdfTextInWorker(data, limits, { timeoutMs: 300, workerUrl: hung })
+          : extractPdfTextInWorker(data, limits, { timeoutMs: limits.extractTimeoutMs }),
+    },
+  );
+  state.files = [pdfFile(950), pdfFile(951, "ALTERNATIVE")];
+  const [hungBuild, queued] = await Promise.allSettled([
+    service.getParsedBook(327, 950),
+    service.getParsedBook(327, 951),
+  ]);
+  assert.equal(hungBuild.status, "rejected");
+  assert.match(String(hungBuild.reason), /took too long to extract: .*300 ms limit/);
+  assert.equal(queued.status, "fulfilled");
+  assert.equal(queued.value.fileId, 951);
+  assert.deepEqual(
+    pdfFetches.map((f) => f.fileId),
+    [950, 951],
+  );
+  // Nothing was cached for the timed-out file, so a retry extracts it again.
+  assert.equal((await service.getParsedBook(327, 950)).fileId, 950);
+  assert.equal(calls.length, 3);
 });
 
 test("a PDF whose recorded size is over the download limit is refused before downloading", async (t) => {
