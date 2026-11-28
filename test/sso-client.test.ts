@@ -1,5 +1,6 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +25,17 @@ class CountingStore extends SessionStore {
  * `synthetic-refresh-N` becomes `synthetic-refresh-(N+1)` with access token
  * `synthetic-access-(N+1)`. Only the newest access token is accepted.
  */
-function upstream(state: { valid: number; revoked?: boolean; failNetwork?: boolean }) {
+interface UpstreamState {
+  valid: number;
+  revoked?: boolean;
+  failNetwork?: boolean;
+  /** Password login: refused with 401 when true. */
+  loginRejected?: boolean;
+  /** Set once a password login succeeds; that access token is then accepted. */
+  passwordAccess?: string;
+}
+
+function upstream(state: UpstreamState) {
   const calls: Array<{ path: string; auth: string | null; body?: unknown }> = [];
   const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -53,9 +64,24 @@ function upstream(state: { valid: number; revoked?: boolean; failNetwork?: boole
         sessionId: 34,
       });
     }
-    if (auth !== `Bearer synthetic-access-${state.valid}`)
+    if (path === "/auth/login") {
+      if (state.loginRejected || body.password !== "synthetic-password")
+        return json({ message: "Invalid credentials", statusCode: 401 }, 401);
+      state.passwordAccess = "synthetic-password-access";
+      return json({
+        accessToken: state.passwordAccess,
+        refreshToken: "synthetic-password-refresh",
+        accessTokenExpiresAt: "2099-01-01T00:00:00.000Z",
+        refreshTokenExpiresAt: "2099-03-01T00:00:00.000Z",
+        sessionId: 56,
+        user: { id: 99 },
+      });
+    }
+    const viaPassword =
+      state.passwordAccess !== undefined && auth === `Bearer ${state.passwordAccess}`;
+    if (auth !== `Bearer synthetic-access-${state.valid}` && !viaPassword)
       return json({ message: "Unauthorized", statusCode: 401 }, 401);
-    if (path === "/auth/me") return json({ id: 12 });
+    if (path === "/auth/me") return json({ id: viaPassword ? 99 : 12 });
     if (/^\/books\/\d+$/.test(path))
       return json({
         id: Number(path.split("/")[2]),
@@ -80,13 +106,16 @@ function upstream(state: { valid: number; revoked?: boolean; failNetwork?: boole
     calls,
     fetchImpl,
     refreshes: () => calls.filter((c) => c.path === "/auth/refresh"),
+    logins: () => calls.filter((c) => c.path === "/auth/login"),
   };
 }
 
 async function setup(
   t: TestContext,
   session: StoredSession,
-  state: { valid: number; revoked?: boolean; failNetwork?: boolean },
+  state: UpstreamState,
+  /** Also configure BOOKORBIT_USERNAME / BOOKORBIT_PASSWORD, as the fallback. */
+  withPassword = false,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "bookorbit-sso-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -101,6 +130,9 @@ async function setup(
     sessionStore: store,
     fetchImpl: fake.fetchImpl,
     retryDelayMs: 0,
+    ...(withPassword
+      ? { username: "synthetic-user", password: "synthetic-password" }
+      : {}),
   });
   const onDisk = async () => JSON.parse(await readFile(path, "utf8")) as StoredSession;
   return { client, store, path, onDisk, ...fake };
@@ -162,7 +194,7 @@ test("a 401 on a request refreshes, retries once and saves the rotation", async 
 });
 
 test("a revoked session fails with a 'run login again' error and is not refreshed again", async (t) => {
-  const { client, refreshes } = await setup(
+  const { client, refreshes, onDisk } = await setup(
     t,
     syntheticSession({ accessTokenExpiresAt: PAST }),
     { valid: 1, revoked: true },
@@ -180,6 +212,92 @@ test("a revoked session fails with a 'run login again' error and is not refreshe
     1,
     "a rejected refresh token is never presented again",
   );
+  assert.equal(
+    (await onDisk()).rejectedAt,
+    undefined,
+    "no password: the file is kept as is",
+  );
+});
+
+test("a rejected SSO session falls back to the configured password, naming only the file path", async (t) => {
+  const errors = t.mock.method(console, "error", () => undefined);
+  const { client, path, onDisk, refreshes, logins, calls } = await setup(
+    t,
+    syntheticSession({ accessTokenExpiresAt: PAST }),
+    { valid: 1, revoked: true },
+    true,
+  );
+  assert.equal(client.authMode, "sso");
+  const namespace = await client.getCacheNamespace();
+  assert.equal(
+    namespace,
+    createHash("sha256")
+      .update(JSON.stringify([BASE, 99]))
+      .digest("hex"),
+    "the cache namespace is the password login's user",
+  );
+  assert.equal((await client.getBook(1)).id, 1);
+  assert.equal((await client.getBook(2)).id, 2);
+  assert.equal(client.authMode, "password");
+  assert.equal(refreshes().length, 1, "the rejected refresh token is not sent again");
+  assert.equal(logins().length, 1);
+  assert.equal(calls.at(-1)?.auth, "Bearer synthetic-password-access");
+
+  assert.equal(errors.mock.callCount(), 1);
+  const line = String(errors.mock.calls[0].arguments[0]);
+  assert.ok(line.includes(path), line);
+  assert.match(line, /^bookorbit-mcp: BookOrbit rejected the SSO session in /);
+  assert.match(line, /BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD/);
+  assert.match(line, /run bookorbit-mcp login again or remove the file/);
+  assert.doesNotMatch(line, /synthetic-(access|refresh|password)/);
+  assert.ok(!line.includes("\n"));
+
+  // The file is kept, marked as rejected, so a restart prefers the password.
+  const saved = await onDisk();
+  assert.equal(saved.refreshToken, "synthetic-refresh-1");
+  assert.equal(saved.savedAt, syntheticSession().savedAt);
+  assert.ok(saved.rejectedAt && Date.parse(saved.rejectedAt) > 0);
+});
+
+test("the password fallback keeps the login cooldown", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  const { client, refreshes, logins } = await setup(
+    t,
+    syntheticSession({ accessTokenExpiresAt: PAST }),
+    { valid: 1, revoked: true, loginRejected: true },
+    true,
+  );
+  await assert.rejects(client.getBook(1), /Invalid credentials/);
+  await assert.rejects(client.getBook(1), /Not retrying the login for \d+ s/);
+  assert.equal(refreshes().length, 1);
+  assert.equal(logins().length, 1, "the cooldown stops a second login");
+});
+
+test("a session file replaced by a new login is not marked rejected", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  const { client, store, onDisk } = await setup(
+    t,
+    syntheticSession({ accessTokenExpiresAt: PAST }),
+    { valid: 1, revoked: true },
+    true,
+  );
+  // A login lands between the rejected refresh and the mark.
+  const original = store.read.bind(store);
+  let reads = 0;
+  t.mock.method(store, "read", async () => {
+    if (++reads === 2)
+      await store.save(
+        syntheticSession({
+          refreshToken: "synthetic-refresh-new",
+          savedAt: new Date().toISOString(),
+        }),
+      );
+    return original();
+  });
+  assert.equal((await client.getBook(1)).id, 1);
+  const saved = await onDisk();
+  assert.equal(saved.refreshToken, "synthetic-refresh-new");
+  assert.equal(saved.rejectedAt, undefined);
 });
 
 test("a new session written by login is adopted without a restart", async (t) => {

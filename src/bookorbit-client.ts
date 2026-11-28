@@ -1859,6 +1859,7 @@ export class BookOrbitClient {
     if (state.status !== "ok") return false;
     const stored = state.session;
     if (
+      stored.rejectedAt ||
       stored.baseUrl !== this.normalizedBaseUrl ||
       stored.refreshToken === this.refreshToken ||
       Date.parse(stored.savedAt) <= Date.parse(this.session!.savedAt)
@@ -1893,11 +1894,55 @@ export class BookOrbitClient {
         this.sessionFailure = this.sessionError(
           `BookOrbit rejected its refresh token: ${error.message}`,
         );
+        if (this.config.username && this.config.password)
+          return this.fallBackToPassword();
         throw this.sessionFailure;
       }
       throw error;
     }
     await this.saveSession();
+  }
+
+  /**
+   * BookOrbit rejected the SSO session and a username and password are
+   * configured: drop the session and log in with the password (cooldown
+   * included) for the rest of this process. The file is kept, marked as
+   * rejected so a restart prefers the password too; one stderr line names
+   * its path, never its contents.
+   */
+  private async fallBackToPassword(): Promise<void> {
+    const rejected = this.refreshToken;
+    const path = this.sessionStore!.path;
+    this.session = undefined;
+    this.accessToken = null;
+    this.refreshToken = null;
+    this.accessTokenExpiresAt = 0;
+    this.refreshTokenExpiresAt = 0;
+    this.sessionId = null;
+    // The password may belong to another account: re-resolve the cache namespace.
+    this.sessionUser = null;
+    this.identityInFlight = null;
+    await this.markSessionRejected(rejected);
+    console.error(
+      `bookorbit-mcp: BookOrbit rejected the SSO session in ${path}; using ` +
+        "BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD instead, now and after restarts. " +
+        "To use SSO again, run bookorbit-mcp login again or remove the file.",
+    );
+    await this.login();
+  }
+
+  /** Mark the file rejected, unless it now holds another session (a new login). */
+  private async markSessionRejected(refreshToken: string | null): Promise<void> {
+    try {
+      const state = await this.sessionStore!.read();
+      if (state.status !== "ok" || state.session.refreshToken !== refreshToken) return;
+      await this.sessionStore!.save({
+        ...state.session,
+        rejectedAt: new Date().toISOString(),
+      });
+    } catch {
+      // Best effort: without the mark, a restart tries the session once more.
+    }
   }
 
   private sessionError(detail: string): BookOrbitError {

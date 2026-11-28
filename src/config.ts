@@ -60,8 +60,10 @@ export const API_KEY_PATTERN = /^bok_[0-9A-Za-z]{49}$/;
  * Build config from environment variables, validating required fields.
  *
  * Exactly one auth method is used. Precedence: `BOOKORBIT_API_KEY`, then
- * `BOOKORBIT_TOKEN`, then the SSO session file (when it exists and is valid
- * for this BOOKORBIT_URL), then `BOOKORBIT_USERNAME` + `BOOKORBIT_PASSWORD`.
+ * `BOOKORBIT_TOKEN`, then the SSO session file (when it exists, is valid
+ * for this BOOKORBIT_URL and is not marked rejected), then
+ * `BOOKORBIT_USERNAME` + `BOOKORBIT_PASSWORD`. With a session, a configured
+ * username and password are kept as the fallback for a rejected session.
  * The losing methods are not passed to the client and are reported by name.
  * Error messages never include a credential value.
  */
@@ -129,11 +131,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ? `bookorbit-mcp: ignoring the SSO session file (${sessionFile}): ${unusable}; run bookorbit-mcp login again.`
     : undefined;
   if (session) {
+    // A full username and password stay configured as the fallback for a
+    // session BookOrbit rejects; a lone one of the two is ignored.
+    const fallback = username && password ? { username, password } : {};
     return {
       ...base,
-      client: { baseUrl, session, sessionFile },
+      client: { baseUrl, session, sessionFile, ...fallback },
       authMode: "sso",
-      ignoredAuthVariables: present(passwordVars),
+      ignoredAuthVariables: username && password ? [] : present(passwordVars),
     };
   }
   if (!(username && password)) {
@@ -167,6 +172,8 @@ function usableSession(
     return { unusable: `it belongs to ${session.baseUrl}, not this BOOKORBIT_URL` };
   if (Date.parse(session.refreshTokenExpiresAt) <= Date.now())
     return { unusable: "its refresh token has expired" };
+  if (session.rejectedAt)
+    return { unusable: `BookOrbit rejected it at ${session.rejectedAt}` };
   return { session };
 }
 
@@ -228,6 +235,11 @@ const AUTH_VARIABLE: Record<AuthMode, string> = {
 
 /** A stderr notice when lower-precedence auth variables are set; names only, never values. */
 export function authNotice(config: AppConfig): string | undefined {
+  if (config.authMode === "sso" && config.client.password)
+    return (
+      "bookorbit-mcp: authenticating with the SSO session file; BOOKORBIT_USERNAME and " +
+      "BOOKORBIT_PASSWORD are used only if BookOrbit rejects the session."
+    );
   if (!config.ignoredAuthVariables.length) return undefined;
   return (
     `bookorbit-mcp: authenticating with ${AUTH_VARIABLE[config.authMode]}; ` +

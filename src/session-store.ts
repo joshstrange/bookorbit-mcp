@@ -22,6 +22,12 @@ export const storedSessionSchema = z.object({
   refreshTokenExpiresAt: z.string().datetime(),
   /** When this copy was written; the newest copy wins between processes. */
   savedAt: z.string().datetime(),
+  /**
+   * Set when BookOrbit rejected this session's refresh token and the server
+   * fell back to the password; such a file is skipped at startup. A new
+   * `bookorbit-mcp login` writes a file without it.
+   */
+  rejectedAt: z.string().datetime().optional(),
 });
 export type StoredSession = z.infer<typeof storedSessionSchema>;
 

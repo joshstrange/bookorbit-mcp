@@ -250,15 +250,41 @@ test("an SSO session file in CACHE_DIR is used before the password", async (t) =
   assert.equal(config.authMode, "sso");
   assert.equal(config.sessionFile, join(dir, "sso-session.json"));
   assert.deepEqual(config.client.session, syntheticSession());
-  assert.equal(config.client.username, undefined);
-  assert.equal(config.client.password, undefined);
-  assert.deepEqual(config.ignoredAuthVariables, [
-    "BOOKORBIT_USERNAME",
-    "BOOKORBIT_PASSWORD",
-  ]);
+  // Kept as the fallback for a session BookOrbit rejects.
+  assert.equal(config.client.username, "u");
+  assert.equal(config.client.password, "p");
+  assert.deepEqual(config.ignoredAuthVariables, []);
   assert.equal(
     authNotice(config),
-    "bookorbit-mcp: authenticating with the SSO session file; ignoring BOOKORBIT_USERNAME, BOOKORBIT_PASSWORD.",
+    "bookorbit-mcp: authenticating with the SSO session file; BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD are used only if BookOrbit rejects the session.",
+  );
+});
+
+test("only one of BOOKORBIT_USERNAME and BOOKORBIT_PASSWORD beside a session is ignored, not a fallback", async (t) => {
+  const dir = await sessionDir(t);
+  await new SessionStore(join(dir, "sso-session.json")).save(syntheticSession());
+  const config = loadConfig({ ...URL_ONLY, CACHE_DIR: dir, BOOKORBIT_USERNAME: "u" });
+  assert.equal(config.authMode, "sso");
+  assert.equal(config.client.username, undefined);
+  assert.deepEqual(config.ignoredAuthVariables, ["BOOKORBIT_USERNAME"]);
+});
+
+test("a session file marked rejected is skipped at startup in favor of the password", async (t) => {
+  const dir = await sessionDir(t);
+  const path = join(dir, "sso-session.json");
+  await new SessionStore(path).save(
+    syntheticSession({ rejectedAt: "2026-11-27T01:00:00.000Z" }),
+  );
+  const env = { ...URL_ONLY, CACHE_DIR: dir };
+  const config = loadConfig({ ...env, BOOKORBIT_USERNAME: "u", BOOKORBIT_PASSWORD: "p" });
+  assert.equal(config.authMode, "password");
+  assert.equal(config.client.session, undefined);
+  assert.deepEqual(configNotices(config), [
+    `bookorbit-mcp: ignoring the SSO session file (${path}): BookOrbit rejected it at 2026-11-27T01:00:00.000Z; run bookorbit-mcp login again.`,
+  ]);
+  assert.throws(
+    () => loadConfig(env),
+    /The SSO session file \(.*\) cannot be used: BookOrbit rejected it/,
   );
 });
 
