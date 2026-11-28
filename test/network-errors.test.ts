@@ -123,6 +123,113 @@ test("a network failure while sending a write: not confirmed, the cause code, a 
   }
 });
 
+/** Failures before any byte of the request is written: no connection, no DNS answer, a refused certificate. */
+const NOT_SENT_CODES = [
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "CERT_HAS_EXPIRED",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+];
+/** Failures that can come after the request, or part of it, was written. */
+const UNCONFIRMED: Array<[string, () => unknown]> = [
+  ...["ECONNRESET", "EPIPE", "UND_ERR_SOCKET", "UND_ERR_CLOSED", "ETIMEDOUT"].map(
+    (code): [string, () => unknown] => [code, () => reset(code)],
+  ),
+  ["EHOSTUNREACH", () => reset("EHOSTUNREACH")],
+  [
+    "other side closed",
+    () =>
+      new TypeError("fetch failed", {
+        cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+      }),
+  ],
+  ["no code", () => new TypeError("fetch failed", { cause: new Error("bad port") })],
+  [
+    "timeout",
+    () => new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+  ],
+];
+
+test("a write that could not connect at all (refused, DNS, certificate): not sent, nothing changed", async (t) => {
+  stderrLines(t);
+  for (const code of NOT_SENT_CODES)
+    for (const [name, args] of WRITES) {
+      const { client, requests } = recordingClient(() => {
+        throw reset(code);
+      });
+      const out = await tools(client).call(name, args);
+      assert.equal(out.result.isError, true, `${name} ${code}`);
+      assert.match(
+        out.text,
+        new RegExp(
+          `^Error: The .* was not sent, so nothing changed: BookOrbit could not be reached \\(No response from BookOrbit for [A-Z]+ \\S+: fetch failed \\(${code}\\)\\)\\. Trying again is safe\\.`,
+        ),
+        `${name} ${code}`,
+      );
+      assert.doesNotMatch(
+        out.text,
+        /Could not confirm|may or may not/,
+        `${name} ${code}`,
+      );
+      assert.equal(requests.length, 1, `${name} is never retried`);
+    }
+  // Node 24's dual-stack connect: an AggregateError that carries the code itself.
+  const { client } = recordingClient(() => {
+    throw new TypeError("fetch failed", {
+      cause: Object.assign(new AggregateError([new Error("a"), new Error("b")]), {
+        code: "ECONNREFUSED",
+      }),
+    });
+  });
+  const out = await tools(client).call("set_rating", { bookIds: [1], rating: 4 });
+  assert.match(
+    out.text,
+    /was not sent, so nothing changed: BookOrbit could not be reached/,
+  );
+});
+
+test("a write that may have been written (reset, closed, timed out, unknown): never 'not sent'", async (t) => {
+  stderrLines(t);
+  for (const [label, failure] of UNCONFIRMED)
+    for (const [name, args] of WRITES) {
+      const { client } = recordingClient(() => {
+        throw failure();
+      });
+      const out = await tools(client).call(name, args);
+      assert.match(
+        out.text,
+        /Could not confirm .*; BookOrbit may or may not have applied it/,
+        `${name} ${label}`,
+      );
+      assert.doesNotMatch(out.text, /was not sent|nothing changed/, `${name} ${label}`);
+    }
+});
+
+test("a write to a closed port, with real fetch: not sent, nothing changed", async (t) => {
+  stderrLines(t);
+  const server = http.createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  const client = new BookOrbitClient({
+    baseUrl: `http://127.0.0.1:${port}`,
+    token: "synthetic-session",
+    retryDelayMs: 0,
+  });
+  const out = await tools(client).call("set_rating", { bookIds: [1], rating: 4 });
+  assert.match(
+    out.text,
+    /^Error: The rating change was not sent, so nothing changed: BookOrbit could not be reached \(No response from BookOrbit for POST \/books\/bulk-set-rating: fetch failed \(ECONNREFUSED\)\)\. Trying again is safe\./,
+  );
+  assert.match(out.text, /\nHint: Nothing accepted the connection/);
+});
+
 test("a network failure while authenticating before a write: not sent, nothing changed, the cause code", async (t) => {
   stderrLines(t);
   for (const [name, args] of WRITES) {

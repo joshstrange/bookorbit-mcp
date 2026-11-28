@@ -314,6 +314,54 @@ export class UpstreamNetworkError extends Error {
   }
 }
 
+/**
+ * OpenSSL's certificate verification codes, and Node's host name check. Each
+ * is raised during the TLS handshake, before undici writes the request.
+ */
+export const TLS_CERTIFICATE_CODES: ReadonlySet<string> = new Set([
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_DECRYPT_CERT_SIGNATURE",
+  "UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY",
+  "CERT_SIGNATURE_FAILURE",
+  "CERT_NOT_YET_VALID",
+  "CERT_HAS_EXPIRED",
+  "ERROR_IN_CERT_NOT_BEFORE_FIELD",
+  "ERROR_IN_CERT_NOT_AFTER_FIELD",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "CERT_CHAIN_TOO_LONG",
+  "CERT_REVOKED",
+  "INVALID_CA",
+  "PATH_LENGTH_EXCEEDED",
+  "INVALID_PURPOSE",
+  "CERT_UNTRUSTED",
+  "CERT_REJECTED",
+  "HOSTNAME_MISMATCH",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
+
+/**
+ * Cause codes that mean no byte of the request was written: nothing accepted
+ * the TCP connection (refused, or undici's connect timeout), the host name did
+ * not resolve, or the certificate was refused during the handshake. A reset,
+ * a closed socket, EPIPE, ETIMEDOUT, an unreachable host or the 30 s timeout
+ * can come after the request was written, so they never count.
+ */
+const NOT_CONNECTED_CODES: ReadonlySet<string> = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "UND_ERR_CONNECT_TIMEOUT",
+  ...TLS_CERTIFICATE_CODES,
+]);
+
+/** Whether a request that got no response certainly never left this client. */
+export function neverSent(error: UpstreamNetworkError): boolean {
+  return !error.timedOut && NOT_CONNECTED_CODES.has(error.detail);
+}
+
 /** The not-sent wording shared by every write: nothing changed, so it is safe to repeat. */
 export function notSentMessage(what: string, reason: string): string {
   return `${what[0].toUpperCase()}${what.slice(1)} was not sent, so nothing changed: ${reason}. Trying again is safe.`;
@@ -335,14 +383,10 @@ export class BookOrbitError extends Error {
 }
 
 /**
- * A write whose outcome is unknown: the request was sent, but the response was a
- * 5xx, a timeout or a lost connection. Writes are never retried automatically.
- */
-/**
  * A write that was never applied: BookOrbit refused it (401) and the
- * re-authentication failed, or a network failure came before it was sent
- * (signing in, or the tool's own lookup). Callers must not report an
- * uncertain outcome.
+ * re-authentication failed, a network failure came before it was sent
+ * (signing in, or the tool's own lookup), or its connection never opened
+ * (`neverSent`). Callers must not report an uncertain outcome.
  */
 export class WriteNotSentError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
@@ -369,6 +413,11 @@ function authFailureDetail(error: unknown): string {
     : (error as Error).message;
 }
 
+/**
+ * A write whose outcome is unknown: the request may have been sent, but the
+ * response was a 5xx, a timeout or a lost connection. Writes are never
+ * retried automatically.
+ */
 export class WriteNotConfirmedError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
@@ -882,6 +931,14 @@ export class BookOrbitClient {
       if (typeof error === "object" && error !== null && authFailures.has(error))
         throw new WriteNotSentError(
           `Book request was not submitted: authentication failed before BookOrbit accepted it (${authFailureDetail(error)}). Search again or retry when BookOrbit is reachable.`,
+          { cause: error },
+        );
+      if (error instanceof UpstreamNetworkError && neverSent(error))
+        throw new WriteNotSentError(
+          notSentMessage(
+            "the book request",
+            `BookOrbit could not be reached (${error.message})`,
+          ),
           { cause: error },
         );
       if (error instanceof BookOrbitError && error.status < 500) throw error;
@@ -1746,8 +1803,9 @@ export class BookOrbitClient {
 
   /**
    * Send one write. Authentication happens first, so a login failure is not
-   * mistaken for a sent write. A 4xx means BookOrbit refused the request; a 5xx,
-   * timeout or network failure leaves the outcome unknown. Never retried.
+   * mistaken for a sent write. A 4xx means BookOrbit refused the request, and a
+   * connection that never opened (`neverSent`) means it was not sent; a 5xx, a
+   * timeout or any other network failure leaves the outcome unknown. Never retried.
    */
   private async sendWrite(
     path: string,
@@ -1780,6 +1838,12 @@ export class BookOrbitClient {
       if (typeof error === "object" && error !== null && authFailures.has(error))
         throw new WriteNotSentError(
           `${what[0].toUpperCase()}${what.slice(1)} was not applied: authentication failed before BookOrbit accepted it (${authFailureDetail(error)}).`,
+          { cause: error },
+        );
+      // A 401 then a re-sign-in may come first, but BookOrbit refused that attempt.
+      if (error instanceof UpstreamNetworkError && neverSent(error))
+        throw new WriteNotSentError(
+          notSentMessage(what, `BookOrbit could not be reached (${error.message})`),
           { cause: error },
         );
       if (error instanceof BookOrbitError && error.status < 500) throw error;

@@ -134,7 +134,7 @@ Verified against BookOrbit v3.10.0 source: the [collection controller](https://g
 | `add_books_to_collection(collectionId, bookIds)`                         | `POST /api/v1/collections/{id}/books`   | 201    | not destructive, idempotent     |
 | `remove_books_from_collection(collectionId, bookIds)`                    | `DELETE /api/v1/collections/{id}/books` | 200    | destructive, idempotent         |
 
-All are `openWorldHint: false`, start their description with `WRITE:`, and are **never retried**. After a 5xx, a timeout or a lost connection the tool reports the outcome as unconfirmed, with the cause code (such as `ECONNRESET`), and names the read to check (`list_collections`, `get_collection` or `get_collection_books`). A network failure while signing in first says the write was not sent, so nothing changed.
+All are `openWorldHint: false`, start their description with `WRITE:`, and are **never retried**. After a 5xx, a timeout or a lost connection the tool reports the outcome as unconfirmed, with the cause code (such as `ECONNRESET`), and names the read to check (`list_collections`, `get_collection` or `get_collection_books`). A network failure while signing in first, or a connection that never opened (refused, a host name that did not resolve, a refused TLS certificate), says the write was not sent, so nothing changed.
 
 **Permissions.** None of these routes needs a BookOrbit permission or is demo-restricted. An API key must be a **write** key (a read key gets 403 `API_KEY_READ_ONLY`).
 

@@ -414,6 +414,29 @@ test("a reset on the submission is not confirmed, with the cause and where to ch
   assert.equal(calls.filter((call) => call.path === "/book-requests").length, 1);
 });
 
+test("a refused connection on the submission says the request was not sent", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  const { client, calls } = await setup(t, (path, init) => {
+    if (path === "/book-requests" && init.method === "POST")
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:1"), {
+          code: "ECONNREFUSED",
+        }),
+      });
+  });
+  const out = await client.callTool({
+    name: "request_book",
+    arguments: { providerKey: "openLibrary", providerId: "OL123W" },
+  });
+  const text = (out.content as Array<{ text: string }>)[0].text;
+  assert.match(
+    text,
+    /^Error: The book request was not sent, so nothing changed: BookOrbit could not be reached \(No response from BookOrbit for POST \/book-requests: fetch failed \(ECONNREFUSED\)\)\. Trying again is safe\./,
+  );
+  assert.doesNotMatch(text, /Could not confirm|list_my_book_requests/);
+  assert.equal(calls.filter((call) => call.path === "/book-requests").length, 1);
+});
+
 test("a 503 on the request write or availability check is never retried", async (t) => {
   const write = await setup(t, (path) =>
     path === "/book-requests" ? json({ message: "unavailable" }, 503) : undefined,

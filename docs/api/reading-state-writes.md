@@ -48,7 +48,7 @@ Books are processed in sequential batches of 50, each batch with `Promise.allSet
 - after 401, 403, 404, 429, `READING_DATE_*_IN_FUTURE` or `READING_DATES_STATUS_CONFLICT`: BookOrbit refused before writing, so no book should have changed;
 - after any other error, a 5xx, a timeout or a lost connection: some books may already have changed; check them with `get_book` or `get_reading_attempts` instead of retrying blindly. A lost connection names its cause code (such as `ECONNRESET`).
 
-A network failure while signing in, before the write is sent, says instead that it was not sent, so nothing changed (this applies to `set_rating` too).
+A network failure while signing in, before the write is sent, or a write whose connection never opened (refused, a host name that did not resolve, a refused TLS certificate), says instead that it was not sent, so nothing changed (this applies to `set_rating` too).
 
 Replaying the same body converges (a second `read` finds the read already completed), so the tool is annotated idempotent; a replay across midnight can still stamp a different implied "today". It is never retried automatically.
 
