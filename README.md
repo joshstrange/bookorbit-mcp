@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server for finding books, reading EPUB and PDF text, and inspecting your library and reading history in a self-hosted [BookOrbit](https://github.com/bookorbit/bookorbit) instance.
 
-MCP **v0.6.1** targets **BookOrbit v3.10.0**. It exposes **63 tools**: 53 read-only tools and 10 write tools, the beta `request_book` and the [writes](#writes) to your own reading state, collections and annotations ([read-only mode](#read-only-mode) registers none of them). Read-only describes the operation: `query_books`, `get_genre_books`, `get_library_facets` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent. Every write's description starts with `WRITE:`.
+MCP **v0.6.2** targets **BookOrbit v3.10.0**. It exposes **63 tools**: 53 read-only tools and 10 write tools, the beta `request_book` and the [writes](#writes) to your own reading state, collections and annotations ([read-only mode](#read-only-mode) registers none of them). Read-only describes the operation: `query_books`, `get_genre_books`, `get_library_facets` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent. Every write's description starts with `WRITE:`.
 
 ## How it works
 
