@@ -4,10 +4,18 @@ const NODE_TYPE_ELEMENT = 1;
 const NODE_TYPE_TEXT = 3;
 
 /** Tags whose text content should be dropped entirely. */
-const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "HEAD", "TITLE", "LINK", "META", "SVG"]);
+export const SKIP_TAGS = new Set([
+  "SCRIPT",
+  "STYLE",
+  "HEAD",
+  "TITLE",
+  "LINK",
+  "META",
+  "SVG",
+]);
 
 /** Block-level tags that force a paragraph break around their content. */
-const BLOCK_TAGS = new Set([
+export const BLOCK_TAGS = new Set([
   "P",
   "DIV",
   "SECTION",
