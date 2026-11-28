@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isHeaderSafe } from "./redact.js";
 
 const id = z.number().int().positive();
 const nullableString = z.string().nullable();
@@ -195,9 +196,17 @@ export const currentUserSchema = z
 export const appInfoSchema = z
   .object({ version: z.string(), features: z.array(z.string()).nullish() })
   .passthrough();
+/** A bearer token this client will send: visible ASCII only (see `isHeaderSafe`). */
+export const bearerTokenSchema = z
+  .string()
+  .min(1)
+  .refine(
+    isHeaderSafe,
+    "must be visible ASCII, with no line break, space or control character",
+  );
 export const nativeCredentialsSchema = z
   .object({
-    accessToken: z.string().min(1),
+    accessToken: bearerTokenSchema,
     refreshToken: z.string().min(1),
     accessTokenExpiresAt: z.string().datetime(),
     refreshTokenExpiresAt: z.string().datetime(),

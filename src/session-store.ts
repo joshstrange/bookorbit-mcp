@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
+import { bearerTokenSchema } from "./api-schemas.js";
 
 /**
  * A native BookOrbit session from `bookorbit-mcp login` (SSO), persisted so
@@ -24,7 +25,7 @@ export const storedSessionSchema = z.object({
   userId: z.number().int().positive(),
   username: z.string().nullable().optional(),
   sessionId: z.number().int().positive(),
-  accessToken: z.string().min(1),
+  accessToken: bearerTokenSchema,
   accessTokenExpiresAt: z.string().datetime(),
   refreshToken: z.string().min(1),
   refreshTokenExpiresAt: z.string().datetime(),

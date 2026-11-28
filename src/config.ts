@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { normalizeBaseUrl, type ClientConfig } from "./bookorbit-client.js";
 import { DEFAULT_PDF_EXTRACT_TIMEOUT_MS } from "./pdf-text.js";
+import { isHeaderSafe } from "./redact.js";
 import { readSessionFileSync, type StoredSession } from "./session-store.js";
 
 export type AuthMode = "api_key" | "token" | "sso" | "password";
@@ -157,6 +158,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const password = env.BOOKORBIT_PASSWORD || undefined;
   const token = env.BOOKORBIT_TOKEN?.trim() || undefined;
 
+  // Sent as `Authorization: Bearer`: a line break or other control character
+  // would make Node's Headers fail with an error that quotes the value.
+  for (const [name, value] of [
+    ["BOOKORBIT_API_KEY", apiKey],
+    ["BOOKORBIT_TOKEN", token],
+  ] as const)
+    if (value && !isHeaderSafe(value))
+      throw new Error(
+        `${name} contains a character that cannot be sent in an HTTP header (a line break, ` +
+          "tab, space, control character or non-ASCII character); copy the value again " +
+          "without it. The value is not shown.",
+      );
   if (apiKey && !API_KEY_PATTERN.test(apiKey)) {
     throw new Error(
       "BOOKORBIT_API_KEY is not a valid BookOrbit API key: expected bok_ followed by " +

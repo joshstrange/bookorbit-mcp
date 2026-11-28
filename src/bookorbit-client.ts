@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { SessionStore, type StoredSession } from "./session-store.js";
+import { isHeaderSafe, redactNetworkMessage } from "./redact.js";
 import { readMetadataStream } from "./metadata-stream.js";
 import {
   searchRequestInputSchema,
@@ -278,7 +279,7 @@ export function networkCause(error: unknown): string {
       : undefined;
     if (typeof nested === "string") return nested;
     if (!c.cause && typeof c.message === "string" && c.message)
-      return c.message.slice(0, 200);
+      return redactNetworkMessage(c.message).slice(0, 200);
     cause = c.cause;
   }
   return "";
@@ -304,7 +305,7 @@ export class UpstreamNetworkError extends Error {
     super(
       timedOut
         ? `No response from BookOrbit for ${method} ${path} within ${REQUEST_TIMEOUT_MS / 1000} s (timed out)`
-        : `No response from BookOrbit for ${method} ${path}: ${(error as Error).message}${detail ? ` (${detail})` : ""}`,
+        : `No response from BookOrbit for ${method} ${path}: ${redactNetworkMessage((error as Error).message)}${detail ? ` (${detail})` : ""}`,
       { cause: error },
     );
     this.name = "UpstreamNetworkError";
@@ -1815,7 +1816,18 @@ export class BookOrbitClient {
 
   private rawFetch(path: string, init: RequestInit, maxBytes: number): Promise<Response> {
     const headers = new Headers(init.headers);
-    if (this.accessToken) headers.set("Authorization", `Bearer ${this.accessToken}`);
+    if (this.accessToken) {
+      // Headers.set would throw an error that quotes the whole value, token included.
+      if (!isHeaderSafe(this.accessToken))
+        return Promise.reject(
+          new Error(
+            "The BookOrbit credential cannot be sent in an HTTP header (it holds a line break, " +
+              "space, control character or non-ASCII character), so nothing was sent; " +
+              "check BOOKORBIT_TOKEN or BOOKORBIT_API_KEY.",
+          ),
+        );
+      headers.set("Authorization", `Bearer ${this.accessToken}`);
+    }
     return this.upstreamFetch(
       path,
       { ...init, headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
@@ -1853,7 +1865,7 @@ export class BookOrbitClient {
         );
         // One line per failed attempt; never headers, bodies or the query.
         console.error(
-          `bookorbit-mcp: ${failure.method} ${route} got no response from BookOrbit (${failure.detail || (error as Error).message}).`,
+          `bookorbit-mcp: ${failure.method} ${route} got no response from BookOrbit (${failure.detail || redactNetworkMessage((error as Error).message)}).`,
         );
         throw failure;
       }

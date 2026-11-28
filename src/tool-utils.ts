@@ -6,6 +6,7 @@ import {
   notSentMessage,
 } from "./bookorbit-client.js";
 import { networkHint, remediationHint } from "./error-hints.js";
+import { redactCredentials } from "./redact.js";
 import type {
   Annotation,
   BookListItem,
@@ -163,10 +164,11 @@ export function errorText(err: unknown): string {
       (hint ? `\nHint: ${hint}` : "")
     );
   }
+  // Messages built here can quote a fetch error; never let one carry a credential.
+  const message = redactCredentials((err as Error).message);
   const network = findNetworkError(err);
-  if (network) return `Error: ${(err as Error).message}\nHint: ${networkHint(network)}`;
+  if (network) return `Error: ${message}\nHint: ${networkHint(network)}`;
   // e.g. a body cut off mid-read ("terminated"): still name the socket error.
-  const message = (err as Error).message;
   const cause = err instanceof TypeError ? networkCause(err) : "";
   return `Error: ${message}${cause && !message.includes(cause) ? ` (${cause})` : ""}`;
 }

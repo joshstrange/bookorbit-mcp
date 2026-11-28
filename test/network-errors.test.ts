@@ -202,3 +202,104 @@ test("a body cut off mid-read still names its socket error", () => {
   const cut = new TypeError("terminated", { cause: { code: "UND_ERR_SOCKET" } });
   assert.equal(errorText(cut), "Error: terminated (UND_ERR_SOCKET)");
 });
+
+test("an invalid-header error from fetch never carries the token into tool text or stderr", async (t) => {
+  const lines = stderrLines(t);
+  const { client } = recordingClient(() => {
+    // undici's wording when a header value holds a CR, LF or NUL.
+    throw new TypeError(
+      'Headers.append: "Bearer synthetic-SECRET-token\nSECRET-tail" is an invalid header value.',
+    );
+  });
+  const out = await tools(client).call("get_book", { bookId: 1 });
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /invalid header value/);
+  assert.doesNotMatch(out.text, /SECRET/);
+  assert.ok(lines().length > 0);
+  assert.doesNotMatch(lines().join("\n"), /SECRET/);
+});
+
+test("a raw fetch message is logged and shown without its query string or a token-like value", async (t) => {
+  const lines = stderrLines(t);
+  const messages = [
+    "Failed to parse URL from https://bookorbit.invalid/api/v1/books/search?q=SECRETQUERY",
+    "fetch failed with Bearer synthetic-SECRET-token",
+    "fetch failed: eyJhbGciOiJIUzI1NiJ9.eyJTECRETsub.SECRETsig",
+    `fetch failed: bok_${"SECRET".padEnd(49, "0")}`,
+    "fetch failed: 0a1b2c3d4e5f6a7b8c9d0e1f2a3bSECRET4c5d6e7f",
+  ];
+  for (const message of messages) {
+    const { client } = recordingClient(() => {
+      throw new TypeError(message);
+    });
+    const out = await tools(client).call("get_book", { bookId: 1 });
+    assert.doesNotMatch(out.text, /SECRET/, message);
+    // The same text inside a cause with no code, as networkCause reports it.
+    const nested = new UpstreamNetworkError(
+      "GET",
+      "/books/1",
+      new TypeError("fetch failed", { cause: new Error(message) }),
+    );
+    assert.doesNotMatch(nested.detail, /SECRET/, message);
+    assert.doesNotMatch(errorText(nested), /SECRET/, message);
+  }
+  assert.doesNotMatch(lines().join("\n"), /SECRET/);
+});
+
+test("a client token with a line break is never sent, and the refusal does not repeat it", async (t) => {
+  const lines = stderrLines(t);
+  let fetched = 0;
+  const client = new BookOrbitClient({
+    baseUrl: "https://bookorbit.invalid",
+    token: "synthetic.jwt\nSECRETPART",
+    retryDelayMs: 0,
+    fetchImpl: (async () => {
+      fetched++;
+      return json({});
+    }) as typeof fetch,
+  });
+  const out = await tools(client).call("get_book", { bookId: 1 });
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /cannot be sent in an HTTP header/);
+  assert.doesNotMatch(out.text, /SECRETPART|synthetic\.jwt/);
+  assert.doesNotMatch(lines().join("\n"), /SECRETPART/);
+  assert.equal(fetched, 0);
+});
+
+test("errorText removes a quoted header value and a bearer credential from any error", () => {
+  const leaked = new TypeError(
+    'Headers.set: "Bearer synthetic.jwt\nSECRETPART" is an invalid header value.',
+  );
+  assert.equal(
+    errorText(leaked),
+    'Error: Headers.set: "[redacted]" is an invalid header value.',
+  );
+});
+
+test("an access token from BookOrbit that no header allows is refused, never sent or shown", async (t) => {
+  stderrLines(t);
+  const requests: string[] = [];
+  const client = new BookOrbitClient({
+    baseUrl: "https://bookorbit.invalid",
+    username: "synthetic-user",
+    password: "synthetic-password",
+    retryDelayMs: 0,
+    fetchImpl: (async (input: string | URL | Request) => {
+      const path = new URL(String(input)).pathname;
+      requests.push(path);
+      return json({
+        accessToken: "synthetic-access\r\nSECRETPART",
+        refreshToken: "synthetic-refresh",
+        accessTokenExpiresAt: "2099-01-01T00:00:00.000Z",
+        refreshTokenExpiresAt: "2099-02-01T00:00:00.000Z",
+        sessionId: 7,
+        user: { id: 12, username: "synthetic-user" },
+      });
+    }) as typeof fetch,
+  });
+  const out = await tools(client).call("get_book", { bookId: 1 });
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /Invalid BookOrbit response from \/auth\/login: accessToken/);
+  assert.doesNotMatch(out.text, /SECRETPART|synthetic-access/);
+  assert.deepEqual(requests, ["/api/v1/auth/login"]);
+});

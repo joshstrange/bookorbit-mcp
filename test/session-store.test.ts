@@ -58,6 +58,10 @@ test("corrupt, malformed or shared session files are invalid, with a reason and 
     ["{", /not valid JSON/],
     [JSON.stringify({ ...syntheticSession(), refreshToken: "" }), /refreshToken/],
     [JSON.stringify({ ...syntheticSession(), version: 2 }), /version/],
+    [
+      JSON.stringify({ ...syntheticSession(), accessToken: "synthetic-access\nSECRET" }),
+      /accessToken/,
+    ],
   ] as const) {
     await writeFile(path, content, { mode: 0o600 });
     const state = readSessionFileSync(path);

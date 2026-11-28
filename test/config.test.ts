@@ -86,6 +86,38 @@ test("a malformed API key is rejected without echoing it", () => {
   }
 });
 
+test("a credential with a character no HTTP header allows is refused at startup, naming the variable but never the value", () => {
+  const cases: Array<[string, string]> = [
+    ["BOOKORBIT_TOKEN", "synthetic.jwt\nSECRETPART"],
+    ["BOOKORBIT_TOKEN", "synthetic.jwt\r\nSECRETPART"],
+    ["BOOKORBIT_TOKEN", "synthetic.jwt\u0000SECRETPART"],
+    ["BOOKORBIT_TOKEN", "synthetic.jwt\tSECRETPART"],
+    ["BOOKORBIT_TOKEN", "synthetic.jwt SECRETPART"],
+    ["BOOKORBIT_TOKEN", "synthetic.jwt\u00e9SECRETPART"],
+    ["BOOKORBIT_TOKEN", "synthetic.jwt\u007fSECRETPART"],
+    ["BOOKORBIT_API_KEY", `${FAKE_KEY.slice(0, 20)}\n${FAKE_KEY.slice(20)}`],
+  ];
+  for (const [name, value] of cases) {
+    // Even a token that would lose to an API key is checked.
+    for (const env of [
+      { ...URL_ONLY, [name]: value },
+      { ...URL_ONLY, BOOKORBIT_API_KEY: FAKE_KEY, [name]: value },
+    ])
+      assert.throws(
+        () => loadConfig(env),
+        (error: Error) =>
+          error.message.startsWith(`${name} contains a character`) &&
+          !/SECRETPART|synthetic\.jwt|SyntheticFake/.test(error.message),
+        JSON.stringify(value),
+      );
+  }
+  // Surrounding whitespace is still trimmed, as before.
+  assert.equal(
+    loadConfig({ ...URL_ONLY, BOOKORBIT_TOKEN: " synthetic.jwt.value\n" }).client.token,
+    "synthetic.jwt.value",
+  );
+});
+
 test("an API key in BOOKORBIT_TOKEN is rejected with a hint to use BOOKORBIT_API_KEY", () => {
   assert.throws(
     () => loadConfig({ ...URL_ONLY, BOOKORBIT_TOKEN: FAKE_KEY }),
