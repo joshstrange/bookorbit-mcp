@@ -187,6 +187,7 @@ test("a throw while building the per-request server is a 500, and the process ke
       throw new Error("synthetic build failure");
     }),
   );
+  const errors = t.mock.method(console, "error", () => undefined);
   const unhandled: unknown[] = [];
   const onUnhandled = (reason: unknown) => unhandled.push(reason);
   process.on("unhandledRejection", onUnhandled);
@@ -209,6 +210,10 @@ test("a throw while building the per-request server is a 500, and the process ke
   assert.equal(res.status, 500);
   assert.equal((await res.json()).error.code, -32603);
   assert.equal(builds, 1);
+  assert.deepEqual(
+    errors.mock.calls.map((call) => call.arguments),
+    [["MCP HTTP request failed: synthetic build failure"]],
+  );
   const health = await fetch(`http://127.0.0.1:${port}/health`);
   assert.equal(health.status, 200);
   await new Promise((resolve) => setImmediate(resolve));
