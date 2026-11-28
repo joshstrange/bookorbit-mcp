@@ -410,3 +410,64 @@ test("an access token from BookOrbit that no header allows is refused, never sen
   assert.doesNotMatch(out.text, /SECRETPART|synthetic-access/);
   assert.deepEqual(requests, ["/api/v1/auth/login"]);
 });
+
+test("real sockets: a write BookOrbit fully received before the connection dropped is not confirmed, never 'not sent'", async (t) => {
+  const lines = stderrLines(t);
+  const received: string[] = [];
+  // Reads the whole request (as if it applied it), then drops the connection unanswered.
+  const server = http.createServer((req) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      received.push(`${req.method} ${req.url} ${Buffer.concat(chunks).toString()}`);
+      req.socket.destroy();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const { port } = server.address() as AddressInfo;
+  const client = new BookOrbitClient({
+    baseUrl: `http://127.0.0.1:${port}`,
+    token: "synthetic-session",
+    retryDelayMs: 0,
+  });
+  const writes: Array<[string, Record<string, unknown>, string, RegExp]> = [
+    [
+      "set_rating",
+      { bookIds: [1], rating: 4 },
+      'POST /api/v1/books/bulk-set-rating {"bookIds":[1],"rating":4}',
+      /get_book/,
+    ],
+    [
+      "update_collection",
+      { collectionId: 3, name: "Renamed" },
+      'PATCH /api/v1/collections/3 {"name":"Renamed"}',
+      /get_collection/,
+    ],
+    [
+      "delete_collection",
+      { collectionId: 3 },
+      "DELETE /api/v1/collections/3 ",
+      /list_collections/,
+    ],
+  ];
+  for (const [name, args, request, check] of writes) {
+    received.length = 0;
+    const out = await tools(client).call(name, args);
+    assert.deepEqual(received, [request], `${name} reached the server once, in full`);
+    assert.equal(out.result.isError, true, name);
+    assert.match(
+      out.text,
+      /^Error: Could not confirm .*; BookOrbit may or may not have applied it \(No response from BookOrbit for [A-Z]+ \S+: fetch failed \((UND_ERR_SOCKET|ECONNRESET)\)\)/,
+      name,
+    );
+    assert.match(out.text, /\nHint: The connection to BookOrbit was closed/, name);
+    assert.match(out.text, check, name);
+    assert.doesNotMatch(
+      out.text,
+      /was not sent|nothing changed|Trying again is safe/,
+      name,
+    );
+  }
+  assert.equal(lines().length, writes.length, "one stderr line each, never retried");
+});
