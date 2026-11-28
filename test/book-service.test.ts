@@ -765,6 +765,29 @@ test("a PDF extraction that runs out of worker heap is a clear tool error and ca
   assert.ok(!(await diskFiles(dir)).some((path) => path.endsWith("book.json")));
 });
 
+test("a PDF build keeps its slot until the worker thread has exited, so extractions never overlap", async (t) => {
+  let releaseThread!: () => void;
+  const threadExited = new Promise<void>((resolve) => (releaseThread = resolve));
+  const started: number[] = [];
+  const { service, state } = await freshService(t, undefined, undefined, undefined, {
+    extractPdf: async (data, limits, holdSlot) => {
+      started.push(started.length);
+      // The first worker's thread outlives its extraction, as when terminate() hangs.
+      if (started.length === 1) holdSlot(threadExited);
+      return extractPdfTextInWorker(data, limits, { timeoutMs: limits.extractTimeoutMs });
+    },
+  });
+  state.files = [pdfFile(950), pdfFile(951, "ALTERNATIVE")];
+  const first = service.getParsedBook(327, 950);
+  const second = service.getParsedBook(327, 951);
+  assert.equal((await first).fileId, 950, "the first caller is not held up");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(started, [0], "the second extraction waits for the first thread");
+  releaseThread();
+  assert.equal((await second).fileId, 951);
+  assert.deepEqual(started, [0, 1]);
+});
+
 test("a PDF whose recorded size is over the download limit is refused before downloading", async (t) => {
   const { service, state, pdfFetches } = await freshService(t, undefined, undefined, {
     maxPdfBytes: 1000,

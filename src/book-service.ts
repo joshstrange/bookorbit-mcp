@@ -135,16 +135,27 @@ export const PDF_BUILD_LIMITS: Readonly<PdfBuildLimits> = Object.freeze({
   extractTimeoutMs: DEFAULT_PDF_EXTRACT_TIMEOUT_MS,
 });
 
-/** Extracts one downloaded PDF's text; it takes ownership of `data`. */
-export type PdfExtractor = (data: Uint8Array, limits: PdfBuildLimits) => Promise<PdfText>;
+/**
+ * Extracts one downloaded PDF's text; it takes ownership of `data`. Work that
+ * may outlive the returned promise (a worker thread that has not exited yet)
+ * is passed to `holdSlot`, so the next PDF build waits for it too.
+ */
+export type PdfExtractor = (
+  data: Uint8Array,
+  limits: PdfBuildLimits,
+  holdSlot: (until: Promise<unknown>) => void,
+) => Promise<PdfText>;
 
 export interface BookServiceOptions {
   /** Test hook; production extracts in a worker thread with `limits.extractTimeoutMs`. */
   extractPdf?: PdfExtractor;
 }
 
-const extractInWorker: PdfExtractor = (data, limits) =>
-  extractPdfTextInWorker(data, limits, { timeoutMs: limits.extractTimeoutMs });
+const extractInWorker: PdfExtractor = (data, limits, holdSlot) =>
+  extractPdfTextInWorker(data, limits, {
+    timeoutMs: limits.extractTimeoutMs,
+    trackExit: holdSlot,
+  });
 
 /** Orchestrates the client, EPUB structure resolution, extraction, and cache. */
 export class BookService {
@@ -192,7 +203,9 @@ export class BookService {
       if (cached) return cached;
       const built =
         format === "pdf"
-          ? await this.serializePdf(() => this.buildPdf(identity, book, file))
+          ? await this.serializePdf((holdSlot) =>
+              this.buildPdf(identity, book, file, holdSlot),
+            )
           : await this.buildEpub(identity);
       return this.publish(identity, built);
     })().finally(() => this.inflight.delete(key));
@@ -367,12 +380,22 @@ export class BookService {
   }
 
   /**
-   * Run one PDF build after any earlier one finishes, failed or not. A build
-   * past its extraction deadline rejects, which releases the slot.
+   * Run one PDF build after any earlier one finishes, failed or not, and
+   * after anything it passed to `holdSlot` (its worker thread's exit, which
+   * can come after the build has settled when terminate() hangs). A build
+   * past its extraction deadline rejects, which releases the slot once its
+   * thread is gone.
    */
-  private serializePdf<T>(build: () => Promise<T>): Promise<T> {
-    const run = this.pdfQueue.then(build, build);
-    this.pdfQueue = run.catch(() => undefined);
+  private serializePdf<T>(
+    build: (holdSlot: (until: Promise<unknown>) => void) => Promise<T>,
+  ): Promise<T> {
+    const held: Promise<unknown>[] = [];
+    const holdSlot = (until: Promise<unknown>) => {
+      held.push(until.catch(() => undefined));
+    };
+    const start = () => build(holdSlot);
+    const run = this.pdfQueue.then(start, start);
+    this.pdfQueue = run.catch(() => undefined).then(() => Promise.all(held));
     return run;
   }
 
@@ -381,6 +404,7 @@ export class BookService {
     identity: CacheIdentity,
     book: BookDetail,
     file: BookFile,
+    holdSlot: (until: Promise<unknown>) => void,
   ): Promise<CachedBook> {
     const { bookId, fileId } = identity;
     const limits = this.pdfLimits;
@@ -401,7 +425,7 @@ export class BookService {
     }
     let extracted;
     try {
-      extracted = await this.extractPdf(data, limits);
+      extracted = await this.extractPdf(data, limits, holdSlot);
     } catch (error) {
       if (error instanceof PdfLimitError) throw tooLarge(bookId, error.detail, "PDF");
       if (error instanceof PdfTimeoutError)

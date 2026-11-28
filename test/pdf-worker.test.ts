@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import {
   DEFAULT_PDF_EXTRACT_TIMEOUT_MS,
   extractPdfTextInWorker,
@@ -223,4 +224,73 @@ test("a worker that runs out of heap is a clear memory error, and the process ca
     TIMEOUT,
   );
   assert.match(result.texts[0], /Still alive\./);
+});
+
+/** A stand-in Worker whose terminate() never finishes, like a thread stuck in native code. */
+class StuckWorker extends EventEmitter {
+  terminations = 0;
+  constructor(reply: unknown) {
+    super();
+    setImmediate(() => this.emit("message", reply));
+  }
+  terminate(): Promise<number> {
+    this.terminations++;
+    return new Promise(() => undefined);
+  }
+}
+const goodReply = {
+  ok: true,
+  result: { pageCount: 1, emptyPages: [], sections: [], texts: [], totalChars: 0 },
+};
+const pending = Symbol("pending");
+const stateOf = (promise: Promise<unknown>) =>
+  Promise.race([
+    promise.then(() => "settled"),
+    new Promise((r) => setTimeout(r, 30, pending)),
+  ]);
+
+test("a worker whose terminate() hangs releases the caller after the grace, but its exit is still awaited", async () => {
+  let fake: StuckWorker | undefined;
+  let exited: Promise<void> | undefined;
+  const result = await extractPdfTextInWorker(new Uint8Array(8), LIMITS, {
+    timeoutMs: 5_000,
+    createWorker: () => (fake = new StuckWorker(goodReply)),
+    terminateGraceMs: 20,
+    exitFallbackMs: 60_000,
+    trackExit: (promise) => (exited = promise),
+  });
+  assert.deepEqual(result, goodReply.result);
+  assert.equal(fake!.terminations, 1);
+  assert.ok(exited, "the caller is told when the thread is gone");
+  assert.equal(await stateOf(exited), pending, "the thread has not exited yet");
+  fake!.emit("exit", 1);
+  assert.equal(await stateOf(exited), "settled");
+});
+
+test("a worker that never exits is given up on after the bounded fallback, with one stderr line", async (t) => {
+  const errors = t.mock.method(console, "error", () => undefined);
+  let exited: Promise<void> | undefined;
+  await extractPdfTextInWorker(new Uint8Array(8), LIMITS, {
+    timeoutMs: 5_000,
+    createWorker: () => new StuckWorker(goodReply),
+    terminateGraceMs: 10,
+    exitFallbackMs: 50,
+    trackExit: (promise) => (exited = promise),
+  });
+  assert.equal(await stateOf(exited!), pending);
+  await exited;
+  assert.equal(errors.mock.callCount(), 1);
+  assert.match(
+    String(errors.mock.calls[0].arguments[0]),
+    /^bookorbit-mcp: a stopped PDF worker had not exited \d+ ms after it was terminated; the next PDF build starts anyway\.$/,
+  );
+});
+
+test("a real worker's exit is reported once it has stopped", async () => {
+  let exited: Promise<void> | undefined;
+  await extractPdfTextInWorker(makePdf({ pages: [["Exit."]] }), LIMITS, {
+    ...TIMEOUT,
+    trackExit: (promise) => (exited = promise),
+  });
+  assert.equal(await stateOf(exited!), "settled");
 });

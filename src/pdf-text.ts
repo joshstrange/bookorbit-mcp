@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { Worker } from "node:worker_threads";
+import { Worker, type WorkerOptions } from "node:worker_threads";
 import type { SectionWithSize } from "./types.js";
 
 type PdfJs = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -272,6 +272,20 @@ export const PDF_WORKER_MAX_OLD_GENERATION_MB = 512;
 
 /** How long to wait for a stopped worker to exit before releasing the caller anyway. */
 const TERMINATE_GRACE_MS = 2_000;
+/**
+ * How long after termination `trackExit` waits for the thread's `exit` event
+ * before giving up on it. A thread stuck in native code may never exit; the
+ * next PDF build must not wait forever.
+ */
+const EXIT_FALLBACK_MS = 30_000;
+
+/** The parts of a `Worker` the extraction uses; a test can supply a fake. */
+export interface PdfWorkerHandle {
+  on(event: "message", listener: (message: unknown) => void): unknown;
+  on(event: "error", listener: (error: Error) => void): unknown;
+  on(event: "exit", listener: (code: number) => void): unknown;
+  terminate(): Promise<number>;
+}
 
 export interface PdfWorkerOptions {
   /** Wall-clock deadline for the whole extraction, worker start-up included. */
@@ -280,6 +294,20 @@ export interface PdfWorkerOptions {
   workerUrl?: URL;
   /** Heap limit in MiB; defaults to `PDF_WORKER_MAX_OLD_GENERATION_MB`. */
   maxOldGenerationSizeMb?: number;
+  /**
+   * Called at once with a promise that resolves when the worker thread has
+   * exited, or `EXIT_FALLBACK_MS` after it was terminated if it never does.
+   * The returned promise can settle earlier (a terminate() that hangs is
+   * given a short grace), so a caller that must not overlap extractions
+   * waits for this one too.
+   */
+  trackExit?: (exited: Promise<void>) => void;
+  /** Test hook: build the worker (a fake one) instead of `new Worker`. */
+  createWorker?: (url: URL, options: WorkerOptions) => PdfWorkerHandle;
+  /** Test hook: overrides `TERMINATE_GRACE_MS`. */
+  terminateGraceMs?: number;
+  /** Test hook: overrides `EXIT_FALLBACK_MS`. */
+  exitFallbackMs?: number;
 }
 
 /** What the worker module posts back: the text, or an error rebuilt on this side. */
@@ -347,26 +375,55 @@ export function extractPdfTextInWorker(
 ): Promise<PdfText> {
   const bytes = ownBytes(data);
   const heapLimitMb = options.maxOldGenerationSizeMb ?? PDF_WORKER_MAX_OLD_GENERATION_MB;
+  const graceMs = options.terminateGraceMs ?? TERMINATE_GRACE_MS;
+  const fallbackMs = options.exitFallbackMs ?? EXIT_FALLBACK_MS;
   return new Promise<PdfText>((resolve, reject) => {
-    const worker = new Worker(options.workerUrl ?? PDF_WORKER_URL, {
+    const workerOptions: WorkerOptions = {
       workerData: {
         data: bytes,
         limits: { maxPages: limits.maxPages, maxTextChars: limits.maxTextChars },
       },
       transferList: [bytes.buffer],
       resourceLimits: { maxOldGenerationSizeMb: heapLimitMb },
-    });
+    };
+    const url = options.workerUrl ?? PDF_WORKER_URL;
+    const worker = options.createWorker
+      ? options.createWorker(url, workerOptions)
+      : new Worker(url, workerOptions);
+    let threadExited!: () => void;
+    const exitEvent = new Promise<void>((done) => (threadExited = done));
+    worker.on("exit", () => threadExited());
+    let terminated!: () => void;
+    const terminating = new Promise<void>((done) => (terminated = done));
+    options.trackExit?.(
+      terminating.then(() => {
+        let fallback: NodeJS.Timeout | undefined;
+        const gaveUp = new Promise<void>(
+          (done) =>
+            (fallback = setTimeout(() => {
+              console.error(
+                `bookorbit-mcp: a stopped PDF worker had not exited ${fallbackMs} ms after ` +
+                  "it was terminated; the next PDF build starts anyway.",
+              );
+              done();
+            }, fallbackMs)),
+        );
+        return Promise.race([exitEvent, gaveUp]).finally(() => clearTimeout(fallback));
+      }),
+    );
     let settled = false;
     // Stop the thread before settling, so at most one extraction runs at a
-    // time; a thread stuck in native code gets a short grace, then is left.
+    // time; a thread stuck in native code gets a short grace, then the
+    // caller is released, and `trackExit` reports when the thread is gone.
     const settle = (outcome: () => void) => {
       if (settled) return;
       settled = true;
       clearTimeout(deadline);
       let grace: NodeJS.Timeout | undefined;
+      terminated();
       void Promise.race([
         worker.terminate(),
-        new Promise((done) => (grace = setTimeout(done, TERMINATE_GRACE_MS))),
+        new Promise((done) => (grace = setTimeout(done, graceMs))),
       ])
         .catch(() => undefined)
         .finally(() => {
