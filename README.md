@@ -266,7 +266,13 @@ Request bodies over 4 MiB get `413`. One BookOrbit client, login, and text cache
 
 ### Container image
 
-The `Dockerfile` builds `docker.io/joshstrange/bookorbit-mcp` (`node:24-slim`, `CMD ["node", "dist/http.js"]`, port 8000, `CACHE_DIR=/cache`). It runs as the `node` user by default and works under any non-root uid, such as `user: "99:100"`; mount a writable volume at `/cache` to keep the text cache. `.github/workflows/container-image.yml` pushes `latest` (default branch), `sha-<7>` and, for a `v*` git tag, an image tag with the same name, `v` included (git tag `v0.6.0` publishes `joshstrange/bookorbit-mcp:v0.6.0`; there is no `0.6.0` image tag) for linux/amd64 on pushes to `main`, `v*` tags, or manual dispatch.
+The `Dockerfile` builds `docker.io/joshstrange/bookorbit-mcp` (`node:24-slim`, `CMD ["node", "dist/http.js"]`, port 8000, `CACHE_DIR=/cache`). It runs as the `node` user by default and works under any non-root uid, such as `user: "99:100"`; mount a writable volume at `/cache` to keep the text cache. `.github/workflows/container-image.yml` pushes `latest` (default branch), `sha-<7>` and, for a `v*` git tag, an image tag with the same name, `v` included (git tag `v0.6.0` publishes `joshstrange/bookorbit-mcp:v0.6.0`; there is no `0.6.0` image tag) on pushes to `main`, `v*` tags, or manual dispatch. Each tag covers linux/amd64 and linux/arm64; tags up to `v0.6.2` are amd64 only. Both platforms are built natively and must pass `scripts/image-check.sh` before any tag moves.
+
+```bash
+docker pull joshstrange/bookorbit-mcp:latest
+```
+
+Or build it yourself:
 
 ```bash
 docker build -t bookorbit-mcp .

@@ -24,3 +24,15 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run test:built
+
+  # Build and check the container image on each platform it is published for.
+  # Nothing is pushed and no secret is used.
+  image:
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag bookorbit-mcp:check .
+      - run: scripts/image-check.sh bookorbit-mcp:check
