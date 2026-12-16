@@ -1,7 +1,8 @@
-/** Read-only v3.12.0 API compatibility smoke. Logs statuses, never library data/text. */
+/** Read-only v3.13.0 API compatibility smoke. Logs statuses, never library data/text. */
 import { existsSync } from "node:fs";
 import { BookOrbitClient } from "../src/bookorbit-client.js";
 import { loadConfig } from "../src/config.js";
+import { LIBRARY_STAT_KINDS, USER_STAT_KINDS } from "../src/types.js";
 
 if (existsSync(".env")) process.loadEnvFile?.(".env");
 const api = new BookOrbitClient(loadConfig().client);
@@ -17,6 +18,17 @@ await check("shelf", () => api.getBookShelf("recently-added", { limit: 1 }));
 await check("annotations", () => api.listAnnotations({ pageSize: 1 }));
 await check("custom-fields", () => api.listCustomMetadataFields());
 await check("currently-reading", () => api.listCurrentlyReading());
+await check("library-overview", () => api.getLibraryOverview());
+for (const kind of LIBRARY_STAT_KINDS)
+  await check(kind, () => api.getLibraryStatistic(kind));
+const statInputs = {
+  "reading-day": { day: new Date().toISOString().slice(0, 10) },
+  "stopped-books": { stage: "before-25" },
+} as const;
+for (const kind of USER_STAT_KINDS)
+  await check(kind, () =>
+    api.getUserStatistic(kind, statInputs[kind as keyof typeof statInputs]),
+  );
 const books = await check("epub-query", () =>
   api.queryBooks({
     filter: {

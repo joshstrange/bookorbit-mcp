@@ -389,18 +389,20 @@ export interface ReadingSessionsPage {
   };
 }
 
-/** GET /statistics/summary — library-wide totals. */
-export interface StatisticsSummary {
-  totalBooks: number;
-  totalAuthors: number;
-  totalSeries: number;
-  totalPublishers: number;
-  totalStorageBytes: number;
-  totalGenres: number;
-  totalLanguages: number;
-  publicationYearMin: number | null;
-  publicationYearMax: number | null;
-  booksAddedThisYear: number;
+/** GET /statistics/library-overview — library-wide totals. */
+export interface LibraryOverview {
+  /** The libraries counted. */
+  libraryIds: number[];
+  books: number;
+  addedThisYear: number;
+  storageBytes: number;
+  authors: number;
+  series: number;
+  publishers: number;
+  /** Median metadata score, 0-100; null when no book has one. */
+  medianScore: number | null;
+  /** Books with a metadata score under 50. */
+  lowScoreCount: number;
 }
 
 /** GET /user-statistics/summary — the user's personal reading totals. */
@@ -431,59 +433,51 @@ export const METADATA_FACET_KINDS = [
 export type MetadataFacetKind = (typeof METADATA_FACET_KINDS)[number];
 
 /**
- * Library-wide statistics charts (GET /statistics/{kind}). The value doubles as
- * the URL path segment. `summary` is excluded — it has its own `get_library_stats`
- * tool. Only `books-added-over-time` honors `granularity`/`range`.
+ * Library-wide statistics (GET /statistics/{kind}). The value doubles as the URL
+ * path segment. `library-overview` is excluded — it has its own `get_library_stats`
+ * tool. `genre-distribution` and `metadata-score-distribution` predate the v3.13 cards.
  */
 export const LIBRARY_STAT_KINDS = [
-  "books-added-over-time",
-  "format-distribution",
-  "format-share-over-time",
+  "library-health",
+  "library-formats",
+  "library-storage",
+  "library-genres",
+  "library-series",
+  "library-published",
+  "library-length",
+  "library-languages",
+  "library-narrators",
+  "library-read",
+  "library-authors",
+  "library-publishers",
+  "library-growth",
   "genre-distribution",
-  "genre-cooccurrence",
-  "language-distribution",
-  "largest-books",
-  "page-count-distribution",
-  "publication-decade",
-  "publication-year-timeline",
-  "storage-by-format",
-  "top-authors",
-  "top-series",
-  "acquisition-lag-scatter",
-  "library-integrity-gauge",
-  "library-metadata-completeness",
-  "metadata-completeness",
-  "metadata-freshness-gauge",
   "metadata-score-distribution",
 ] as const;
 export type LibraryStatKind = (typeof LIBRARY_STAT_KINDS)[number];
 
 /**
- * Personal reading-statistics charts (GET /user-statistics/{kind}). The value
- * doubles as the URL path segment. `summary` is excluded — it has its own
- * `get_reading_stats` tool. `session-timeline` ignores `days` and honors
- * `year`/`week`; `progress-funnel` honors `comparePrevious`; `goal-trajectory`
- * honors `goalBooks`.
+ * Personal reading statistics (GET /user-statistics/…). `statistics.ts` maps each
+ * to its route and inputs. `summary` is excluded — it has its own
+ * `get_reading_stats` tool.
  */
 export const USER_STAT_KINDS = [
-  "daily-reading",
-  "reading-heatmap",
-  "reading-pace",
-  "peak-hours",
-  "favorite-days",
+  "reading-year",
+  "reading-calendar",
+  "reading-day",
+  "reading-rhythm",
+  "nightstand",
+  "finished-books",
+  "genre-hours",
+  "where-you-stop",
+  "stopped-books",
+  "session-length",
   "session-timeline",
-  "session-archetypes",
-  "completion-timeline",
-  "completion-latency",
-  "completion-race",
-  "progress-funnel",
-  "reading-survival",
-  "goal-trajectory",
-  "genre-reading-time",
-  "author-genre-chord",
-  "reading-source-distribution",
 ] as const;
 export type UserStatKind = (typeof USER_STAT_KINDS)[number];
+/** How far into a book the reader got, for `stopped-books`. */
+export const STOP_STAGES = ["before-25", "25-to-50", "50-to-75", "after-75"] as const;
+export const STOP_MEDIA = ["all", "reading", "listening"] as const;
 
 /**
  * Dashboard "headline card" widgets. The value doubles as the BookOrbit widget
@@ -507,7 +501,7 @@ export const DASHBOARD_WIDGET_KINDS = [
 ] as const;
 /**
  * Widgets whose own GET /dashboard/widgets/{kind} has no App Attest guard in
- * BookOrbit v3.10. The rest are only reachable through the widget batch.
+ * BookOrbit v3.13. The rest are only reachable through the widget batch.
  */
 export const UNGUARDED_WIDGET_KINDS = [
   "library-overview",

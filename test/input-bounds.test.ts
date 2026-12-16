@@ -15,8 +15,8 @@ const ids = (count: number) => Array.from({ length: count }, (_, i) => i + 1);
 
 test("statistics libraryIds accept up to 100 IDs", () => {
   for (const [name, kind] of [
-    ["get_library_statistic", "top-authors"],
-    ["get_reading_statistic", "peak-hours"],
+    ["get_library_statistic", "library-authors"],
+    ["get_reading_statistic", "reading-rhythm"],
   ]) {
     assert.ok(accepts(name, { kind, libraryIds: ids(100) }), name);
     assert.equal(accepts(name, { kind, libraryIds: ids(101) }), false, name);

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Targets BookOrbit v3.13.0 (was v3.12.0), which replaced almost all of its statistics routes. Upgrade BookOrbit first: the new statistics do not exist on v3.12.0, and 0.7.0's do not exist on v3.13.0.
+
+- **Breaking:** `get_library_statistic` has new kinds, one per card of BookOrbit's Library Stats page: `library-health`, `library-formats`, `library-storage`, `library-genres`, `library-series`, `library-published`, `library-length`, `library-languages`, `library-narrators`, `library-read`, `library-authors`, `library-publishers` and `library-growth`. `genre-distribution` and `metadata-score-distribution` stay. `range` is gone, and `granularity` now applies to `library-growth`.
+- **Breaking:** `get_reading_statistic` has new kinds: `reading-year`, `reading-calendar`, `reading-day`, `reading-rhythm`, `nightstand`, `finished-books`, `genre-hours`, `where-you-stop`, `stopped-books` and `session-length`. `session-timeline` stays. `period` (a year or `last-12-months`) replaces `days`; `day`, `stage` and `medium` are new; `comparePrevious` and `goalBooks` are gone. An input that a kind does not take is refused with the ones it does.
+- **Breaking:** `get_library_stats` reads the new overview: `books`, `addedThisYear`, `storageBytes`, `authors`, `series`, `publishers`, `medianScore` and `lowScoreCount`. Genre and language counts and the range of publication years moved to `get_library_statistic`.
+- Large answers are cut down: `finished-books` returns the latest 100, `reading-calendar` totals its per-device detail, `library-series` lists missing numbers instead of every position, and `library-growth` leaves out empty months.
+
 ## 0.7.0 — 2026-12-16
 
 Targets BookOrbit v3.12.0 (was v3.10.0), after a source diff of every route, DTO and shared type the MCP uses. No route it calls was removed. Upgrade BookOrbit first: v3.10.0 refuses half-star ratings, the new filters and the `unit` input.

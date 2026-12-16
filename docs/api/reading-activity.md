@@ -14,7 +14,7 @@ Since BookOrbit v3.7, all seven `GET /api/v1/user-statistics/activity-*` routes 
 
 These routes accept only requests signed by an attested iOS or Android app key. Anything else gets a 403: API keys get `API_KEY_ROUTE_FORBIDDEN`, and sessions without the attestation headers get `APP_ATTEST_REQUIRED`. There is no server setting to turn the guard off, and there is no unguarded equivalent.
 
-The other `/user-statistics/*` routes (`summary` and the charts behind `get_reading_statistic`) are not guarded and still work.
+The other `/user-statistics/*` routes (`summary` and those behind `get_reading_statistic`) are not guarded. Since v3.13, `get_reading_statistic` covers much of the same ground: `reading-year`, `reading-calendar`, `reading-day`, `session-length` and `genre-hours`.
 
 For finished reads, per-read sessions and time, rereads, and yearly or quarterly totals, use the unguarded [reading history](reading-history.md) tools: `get_reading_history`, `get_reading_history_summary` and `get_reading_history_marks`. They do not cover the day-level calendar, session patterns or pace charts.
 
