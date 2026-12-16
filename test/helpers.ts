@@ -42,6 +42,10 @@ type ToolConfig = {
   annotations?: Record<string, boolean>;
 };
 
+/** The SDK takes a raw shape or a whole zod object; validate with either. */
+export const inputSchemaOf = (schema: z.ZodRawShape | z.ZodTypeAny): z.ZodTypeAny =>
+  schema instanceof z.ZodType ? schema : z.object(schema);
+
 /** Register every tool against `client`; `call` validates arguments like the MCP SDK does. */
 export function tools(
   client: BookOrbitClient,
@@ -60,7 +64,7 @@ export function tools(
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const fn = handlers.get(name);
     assert.ok(fn, `missing tool ${name}`);
-    const parsed = z.object(configs.get(name)!.inputSchema).parse(args);
+    const parsed = inputSchemaOf(configs.get(name)!.inputSchema).parse(args);
     const result = (await fn(parsed as never)) as {
       isError?: boolean;
       content: Array<{ text: string }>;

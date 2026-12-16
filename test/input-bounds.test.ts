@@ -1,16 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { z } from "zod";
 import {
   libraryFacetsInputSchema,
   queryBooksInputSchema,
   smartScopeBooksInputSchema,
 } from "../src/query-schema.js";
-import { recordingClient, tools } from "./helpers.js";
+import { inputSchemaOf, recordingClient, tools } from "./helpers.js";
 
 const { configs } = tools(recordingClient(() => new Response("{}")).client);
 const accepts = (name: string, args: Record<string, unknown>) =>
-  z.object(configs.get(name)!.inputSchema).safeParse(args).success;
+  inputSchemaOf(configs.get(name)!.inputSchema).safeParse(args).success;
 const ids = (count: number) => Array.from({ length: count }, (_, i) => i + 1);
 
 test("statistics libraryIds accept up to 100 IDs", () => {

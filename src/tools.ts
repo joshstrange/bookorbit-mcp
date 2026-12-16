@@ -958,7 +958,9 @@ export function registerTools(
       description:
         "Get library-wide totals: books, books added this year, storage in bytes, authors, " +
         "series, publishers, and the median metadata score (0-100) with how many books score " +
-        "under 50. For genres, languages or publication years use get_library_statistic.",
+        "under 50. For genres, languages or publication years use get_library_statistic. " +
+        "After a break or a library change, the first answer can be up to a day old; call again " +
+        "a few seconds later for fresh numbers.",
       inputSchema: {},
     },
     async () =>
@@ -1009,19 +1011,27 @@ export function registerTools(
         "- library-read: the user's finished, reading, paused and not-started books, per " +
         "library.\n" +
         "In library-series, missing covers the first 24 positions of a series and " +
-        "missingCount is the full count.",
-      inputSchema: {
-        kind: z.enum(LIBRARY_STAT_KINDS).describe("Which library statistic to fetch."),
-        libraryIds: z
-          .array(z.number().int())
-          .max(MAX_LIBRARY_IDS)
-          .optional()
-          .describe("Restrict to these library ids (default: all shown in Statistics)."),
-        granularity: z
-          .enum(["monthly", "yearly"])
-          .optional()
-          .describe("Only for library-growth. Default monthly."),
-      },
+        "missingCount is the full count. A series whose numbering restarts (comic volumes) has " +
+        "missingUnknown instead: look it up with list_series.\n" +
+        "For library-* kinds, after a break or a library change, the first answer can be up to a day old; call again " +
+        "a few seconds later for fresh numbers.",
+      // Strict, so an input from before BookOrbit v3.13 (days, range) is an error, not ignored.
+      inputSchema: z
+        .object({
+          kind: z.enum(LIBRARY_STAT_KINDS).describe("Which library statistic to fetch."),
+          libraryIds: z
+            .array(z.number().int())
+            .max(MAX_LIBRARY_IDS)
+            .optional()
+            .describe(
+              "Restrict to these library ids (default: all shown in Statistics).",
+            ),
+          granularity: z
+            .enum(["monthly", "yearly"])
+            .optional()
+            .describe("Only for library-growth. Default monthly."),
+        })
+        .strict(),
     },
     async ({ kind, libraryIds, granularity }) =>
       guard(async () => {
@@ -1040,65 +1050,72 @@ export function registerTools(
       title: "Get a reading statistic",
       description:
         "Get one pre-aggregated view of the signed-in user's personal reading, in their own " +
-        "time zone (for library-wide analytics use get_library_statistic). Pick a 'kind':\n" +
+        "time zone except session-timeline (for library-wide analytics use get_library_statistic). Pick a 'kind':\n" +
         "- reading-year: time read against the period before, books finished, goal, streaks " +
         "and days read.\n" +
         "- Activity: reading-calendar (time per day, with totals by device, medium and " +
         "format), reading-day (one day's sessions; needs day), reading-rhythm (time by " +
         "weekday and hour, 0 = Sunday), session-length, session-timeline (one ISO week's " +
-        "sessions).\n" +
+        "sessions, in UTC).\n" +
         "- Books: nightstand (books in progress now, with time left and stalled ones), " +
         "finished-books (the latest 100; get_reading_history pages through all), genre-hours " +
         "(time by genre, author and book).\n" +
         "- Giving up: where-you-stop (how many books reached 25, 50, 75% and the end, against " +
         "the period before), stopped-books (the books behind one stage; needs stage).\n" +
-        "'period' is a year or last-12-months. Times are in seconds.",
-      inputSchema: {
-        kind: z.enum(USER_STAT_KINDS).describe("Which reading statistic to fetch."),
-        libraryIds: z
-          .array(z.number().int())
-          .max(MAX_LIBRARY_IDS)
-          .optional()
-          .describe("Restrict to these library ids (default: all shown in Statistics)."),
-        period: z
-          .string()
-          .regex(/^(\d{4}|last-12-months)$/)
-          .optional()
-          .describe(
-            "A four-digit year or last-12-months. Default the current year. Not for reading-day, nightstand or session-timeline.",
-          ),
-        day: z
-          .string()
-          .regex(/^\d{4}-\d{2}-\d{2}$/)
-          .optional()
-          .describe("Only for reading-day, which requires it: YYYY-MM-DD."),
-        stage: z
-          .enum(STOP_STAGES)
-          .optional()
-          .describe(
-            "Only for stopped-books, which requires it: the furthest the books got, in percent.",
-          ),
-        medium: z
-          .enum(STOP_MEDIA)
-          .optional()
-          .describe("Only for stopped-books. Default all."),
-        year: z
-          .number()
-          .int()
-          .min(1970)
-          .max(2100)
-          .optional()
-          .describe(
-            "Only for session-timeline: ISO week-year. Default current. Elsewhere use period.",
-          ),
-        week: z
-          .number()
-          .int()
-          .min(1)
-          .max(53)
-          .optional()
-          .describe("Only for session-timeline: ISO week number. Default current."),
-      },
+        "'period' is a year or last-12-months. A year is compared with the whole year before, so " +
+        "the current year (the default) looks low until it ends; use last-12-months for an " +
+        "even comparison. Times are in seconds.",
+      // Strict, so an input from before BookOrbit v3.13 (days, range) is an error, not ignored.
+      inputSchema: z
+        .object({
+          kind: z.enum(USER_STAT_KINDS).describe("Which reading statistic to fetch."),
+          libraryIds: z
+            .array(z.number().int())
+            .max(MAX_LIBRARY_IDS)
+            .optional()
+            .describe(
+              "Restrict to these library ids (default: all shown in Statistics).",
+            ),
+          period: z
+            .string()
+            .regex(/^(\d{4}|last-12-months)$/)
+            .optional()
+            .describe(
+              "A four-digit year or last-12-months. Default the current year. Not for reading-day, nightstand or session-timeline.",
+            ),
+          day: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .optional()
+            .describe("Only for reading-day, which requires it: YYYY-MM-DD."),
+          stage: z
+            .enum(STOP_STAGES)
+            .optional()
+            .describe(
+              "Only for stopped-books, which requires it: the furthest the books got, in percent.",
+            ),
+          medium: z
+            .enum(STOP_MEDIA)
+            .optional()
+            .describe("Only for stopped-books. Default all."),
+          year: z
+            .number()
+            .int()
+            .min(1970)
+            .max(2100)
+            .optional()
+            .describe(
+              "Only for session-timeline: ISO week-year. Default current. Elsewhere use period.",
+            ),
+          week: z
+            .number()
+            .int()
+            .min(1)
+            .max(53)
+            .optional()
+            .describe("Only for session-timeline: ISO week number. Default current."),
+        })
+        .strict(),
     },
     async ({ kind, ...opts }) =>
       guard(async () => {

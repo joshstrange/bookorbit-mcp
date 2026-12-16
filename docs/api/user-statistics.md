@@ -15,6 +15,10 @@ server-side for about 5 minutes.
 | `libraryIds` | integer[], repeated        | Every route. Without it, every library except those the user hides from Statistics.                                         |
 | `period`     | `YYYY` or `last-12-months` | Most cards. Default the current year. The answer's `period` gives its days, the period before it, and the user's time zone. |
 
+A year is compared with the **whole** year before, also while it is still running; `last-12-months` is
+compared with the 365 days before it. `session-timeline` works in UTC; everything else uses the
+user's time zone.
+
 A parameter that a route does not declare is a 400. The MCP refuses it first and names the inputs
 that `kind` takes.
 
