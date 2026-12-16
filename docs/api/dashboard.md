@@ -473,7 +473,7 @@ meaning to read this" nudge. Returns `null` when there is no candidate.
       "bookId": 123,
       "title": "Book Title",
       "hasCover": true,
-      "rating": 4.5,
+      "rating": 4,
       "waitingDays": 300,
       "genre": "Genre"
     }

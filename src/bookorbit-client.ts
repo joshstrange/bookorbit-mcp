@@ -102,6 +102,7 @@ export interface SeriesBooksOpts extends PageOpts {
   sort?: "seriesIndex" | "title" | "addedAt";
   order?: "asc" | "desc";
   libraryId?: number;
+  unit?: "volume" | "chapter";
   collapseLinked?: boolean;
 }
 export interface AuthorOpts extends PageOpts {
@@ -776,6 +777,8 @@ export class BookOrbitClient {
       format: string;
       title: string | null;
       seriesIndex: string | null;
+      seriesUnit?: string | null;
+      seriesVolumeIndex?: string | null;
     } | null;
   }> {
     return this.getJson(

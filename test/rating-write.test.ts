@@ -27,14 +27,27 @@ test("set_rating posts de-duplicated bookIds and an explicit rating, null to cle
   assert.equal(cleared.data.rating, null);
 });
 
-test("set_rating accepts only whole stars 1-5 or null, and at most 50 books", async () => {
+test("set_rating sends every half-star step from 0.5 to 5", async () => {
+  const { client, requests } = recordingClient(noContent);
+  const { call } = tools(client);
+  const steps = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+  for (const rating of steps) await call("set_rating", { bookIds: [1], rating });
+  assert.deepEqual(
+    requests.map((r) => (r.body as { rating: number }).rating),
+    steps,
+  );
+});
+
+test("set_rating accepts only half-star steps 0.5-5 or null, and at most 50 books", async () => {
   const { client, requests } = recordingClient(noContent);
   const { call } = tools(client);
   const ids = Array.from({ length: 51 }, (_, index) => index + 1);
   for (const args of [
     { bookIds: [1], rating: 0 },
     { bookIds: [1], rating: 6 },
-    { bookIds: [1], rating: 3.5 },
+    { bookIds: [1], rating: 5.5 },
+    { bookIds: [1], rating: 3.25 },
+    { bookIds: [1], rating: 0.1 },
     { bookIds: [1] },
     { bookIds: [], rating: 3 },
     { bookIds: ids, rating: 3 },
@@ -42,18 +55,6 @@ test("set_rating accepts only whole stars 1-5 or null, and at most 50 books", as
     await assert.rejects(call("set_rating", args), JSON.stringify(args));
   await assert.rejects(client.setRating({ bookIds: [1] } as never), /rating/);
   assert.equal(requests.length, 0);
-});
-
-test("a missing library_edit_metadata permission explains that ratings still need it", async () => {
-  const { client, requests } = recordingClient(() =>
-    json({ statusCode: 403, message: "Missing permission: library_edit_metadata" }, 403),
-  );
-  const { call } = tools(client);
-  const out = await call("set_rating", { bookIds: [1], rating: 5 });
-  assert.equal(out.result.isError, true);
-  assert.match(out.text, /BookOrbit error \(403\) on \/books\/bulk-set-rating/);
-  assert.match(out.text, /Hint: .*library_edit_metadata.*(per-user|personal)/);
-  assert.equal(requests.length, 1);
 });
 
 test("set_rating is never retried and reports an unconfirmed outcome", async (t) => {
@@ -93,7 +94,8 @@ test("set_rating is annotated as a destructive, idempotent, closed-world write",
   });
   const description = config.description ?? "";
   assert.match(description, /^WRITE:/);
-  assert.match(description, /library_edit_metadata/);
+  assert.match(description, /half-star/);
+  assert.doesNotMatch(description, /library_edit_metadata/);
   assert.match(description, /locked/);
   assert.match(description, /skipped/);
   assert.match(description, /null clears/);

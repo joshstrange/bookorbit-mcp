@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { BookOrbitClient } from "./bookorbit-client.js";
 import type { ReadingHistoryItem, ReadingProgressEntry } from "./api-schemas.js";
 import { pageInputShape, positiveId } from "./tool-inputs.js";
-import { READ_ONLY_ANNOTATIONS, guard, ok } from "./tool-utils.js";
+import { READ_ONLY_ANNOTATIONS, exactRating, guard, ok } from "./tool-utils.js";
 
 const periodShape = {
   year: z
@@ -42,7 +42,7 @@ function shapeRead(r: ReadingHistoryItem) {
     sessions: r.sessions,
     seconds: r.seconds,
     sources: r.sources ?? [],
-    rating: r.rating ?? null,
+    rating: exactRating(r),
     highlightCount: r.highlightCount ?? 0,
     journalCount: r.journalCount ?? 0,
     removedAt: r.removedAt ?? null,
@@ -84,7 +84,7 @@ export function registerReadingStateTools(
       title: "Get reading history",
       annotations: READ_ONLY_ANNOTATIONS,
       description:
-        "The user's finished reads across the library, newest first, with 1-based pagination (default 25, max 100). Only completed reads unless `outcomes` adds skimmed or abandoned ones. Each read has its attemptId, bookId (null once the book was deleted), dates, outcome, readNumber (which finish of the book), sessions, seconds, sources, rating and highlight/journal counts. Since BookOrbit v3.10, linked editions count as one work, so finishing another edition counts as a reread. `months` (first page only) counts the filtered reads per YYYY-MM. Filter by year/quarter, search (title or author) or bookId. Use get_reading_history_summary for totals and records.",
+        "The user's finished reads across the library, newest first, with 1-based pagination (default 25, max 100). Only completed reads unless `outcomes` adds skimmed or abandoned ones. Each read has its attemptId, bookId (null once the book was deleted), dates, outcome, readNumber (which finish of the book), sessions, seconds, sources, rating (half stars) and highlight/journal counts. Since BookOrbit v3.10, linked editions count as one work, so finishing another edition counts as a reread. `months` (first page only) counts the filtered reads per YYYY-MM. Filter by year/quarter, search (title or author) or bookId. Use get_reading_history_summary for totals and records.",
       inputSchema: {
         ...pageInputShape,
         ...periodShape,

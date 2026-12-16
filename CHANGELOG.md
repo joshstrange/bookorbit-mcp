@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Targets BookOrbit v3.12.0 (was v3.10.0), after a source diff of every route, DTO and shared type the MCP uses. No route it calls was removed. Upgrade BookOrbit first: v3.10.0 refuses half-star ratings, the new filters and the `unit` input.
+
+- `set_rating` takes half stars (0.5 to 5). BookOrbit no longer requires the `library_edit_metadata` permission for it, so the description and the error hint for that permission are gone.
+- `get_book`, `get_reading_history` and `get_reading_attempts` return the exact rating. BookOrbit sends a half star in a separate `ratingExact` field, with `rating` rounded up, so 4.5 would have read as 5. BookOrbit still filters and sorts by the rounded value, so rating rules refuse a fractional number, and the `neglected-gems` dashboard widget still shows whole stars.
+- `query_books` and the other filters accept `narrator`, `storyArc` (comics) and `seriesStatus` `hasGaps`. `suggest_metadata` adds the kind `story-arcs`.
+- Volumes, chapters and issues: book lists carry `seriesUnit` and `seriesVolumeIndex` when BookOrbit knows them, `list_series` adds `unitCounts`, `chapterReadCount`, `nextUnit`, `nextVolumeIndex`, `chapterGapPositions` and `chapterGapPositionCount`, and `get_series_books` can keep one group with `unit`. `gaps` and `possibleGaps` no longer mix the two, except that they describe chapters or issues in a series with nothing else.
+- `get_series_books` returns at most 50 missing numbers per list in `seriesInfo`, with the totals in `possibleGapsCount` and `chapterGapPositionsCount`; BookOrbit can list thousands.
+- `get_annotations` and `list_annotations` return `notePage`, counted from 1, for a note on a whole comic or DjVu page.
+
 ## 0.6.3 — 2026-12-16
 
 - Container image: each tag now covers linux/amd64 and linux/arm64 (requested in issue #6); tags up to `v0.6.2` stay amd64 only. Each platform builds on a native runner and must pass `scripts/image-check.sh` (pdf.js's native canvas loads, and HTTP mode answers `/health` and `tools/list`) before any tag moves. CI runs the same check on pull requests without pushing. The canvas check is an idea from Alxleo's downstream image tests.

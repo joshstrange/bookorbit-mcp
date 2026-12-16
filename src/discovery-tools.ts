@@ -3,7 +3,13 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { BookOrbitClient } from "./bookorbit-client.js";
 import { queryBooksInputShape } from "./query-schema.js";
 import { pageInputShape, positiveId } from "./tool-inputs.js";
-import { READ_ONLY_ANNOTATIONS, guard, ok, shapeBookListItem } from "./tool-utils.js";
+import {
+  READ_ONLY_ANNOTATIONS,
+  exactRating,
+  guard,
+  ok,
+  shapeBookListItem,
+} from "./tool-utils.js";
 
 /** Current read-only discovery and personal-history API additions. */
 export function registerDiscoveryTools(server: McpServer, client: BookOrbitClient): void {
@@ -63,7 +69,7 @@ export function registerDiscoveryTools(server: McpServer, client: BookOrbitClien
       title: "Query books",
       annotations: READ_ONLY_ANNOTATIONS,
       description:
-        "Browse books with text search, nested AND/OR filters, sorting and 1-based pagination. Resolve facet names with suggest_metadata and custom field IDs with list_custom_metadata_fields. Reuse randomSeed across random-sorted pages. collectionOrder sorting requires collection context and is not supported here.",
+        "Browse books with text search, nested AND/OR filters, sorting and 1-based pagination. Resolve facet names with suggest_metadata and custom field IDs with list_custom_metadata_fields. Reuse randomSeed across random-sorted pages. Rating rules and sorting use whole stars, with a half star rounded up (4.5 counts as 5). collectionOrder sorting requires collection context and is not supported here.",
       inputSchema: queryBooksInputShape,
     },
     async (args) =>
@@ -99,7 +105,7 @@ export function registerDiscoveryTools(server: McpServer, client: BookOrbitClien
       title: "Get next ebook in a series",
       annotations: READ_ONLY_ANNOTATIONS,
       description:
-        "Resolve the next ebook entry in a series using BookOrbit's series order and accessible files. Returns next or null with exact fileId/format. The server's ebook group also includes MOBI/AZW/FB2; only literal EPUB files work with this MCP's text tools.",
+        "Resolve the next ebook entry in a series using BookOrbit's series order and accessible files. Returns next or null with exact fileId/format. From a volume it offers the next volume, and from a chapter or issue the next chapter or issue. The server's ebook group also includes MOBI/AZW/FB2; only literal EPUB files work with this MCP's text tools.",
       inputSchema: { seriesId: positiveId, bookId: positiveId },
     },
     async ({ seriesId, bookId }) =>
@@ -156,7 +162,10 @@ export function registerDiscoveryTools(server: McpServer, client: BookOrbitClien
           total: data.total,
           page: data.page,
           pageSize: data.pageSize,
-          attempts: data.items,
+          attempts: data.items.map(({ ratingExact, ...attempt }) => ({
+            ...attempt,
+            rating: exactRating({ rating: attempt.rating, ratingExact }),
+          })),
         });
       }),
   );

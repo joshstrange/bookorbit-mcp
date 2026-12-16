@@ -213,3 +213,33 @@ test("collapseLinked is an optional boolean query flag", () => {
   );
   assert.equal(queryBooksInputSchema.safeParse({ collapseLinked: "yes" }).success, false);
 });
+
+test("narrator, story arc and series gap rules follow the v3.12 grammar", () => {
+  for (const field of ["narrator", "storyArc"]) {
+    for (const operator of ["includesAny", "includesAll", "excludesAll"]) {
+      assert.equal(ruleOk({ field, operator, value: ["A Name"] }), true);
+      for (const value of ["A Name", [" "], [1], undefined])
+        assert.equal(
+          ruleOk({ field, operator, value }),
+          false,
+          `${field} ${operator} ${JSON.stringify(value)}`,
+        );
+    }
+    assert.equal(ruleOk({ field, operator: "isEmpty" }), true);
+    assert.equal(ruleOk({ field, operator: "isNotEmpty" }), true);
+    assert.equal(ruleOk({ field, operator: "contains", value: "A" }), false);
+  }
+  assert.equal(ruleOk({ field: "seriesStatus", operator: "hasGaps" }), true);
+  assert.equal(ruleOk({ field: "seriesStatus", operator: "isUpNext" }), true);
+  assert.equal(ruleOk({ field: "series", operator: "hasGaps" }), false);
+});
+
+test("rating rules take whole stars, since BookOrbit compares an integer column", () => {
+  for (const operator of ["eq", "gt", "gte", "lt", "lte"]) {
+    assert.equal(ruleOk({ field: "rating", operator, value: 4 }), true, operator);
+    assert.equal(ruleOk({ field: "rating", operator, value: 4.5 }), false, operator);
+    assert.equal(ruleOk({ field: "rating", operator }), false, operator);
+  }
+  assert.equal(ruleOk({ field: "rating", operator: "isEmpty" }), true);
+  assert.equal(ruleOk({ field: "communityRating", operator: "gte", value: 4.5 }), true);
+});
