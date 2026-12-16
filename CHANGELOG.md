@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.3 — 2026-12-16
 
 - Container image: each tag now covers linux/amd64 and linux/arm64 (requested in issue #6); tags up to `v0.6.2` stay amd64 only. Each platform builds on a native runner and must pass `scripts/image-check.sh` (pdf.js's native canvas loads, and HTTP mode answers `/health` and `tools/list`) before any tag moves. CI runs the same check on pull requests without pushing. The canvas check is an idea from Alxleo's downstream image tests.
 
