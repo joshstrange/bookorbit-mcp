@@ -7,7 +7,10 @@ charts with one route per card of its Library Stats page. The routes of v3.12 an
 `genre-distribution` and `metadata-score-distribution`.
 
 Every route is a read-only `GET` under `/api/v1/statistics`, with no permission or App Attest guard.
-Answers are cached server-side for about 5 minutes.
+
+**Freshness:** `library-*` answers are fresh for 5 minutes, or until a book changes. After that
+BookOrbit still serves the old answer once, up to 24 hours old, while it loads a new one; ask again a
+few seconds later for fresh numbers. The two older routes are cached for 5 minutes.
 
 ## Shared rules
 
@@ -50,7 +53,9 @@ The MCP changes three things to keep answers small:
 
 - **`library-series`:** BookOrbit sends the first 24 positions of each series as a `ladder`. The MCP
   returns only its `missing` numbers; `missingTruncated` is true when the series goes on past them.
-  `missingCount` is always the full count.
+  `missingCount` is the full count. When numbering restarts (comic volumes), BookOrbit counts no gaps
+  and its ladder does not name the volume, so the MCP returns `missingUnknown: true` instead of
+  `missing` and `missingCount`; `list_series` gives `chapterGapPositions`.
 - **`library-growth`:** BookOrbit sends every month, up to 1,200. The MCP leaves out months with no
   books. `granularity: "yearly"` sums them into `years` instead of `months`; this is the MCP's own
   option and is not sent. `byFormat` follows the order of `formats`, then every other format.

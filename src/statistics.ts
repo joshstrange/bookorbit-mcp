@@ -71,17 +71,24 @@ function withoutCovers(value: unknown): unknown {
   );
 }
 
-/** Each series' 24-position ladder, cut to the numbers missing from it. */
+/**
+ * Each series' 24-position ladder, cut to the numbers missing from it. BookOrbit counts no
+ * gaps when numbering restarts (comic volumes), though the ladder still has missing slots;
+ * without their volume those numbers would mislead, so they are not listed.
+ */
 function shapeSeries(data: Row): Row {
   return {
     ...data,
-    series: rows(data.series).map(({ ladder, truncated, ...series }) => ({
-      ...series,
-      missing: rows(ladder)
+    series: rows(data.series).map(({ ladder, truncated, ...series }) => {
+      const missing = rows(ladder)
         .filter((slot) => slot.status === "missing")
-        .map((slot) => slot.index),
-      missingTruncated: truncated,
-    })),
+        .map((slot) => slot.index);
+      if (series.missingCount === 0 && missing.length) {
+        const { missingCount: _, ...rest } = series;
+        return { ...rest, missingUnknown: true };
+      }
+      return { ...series, missing, missingTruncated: truncated };
+    }),
   };
 }
 

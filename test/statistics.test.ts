@@ -84,8 +84,14 @@ test("an input a statistic does not take is refused before any request", async (
     { kind: "reading-year", period: "last-year" },
     { kind: "reading-day", day: "../summary" },
     { kind: "peak-hours" },
+    { kind: "reading-year", days: 30 },
+    { kind: "reading-year", goalBooks: 12 },
   ])
     await assert.rejects(call("get_reading_statistic", args), JSON.stringify(args));
+  await assert.rejects(
+    call("get_library_statistic", { kind: "library-growth", range: "last-year" }),
+    /range/,
+  );
   assert.equal(requests.length, 0);
 });
 
@@ -151,6 +157,29 @@ test("library-series lists missing numbers instead of the ladder", async () => {
     },
   ]);
   assert.equal(data.withGaps, 1);
+});
+
+test("library-series names no missing numbers when numbering restarts", async () => {
+  const ladder = [
+    { index: 1, status: "read" },
+    { index: 2, status: "missing" },
+    { index: 1, status: "unread" },
+  ];
+  const comic = { id: 3, name: "Comic", books: 2, missingCount: 0, truncated: false };
+  const whole = { ...comic, id: 4, ladder: [ladder[0]] };
+  const { call } = answering({ series: [{ ...comic, ladder }, whole] });
+  const { data } = (await call("get_library_statistic", { kind: "library-series" })).data;
+  assert.deepEqual(data.series, [
+    { id: 3, name: "Comic", books: 2, missingUnknown: true },
+    {
+      id: 4,
+      name: "Comic",
+      books: 2,
+      missingCount: 0,
+      missing: [],
+      missingTruncated: false,
+    },
+  ]);
 });
 
 test("reading-calendar totals its parts", async () => {
