@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-12-16
 
 Targets BookOrbit v3.12.0 (was v3.10.0), after a source diff of every route, DTO and shared type the MCP uses. No route it calls was removed. Upgrade BookOrbit first: v3.10.0 refuses half-star ratings, the new filters and the `unit` input.
 
