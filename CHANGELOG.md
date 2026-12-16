@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-12-16
 
 Targets BookOrbit v3.13.0 (was v3.12.0), which replaced almost all of its statistics routes. Upgrade BookOrbit first: the new statistics do not exist on v3.12.0, and 0.7.0's do not exist on v3.13.0.
 

@@ -33,7 +33,7 @@ Synthetic example of the tool output:
 
 ```json
 {
-  "mcp": { "name": "bookorbit-mcp", "version": "0.7.0" },
+  "mcp": { "name": "bookorbit-mcp", "version": "0.8.0" },
   "authMode": "api_key",
   "writes": "enabled",
   "health": { "status": "up" },
