@@ -128,9 +128,9 @@ export function registerWriteTools(server: McpServer, client: BookOrbitClient): 
       title: "Set rating",
       annotations: OVERWRITE_ANNOTATIONS,
       description:
-        `WRITE: Set the user's own star rating on 1-${MAX_WRITE_BOOK_IDS} books (POST /books/bulk-set-rating): whole stars 1-5, or null clears it. ` +
+        `WRITE: Set the user's own star rating on 1-${MAX_WRITE_BOOK_IDS} books (POST /books/bulk-set-rating): 0.5-5 in half-star steps, or null clears it. ` +
         "The rating is personal (per-user; other users' ratings are untouched) and is also stored on the user's latest completed read of each book. " +
-        "BookOrbit still requires the library_edit_metadata permission (an API key must be a write key granted it). " +
+        "Needs access to each book but no metadata-editing permission; an API key must be a write key. " +
         "Books whose rating field is locked by an editor are skipped silently; BookOrbit does not report which, so confirm with get_book. " +
         "Atomic: on a refusal nothing changes. Never retried automatically.",
       inputSchema: setRatingInputShape,

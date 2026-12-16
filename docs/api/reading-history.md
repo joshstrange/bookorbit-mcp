@@ -4,7 +4,7 @@ The signed-in user's finished reads: completed, skimmed or abandoned reading att
 
 These tools replace the removed `get_reading_activity` where possible: see [reading activity](reading-activity.md) for the App-Attest-guarded routes that have no replacement.
 
-Verified against the v3.10.0 [controller](https://github.com/bookorbit/bookorbit/blob/v3.10.0/server/src/modules/reading-history/reading-history.controller.ts), [query DTO](https://github.com/bookorbit/bookorbit/blob/v3.10.0/server/src/modules/reading-history/dto/reading-history-query.dto.ts) and [shared types](https://github.com/bookorbit/bookorbit/blob/v3.10.0/packages/types/src/reading-history.ts).
+Verified against the v3.12.0 [controller](https://github.com/bookorbit/bookorbit/blob/v3.12.0/server/src/modules/reading-history/reading-history.controller.ts), [query DTO](https://github.com/bookorbit/bookorbit/blob/v3.12.0/server/src/modules/reading-history/dto/reading-history-query.dto.ts) and [shared types](https://github.com/bookorbit/bookorbit/blob/v3.12.0/packages/types/src/reading-history.ts).
 
 **Per-work counting (v3.10).** Linked editions count as one work: `readNumber` and `completedReads` are counted per work, so finishing the audiobook after the ebook is a reread; the summary's `books` counts distinct works and `mostReread` groups by work. The rating owner stays per book.
 
@@ -29,19 +29,19 @@ MCP tool: `get_reading_history(page?, pageSize?, year?, quarter?, outcomes?, sea
 
 Each item (`ReadingHistoryItem`) is returned with `id` renamed to **`attemptId`** and `coverVersion` dropped:
 
-| Field                                           | Notes                                                                    |
-| ----------------------------------------------- | ------------------------------------------------------------------------ |
-| `attemptId`                                     | The reading attempt; use it with `get_reading_history_marks`.            |
-| `bookId`                                        | Null once the book was deleted; `title`/`authors` keep the snapshot.     |
-| `title`, `authors`, `seriesName`, `seriesIndex` | `seriesIndex` is a string label.                                         |
-| `format`, `pageCount`                           | Nullable.                                                                |
-| `startedOn`, `endedOn`                          | `YYYY-MM-DD` or null.                                                    |
-| `outcome`                                       | `completed`, `skimmed` or `abandoned`; validated as an open string.      |
-| `readNumber`, `completedReads`                  | Which finish of the work this was (null unless completed), and how many. |
-| `progressPercent`                               | 0–100, for skimmed and abandoned reads.                                  |
-| `sessions`, `seconds`, `sources`                | Session count, reading seconds, and apps/devices (`web`, `koreader`, …). |
-| `rating`                                        | 1–5; the latest completed read falls back to the book's rating.          |
-| `highlightCount`, `journalCount`, `removedAt`   | Marks made during the read; when the book was removed.                   |
+| Field                                           | Notes                                                                                                        |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `attemptId`                                     | The reading attempt; use it with `get_reading_history_marks`.                                                |
+| `bookId`                                        | Null once the book was deleted; `title`/`authors` keep the snapshot.                                         |
+| `title`, `authors`, `seriesName`, `seriesIndex` | `seriesIndex` is a string label.                                                                             |
+| `format`, `pageCount`                           | Nullable.                                                                                                    |
+| `startedOn`, `endedOn`                          | `YYYY-MM-DD` or null.                                                                                        |
+| `outcome`                                       | `completed`, `skimmed` or `abandoned`; validated as an open string.                                          |
+| `readNumber`, `completedReads`                  | Which finish of the work this was (null unless completed), and how many.                                     |
+| `progressPercent`                               | 0–100, for skimmed and abandoned reads.                                                                      |
+| `sessions`, `seconds`, `sources`                | Session count, reading seconds, and apps/devices (`web`, `koreader`, …).                                     |
+| `rating`                                        | 0.5–5 in half stars, from `ratingExact` when set; the latest completed read falls back to the book's rating. |
+| `highlightCount`, `journalCount`, `removedAt`   | Marks made during the read; when the book was removed.                                                       |
 
 ```json
 {

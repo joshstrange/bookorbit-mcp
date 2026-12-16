@@ -1,7 +1,7 @@
 # Metadata catalog
 
 Faceted, typeahead-style lookups over the library's metadata facets — authors, series, genres,
-tags, publishers, languages, narrators, and the user's collections. These back the
+tags, publishers, languages, narrators, story arcs, and the user's collections. These back the
 autocomplete/suggestion boxes in BookOrbit's search and filter UI: the caller types a few
 characters and gets back a short, alphabetically-ordered list of matching facet values.
 
@@ -25,7 +25,7 @@ up to **20**. Special LIKE characters (`%`, `_`, `\`) in `q` are escaped and mat
 There are two shapes, both **bare JSON arrays** (no envelope, no pagination):
 
 - **Name only** — `[{ "name": "..." }]` — authors, series, publishers, languages, narrators,
-  collections.
+  story arcs, collections.
 - **Id + name** — `[{ "id": 123, "name": "..." }]` — genres and tags (these are first-class
   entities with stable ids you can filter by).
 
@@ -143,6 +143,22 @@ metadata.
 
 ```json
 [{ "name": "Author Name" }, { "name": "Author Name" }]
+```
+
+---
+
+### `GET /api/v1/metadata/story-arcs`
+
+**Purpose:** Suggest comic story arc names matching `q` (since v3.11). Use an exact name in a
+`storyArc` filter rule.
+**Auth:** Bearer JWT required.
+**Query params:** `q`.
+**Returns:** `application/json` — array of `{ name }` (max 15).
+
+**Example:**
+
+```json
+[{ "name": "Story Arc Name" }]
 ```
 
 ---

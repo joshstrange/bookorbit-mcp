@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isMetadataProviderKey } from "./metadata-providers.js";
 
-/** Public query vocabulary audited against BookOrbit v3.10.0 query.ts and group-rule.validator.ts. */
+/** Public query vocabulary audited against BookOrbit v3.12.0 query.ts and group-rule.validator.ts. */
 const fieldOperators: Record<string, readonly string[]> = {
   title: [
     "contains",
@@ -36,6 +36,8 @@ const fieldOperators: Record<string, readonly string[]> = {
   ],
   author: ["includesAny", "includesAll", "excludesAll", "isEmpty", "isNotEmpty"],
   authorGender: ["includesAny", "excludesAll", "isEmpty", "isNotEmpty"],
+  narrator: ["includesAny", "includesAll", "excludesAll", "isEmpty", "isNotEmpty"],
+  storyArc: ["includesAny", "includesAll", "excludesAll", "isEmpty", "isNotEmpty"],
   genre: ["includesAny", "includesAll", "excludesAll", "isEmpty", "isNotEmpty"],
   tag: ["includesAny", "includesAll", "excludesAll", "isEmpty", "isNotEmpty"],
   collection: ["includesAny", "excludesAll", "isEmpty", "isNotEmpty"],
@@ -137,7 +139,7 @@ const fieldOperators: Record<string, readonly string[]> = {
   cover: ["isMissing", "isPresent"],
   audioCover: ["isMissing", "isPresent"],
   lockStatus: ["isLocked", "isUnlocked"],
-  seriesStatus: ["isUpNext"],
+  seriesStatus: ["isUpNext", "hasGaps"],
 };
 const sortFields = [
   "relevance",
@@ -187,6 +189,9 @@ export const BOOK_FILTER_FORMATS = [
   "epub:plain",
 ] as const;
 export const AUTHOR_GENDERS = ["female", "male", "non_binary"] as const;
+/** Fields whose list operators take names; BookOrbit refuses a scalar or a blank name. */
+const nameListFields = new Set(["narrator", "storyArc"]);
+const nameListOperators = new Set(["includesAny", "includesAll", "excludesAll"]);
 const customFieldPattern = /^custom:[1-9]\d{0,8}$/;
 const dateFields = new Set(["addedAt", "startedAt", "finishedAt", "publishedDate"]);
 const dateOperators = new Set(["before", "after", "between"]);
@@ -344,6 +349,19 @@ const ruleSchema = z
         r.value.some((v) => !(AUTHOR_GENDERS as readonly unknown[]).includes(v))
       )
         issue("value", `Author gender values must be from: ${AUTHOR_GENDERS.join(", ")}`);
+    } else if (nameListFields.has(r.field) && nameListOperators.has(r.operator)) {
+      if (
+        !Array.isArray(r.value) ||
+        r.value.some((v) => typeof v !== "string" || !v.trim())
+      )
+        issue("value", `${r.field} rules require a list of names`);
+    } else if (r.field === "rating" && !["isEmpty", "isNotEmpty"].includes(r.operator)) {
+      // BookOrbit compares an integer column, so a fractional value is a server error.
+      if (!Number.isInteger(r.value))
+        issue(
+          "value",
+          "Rating rules compare whole stars, with a half star rounded up: use a whole number (5 also matches 4.5)",
+        );
     } else if (r.field === "format") {
       if (
         !Array.isArray(r.value) ||

@@ -139,9 +139,33 @@ Series summaries (`GET /series`) also carry `workCount` (linked editions counted
 
 `GET /series/{seriesId}/books` accepts `collapseLinked=true|false`; with `true`, linked editions fold into one card and the response adds `bookTotal`. MCP `get_series_books` exposes it as `collapseLinked`.
 
+## Volumes, chapters and issues (v3.11)
+
+Each series membership has a `unit`: `volume`, `chapter`, `issue`, or null when unclassified. Unclassified books count and sort with volumes. A chapter or issue can also name the volume it belongs to, its **run** (`volumeIndex`), because numbers can restart in each one. Series order is volumes and unclassified books, then chapters and issues run by run, then books with neither a unit nor a number.
+
+| Field                             | Where                          | Notes                                                                                                                     |
+| --------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `seriesUnit`, `seriesVolumeIndex` | book cards, next book          | The MCP's book lists leave them out when null.                                                                            |
+| `unit`, `volumeIndex`             | `seriesMemberships` entries    | `get_book` passes them through.                                                                                           |
+| `unitCounts`                      | series summaries, `seriesInfo` | `{ volume, chapter, issue }`, adding up to `bookCount`.                                                                   |
+| `chapterReadCount`                | series summaries, `seriesInfo` | Chapters and issues read.                                                                                                 |
+| `nextUnit`, `nextVolumeIndex`     | series summaries               | Describe the next book.                                                                                                   |
+| `chapterGapPositions`             | series summaries, `seriesInfo` | Missing chapters or issues as `{ index, volumeIndex }`. Summaries stop at 8, with the total in `chapterGapPositionCount`. |
+| `chapterGaps`, `chapterGapCount`  | series summaries, `seriesInfo` | The same gaps as bare numbers, empty when numbers restart in several runs. The MCP leaves them out.                       |
+
+`gaps`, `possibleGaps`, the `volumes` ladder and the volume counts cover volumes. In a series of **only** chapters or issues they describe those instead, so `gaps` and `chapterGapPositions` then name the same missing books.
+
+`seriesInfo` lists every missing number upstream. MCP `get_series_books` returns at most 50 `possibleGaps` and 50 `chapterGapPositions`, with the totals in `possibleGapsCount` and `chapterGapPositionsCount`.
+
+`GET /series/{seriesId}/books` accepts `unit=volume` (volumes and unclassified books) or `unit=chapter` (chapters and issues). MCP `get_series_books` exposes it as `unit`; omit it for every book. Servers before v3.11 refuse the parameter with a 400.
+
+Next-book navigation stays within the group of the book being read: a volume leads to the next volume, a chapter or issue to the next chapter or issue.
+
+Verified against the v3.12.0 [series types](https://github.com/bookorbit/bookorbit/blob/v3.12.0/packages/types/src/series.ts), [unit types](https://github.com/bookorbit/bookorbit/blob/v3.12.0/packages/types/src/series-unit.ts) and [series books DTO](https://github.com/bookorbit/bookorbit/blob/v3.12.0/server/src/modules/series/dto/list-series-books.dto.ts).
+
 ## MCP paging and next-book navigation
 
-MCP `list_series` and `get_series_books` accept page 1 and translate it to upstream page 0. Series list options include `q`, `sort`, `order`, `libraryId`, `completionStatus`, and `author` (author name, not ID). Per-series books accept `sort`, `order`, and `libraryId`. Series indices are string labels such as `"1"`, `"1.5"`, or `"1.10"`; preserve them rather than coercing them to numbers.
+MCP `list_series` and `get_series_books` accept page 1 and translate it to upstream page 0. Series list options include `q`, `sort`, `order`, `libraryId`, `completionStatus`, and `author` (author name, not ID). Per-series books accept `sort`, `order`, `unit`, and `libraryId`. Series indices are string labels such as `"1"`, `"1.5"`, or `"1.10"`; preserve them rather than coercing them to numbers.
 
 ### `GET /api/v1/series/{seriesId}/books/{bookId}/next`
 

@@ -79,6 +79,12 @@ export const seriesBooksInputShape = {
   libraryId: positiveId.optional(),
   sort: z.enum(["seriesIndex", "title", "addedAt"]).optional(),
   order: direction,
+  unit: z
+    .enum(["volume", "chapter"])
+    .optional()
+    .describe(
+      "volume: volumes and unclassified books. chapter: chapters and issues. Omit for all.",
+    ),
   collapseLinked,
 };
 export const authorInputShape = {

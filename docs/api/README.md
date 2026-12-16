@@ -1,6 +1,6 @@
 # BookOrbit HTTP API reference
 
-This reference supports **bookorbit-mcp v0.6.3** against **BookOrbit v3.10.0**, re-audited **2026-11-27** from source. The pinned stable commit is `cf04f93832a0a89323da16fd82f32ffbc8f59fde` (`v3.10.0`). The original audit (2026-10-02) pinned v3.2.0 `d1b3fae7f701ba5e0e95192804aeec95ad49353b`; the re-audit diffed every consumed controller, DTO and shared type v3.2.0 → v3.9.0 → v3.10.0 and wrote new pages for the endpoints added since. See the [coverage review](../coverage-review-2026-11.md).
+This reference supports **bookorbit-mcp v0.6.3** against **BookOrbit v3.12.0**, re-audited **2026-12-16** from source. The pinned stable commit is `48148657b81194c82f5368d5b78a68339d5014cb` (`v3.12.0`). The original audit (2026-10-02) pinned v3.2.0 `d1b3fae7f701ba5e0e95192804aeec95ad49353b`; the re-audit diffed every consumed controller, DTO and shared type v3.2.0 → v3.9.0 → v3.10.0 → v3.12.0 and wrote new pages for the endpoints added since. Pages that still cite v3.10.0 describe contracts the v3.12.0 diff found unchanged. See the [coverage review](../coverage-review-2026-11.md).
 
 The live `GET /api/docs-json` identified v3.2.0 and **655 paths** during the original audit; the November re-audit made no live calls. It establishes routes and request schemas, but many response schemas are opaque. Pinned upstream controllers, DTOs, services, and shared types establish the selected response contracts documented here. A future live spec may describe a different release; it does not replace this versioned audit.
 
@@ -50,7 +50,7 @@ The [project README](../../README.md) lists the **63 MCP tools**. HTTP routes do
 
 ## Source discipline
 
-Use the [v3.10.0 source tree](https://github.com/bookorbit/bookorbit/tree/cf04f93832a0a89323da16fd82f32ffbc8f59fde) as the primary contract source. Individual pages link directly to raw shared types and server code at `v3.10.0`. Controller route and DTO validation establish accepted inputs; shared types plus service/DTO response mapping establish payload fields. The original sanitized live audit (v3.2.0) verified deployment/version and representative responses without storing real book content or credentials; the v3.10.0 re-audit is source-only, so run the live checks before relying on a newly consumed field.
+Use the [v3.12.0 source tree](https://github.com/bookorbit/bookorbit/tree/48148657b81194c82f5368d5b78a68339d5014cb) as the primary contract source. Individual pages link directly to raw shared types and server code at `v3.10.0`. Controller route and DTO validation establish accepted inputs; shared types plus service/DTO response mapping establish payload fields. The original sanitized live audit (v3.2.0) verified deployment/version and representative responses without storing real book content or credentials; the v3.10.0 re-audit is source-only, so run the live checks before relying on a newly consumed field.
 
 ## Writes
 

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { isDateKey } from "./query-schema.js";
 
 /**
- * Write tool inputs, audited against BookOrbit v3.10.0 DTOs. Every bulk write
+ * Write tool inputs, audited against BookOrbit v3.12.0 DTOs. Every bulk write
  * sends explicit `bookIds` only (never a `query` selection), de-duplicated.
  */
 
@@ -102,11 +102,11 @@ export const setRatingInputShape = {
   bookIds: writeBookIds,
   rating: z
     .number()
-    .int()
-    .min(1)
+    .min(0.5)
     .max(5)
+    .multipleOf(0.5)
     .nullable()
-    .describe("Whole stars 1-5, or null to clear the rating. Required."),
+    .describe("Stars 0.5-5 in half-star steps, or null to clear the rating. Required."),
 };
 export const setRatingInputSchema = z.object(setRatingInputShape);
 export type SetRatingInput = z.input<typeof setRatingInputSchema>;

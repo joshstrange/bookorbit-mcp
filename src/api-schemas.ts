@@ -20,6 +20,8 @@ const membership = z
     seriesIndex: nullableString,
     displayOrder: z.number().optional(),
     expectedBookCount: nullableNumber.optional(),
+    unit: z.string().nullish(),
+    volumeIndex: z.string().nullish(),
   })
   .passthrough();
 const customValue = z
@@ -66,6 +68,10 @@ const metadata = {
   seriesMemberships: z.array(membership).optional(),
   readStatus: status.nullable().optional(),
   rating: nullableNumber.optional(),
+  /** A half-star rating; `rating` then holds it rounded up. Null for whole stars. */
+  ratingExact: nullableNumber.optional(),
+  seriesUnit: nullableString.optional(),
+  seriesVolumeIndex: nullableString.optional(),
   pageCount: nullableNumber.optional(),
   personalNote: nullableString.optional(),
   personalNoteUpdatedAt: nullableString.optional(),
@@ -304,6 +310,17 @@ export const seriesSchema = z
     nextBookId: id.nullable().optional(),
     nextIndex: nullableString.optional(),
     nextTitle: nullableString.optional(),
+    nextUnit: z.string().nullish(),
+    nextVolumeIndex: z.string().nullish(),
+    unitCounts: z
+      .object({ volume: z.number(), chapter: z.number(), issue: z.number() })
+      .passthrough()
+      .nullish(),
+    chapterReadCount: z.number().nullish(),
+    chapterGapPositions: z
+      .array(z.object({ index: z.number(), volumeIndex: nullableString }).passthrough())
+      .nullish(),
+    chapterGapPositionCount: z.number().nullish(),
     workCount: z.number().nullish(),
     ownedVolumeCount: z.number().nullish(),
     readVolumeCount: z.number().nullish(),
@@ -355,6 +372,7 @@ export const annotationSchema = z
     createdAt: z.string(),
     updatedAt: nullableString.optional(),
     pdf: z.unknown().optional(),
+    page: z.object({ page: z.number().int().nonnegative() }).passthrough().nullish(),
     starredAt: z.string().nullish(),
   })
   .passthrough();
@@ -439,6 +457,7 @@ export const attemptsPageSchema = z
           externalProvider: nullableString,
           externalId: nullableString,
           rating: z.number().nullish(),
+          ratingExact: z.number().nullish(),
           totalSessions: z.number(),
           totalSeconds: z.number(),
           createdAt: z.string(),
@@ -516,6 +535,8 @@ export const nextBookSchema = z
         format: z.string(),
         title: nullableString,
         seriesIndex: nullableString,
+        seriesUnit: z.string().nullish(),
+        seriesVolumeIndex: z.string().nullish(),
       })
       .passthrough()
       .nullable(),
@@ -623,6 +644,7 @@ const readingHistoryItemSchema = z
     seconds: z.number(),
     sources: z.array(z.string()).optional(),
     rating: nullableNumber.optional(),
+    ratingExact: nullableNumber.optional(),
     highlightCount: z.number().optional(),
     journalCount: z.number().optional(),
     removedAt: nullableString.optional(),

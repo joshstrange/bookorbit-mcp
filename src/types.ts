@@ -40,6 +40,7 @@ export interface BookDetail {
   seriesMemberships?: SeriesMembership[];
   readStatus?: ReadStatus | null;
   rating?: number | null;
+  ratingExact?: number | null;
   personalNote?: string | null;
   personalNoteUpdatedAt?: string | null;
   pageCount?: number | null;
@@ -140,6 +141,8 @@ export interface Annotation {
   updatedAt?: string | null;
   jumpFileFormat?: string | null;
   pdf?: unknown;
+  /** A note on a whole comic or DjVu page (zero-based); such a note has no text. */
+  page?: { page: number } | null;
   bookId: number;
   cfi: string | null;
   jumpFileId: number | null;
@@ -249,6 +252,10 @@ export interface BookListItem {
   seriesId?: number | null;
   seriesName?: string | null;
   seriesIndex?: string | null;
+  /** volume, chapter or issue; null when unclassified. */
+  seriesUnit?: string | null;
+  /** The volume (run) a chapter or issue belongs to. */
+  seriesVolumeIndex?: string | null;
   authors: string[];
   files?: Array<{
     id: number;
@@ -291,6 +298,16 @@ export interface SeriesSummary {
   nextBookId?: number | null;
   nextIndex?: string | null;
   nextTitle?: string | null;
+  nextUnit?: string | null;
+  nextVolumeIndex?: string | null;
+  unitCounts?: { volume: number; chapter: number; issue: number } | null;
+  chapterReadCount?: number | null;
+  /**
+   * Missing chapters or issues with their run. `gaps` covers volumes, or repeats
+   * these in a series that has only chapters or issues.
+   */
+  chapterGapPositions?: Array<{ index: number; volumeIndex: string | null }> | null;
+  chapterGapPositionCount?: number | null;
   name: string;
   bookCount: number;
   readCount: number;
@@ -408,6 +425,7 @@ export const METADATA_FACET_KINDS = [
   "publishers",
   "languages",
   "narrators",
+  "story-arcs",
   "collections",
 ] as const;
 export type MetadataFacetKind = (typeof METADATA_FACET_KINDS)[number];
@@ -586,6 +604,8 @@ export interface SeriesMembership {
   seriesId: number;
   seriesName: string;
   seriesIndex: string | null;
+  unit?: string | null;
+  volumeIndex?: string | null;
   [key: string]: unknown;
 }
 export interface CustomMetadataValue {
@@ -644,8 +664,9 @@ export interface ReadingAttemptsPage {
     origin: string;
     externalProvider: string | null;
     externalId: string | null;
-    /** This read's own 1–5 stars; null when unrated. */
+    /** This read's own stars; null when unrated. */
     rating?: number | null;
+    ratingExact?: number | null;
     totalSessions: number;
     totalSeconds: number;
     createdAt: string;

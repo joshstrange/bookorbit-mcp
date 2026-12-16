@@ -33,6 +33,37 @@ export function hasEpubFile(files?: BookListItem["files"]): boolean {
   return (files ?? []).some((f) => f.format?.toLowerCase() === "epub");
 }
 
+/**
+ * A personal rating in half stars. BookOrbit sends a fractional rating as
+ * `ratingExact`, with `rating` rounded up to a whole star.
+ */
+export function exactRating(r: {
+  rating?: number | null;
+  ratingExact?: number | null;
+}): number | null {
+  return r.ratingExact ?? r.rating ?? null;
+}
+
+/** Missing numbers named per list in a series' detail; the count gives the total. */
+const SERIES_GAP_LIMIT = 50;
+
+/**
+ * Bound a series' detail: BookOrbit lists every missing number, up to
+ * thousands. Drops `chapterGaps`, which repeats `chapterGapPositions`.
+ */
+export function shapeSeriesInfo(info: unknown): unknown {
+  if (!info || typeof info !== "object") return info;
+  const shaped: Record<string, unknown> = { ...info };
+  delete shaped.chapterGaps;
+  for (const key of ["possibleGaps", "chapterGapPositions"]) {
+    const gaps = shaped[key];
+    if (!Array.isArray(gaps)) continue;
+    shaped[key] = gaps.slice(0, SERIES_GAP_LIMIT);
+    shaped[`${key}Count`] = gaps.length;
+  }
+  return shaped;
+}
+
 /** Trim a rich browse-book item to the model-friendly fields. */
 export function shapeBookListItem(b: BookListItem) {
   return {
@@ -51,6 +82,8 @@ export function shapeBookListItem(b: BookListItem) {
       : undefined,
     seriesName: b.seriesName ?? null,
     seriesIndex: b.seriesIndex ?? null,
+    seriesUnit: b.seriesUnit ?? undefined,
+    seriesVolumeIndex: b.seriesVolumeIndex ?? undefined,
     publishedYear: b.publishedYear ?? null,
     genres: b.genres ?? [],
     editionName: b.editionName ?? null,
@@ -126,6 +159,8 @@ export function shapeAnnotation(a: Annotation, markerColor: string) {
     jumpFileFormat: a.jumpFileFormat,
     positionStatus: a.positionStatus,
     pdf: a.pdf,
+    /** 1-based, like the other page numbers the tools return. */
+    notePage: a.page ? a.page.page + 1 : undefined,
     starredAt: a.starredAt,
     createdByMcp: hasMarkerColor(a.color, markerColor),
   };

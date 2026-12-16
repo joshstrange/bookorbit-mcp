@@ -13,7 +13,7 @@ MCP tool: `list_annotations(page?, pageSize?, …)`. The HTTP endpoint returns `
 | `page`, `pageSize`            | One-based page and bounded size.                                   |
 | `bookId`                      | Positive book ID.                                                  |
 | `search`, `chapter`           | Text/note search (maximum 200 chars), chapter title (maximum 500). |
-| `colors`, `styles`, `origins` | Comma-separated values; origins are web/koreader/kobo.             |
+| `colors`, `styles`, `origins` | Comma-separated values; origins are web/koreader/kobo/import.      |
 | `dateFrom`, `dateTo`          | ISO date/time bounds.                                              |
 | `hasNote`, `needsReview`      | Boolean note/review filters.                                       |
 | `status`                      | `active` or `trashed`.                                             |
@@ -64,11 +64,13 @@ Per-book stats retain total/color/origin counts, notes/review counts, chapter ti
 
 ## Annotation locations and timestamps
 
+**Page notes (v3.11).** A note on a whole comic or DjVu page has `page: { page }`, a zero-based index, with empty `text` and null `cfi`. The MCP returns it as `notePage`, counted from 1, and leaves the field out for other annotations. The MCP does not create page notes. **Imports (v3.12).** Annotations read from a file have origin `import`.
+
 Shared annotation items preserve IDs, `cfi`, nullable `jumpFileId` and `pageno`, text, color, style, note, chapter title/index, origin, `positionStatus`, `highlightedAt`, `createdAt`, nullable/optional `updatedAt`, and PDF position data where supplied. Position status is `exact`, `repaired`, `failed`, `pending`, or null. `highlightedAt` records the source highlight time, which can differ from local creation time.
 
 BookOrbit annotation chapter indices/CFIs describe its reader model. They are not MCP `list_chapters`/`get_chapter` TOC-section indices. Use locators and titles for context rather than substituting an annotation index as an MCP chapter number. To relate them, call `list_chapters` with `includeLocators: true`: each MCP section reports its `spineHref` and `startAnchor`/`endAnchor`, so a CFI's spine item and target ID can be matched to the section that contains it. Preserving PDF location metadata does not add PDF text extraction.
 
-Verified against [annotation types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/packages/types/src/annotation.ts), [response DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/annotation/dto/annotation-response.dto.ts), [hub DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/annotation/dto/annotation-hub.dto.ts), [per-book DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/annotation/dto/annotation-query.dto.ts), [hub service](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/annotation/annotation-hub.service.ts), and [per-book controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.10.0/server/src/modules/annotation/annotation.controller.ts).
+Verified against [annotation types](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.12.0/packages/types/src/annotation.ts), [response DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.12.0/server/src/modules/annotation/dto/annotation-response.dto.ts), [hub DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.12.0/server/src/modules/annotation/dto/annotation-hub.dto.ts), [per-book DTO](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.12.0/server/src/modules/annotation/dto/annotation-query.dto.ts), [hub service](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.12.0/server/src/modules/annotation/annotation-hub.service.ts), and [per-book controller](https://raw.githubusercontent.com/bookorbit/bookorbit/v3.12.0/server/src/modules/annotation/annotation.controller.ts).
 
 ## Writes
 

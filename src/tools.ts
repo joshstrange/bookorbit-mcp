@@ -19,7 +19,9 @@ import {
   fail,
   okImage,
   shapeBookListItem,
+  shapeSeriesInfo,
   shapeRelatedBook,
+  exactRating,
   shapeAnnotation,
   shapeLinkedBook,
 } from "./tool-utils.js";
@@ -197,7 +199,7 @@ export function registerTools(
           seriesId: b.seriesId,
           seriesMemberships: b.seriesMemberships,
           readStatus: b.readStatus,
-          rating: b.rating,
+          rating: exactRating(b),
           personalNote: b.personalNote,
           pageCount: b.pageCount,
           isbn10: b.isbn10,
@@ -463,7 +465,7 @@ export function registerTools(
       title: "List annotations",
       annotations: READ_ONLY_ANNOTATIONS,
       description:
-        "Search the user's live highlights and notes across the library, with 1-based pagination and optional book, text, source/style/color, date, note/review and trash filters. Location chapter indices are the reader's, not this MCP's TOC-section indices. createdByMcp is true for annotations carrying this MCP's marker color (written through this MCP).",
+        "Search the user's live highlights and notes across the library, with 1-based pagination and optional book, text, source/style/color, date, note/review and trash filters. Location chapter indices are the reader's, not this MCP's TOC-section indices. A note on a whole comic or DjVu page has empty text and notePage, its 1-based page number. createdByMcp is true for annotations carrying this MCP's marker color (written through this MCP).",
       inputSchema: annotationHubInputShape,
     },
     async (opts) =>
@@ -506,7 +508,7 @@ export function registerTools(
       title: "Get a book's annotations",
       annotations: READ_ONLY_ANNOTATIONS,
       description:
-        "Read a bounded page of the user's annotations for a book, in server position order by default. annotationCount is the total matching count; page/pageSize navigate results. Preserve CFI/file locators; chapterIndex is the BookOrbit reader index, not the MCP section index. createdByMcp is true for annotations carrying this MCP's marker color (written through this MCP).",
+        "Read a bounded page of the user's annotations for a book, in server position order by default. annotationCount is the total matching count; page/pageSize navigate results. Preserve CFI/file locators; chapterIndex is the BookOrbit reader index, not the MCP section index. A note on a whole comic or DjVu page has empty text and notePage, its 1-based page number. createdByMcp is true for annotations carrying this MCP's marker color (written through this MCP).",
       inputSchema: { bookId: z.number().int().positive(), ...bookAnnotationInputShape },
     },
     async ({ bookId, ...opts }) =>
@@ -562,7 +564,7 @@ export function registerTools(
         "Typeahead lookup over the library's metadata facets — use it to resolve the exact " +
         "spelling of a name before browsing/filtering (e.g. find the real author or series " +
         "name to feed elsewhere). Pick a 'kind': authors, series, publishers, languages, " +
-        "narrators, or the user's own collections (each returns { name }), or genres / tags " +
+        "narrators, story-arcs (comics), or the user's own collections (each returns { name }), or genres / tags " +
         "(which also return a filterable { id, name }). Matching is a case- and " +
         "accent-insensitive 'contains' match on 'q', capped at ~15 results (20 for " +
         "collections). 'q' is required — an empty/whitespace 'q' returns [].",
@@ -587,7 +589,7 @@ export function registerTools(
       title: "List series",
       annotations: READ_ONLY_ANNOTATIONS,
       description:
-        "Browse series with name/author/library, completion/gap filters and sorting. Public pages start at one. Resolve a series ID for get_series_books or get_next_series_book.",
+        "Browse series with name/author/library, completion/gap filters and sorting. Public pages start at one. Resolve a series ID for get_series_books or get_next_series_book. unitCounts counts volumes (with unclassified books), chapters and issues. chapterGapPositions lists missing chapters or issues, each with the volume it belongs to (volumeIndex). volumes and gaps (missing numbers) cover volumes. In a series of only chapters or issues they describe those instead, so do not add the two gap lists together. Both gap lists stop at 8; gapCount and chapterGapPositionCount are the totals.",
       inputSchema: seriesInputShape,
     },
     async (opts) =>
@@ -615,6 +617,12 @@ export function registerTools(
             nextBookId: v.nextBookId,
             nextIndex: v.nextIndex,
             nextTitle: v.nextTitle,
+            nextUnit: v.nextUnit ?? undefined,
+            nextVolumeIndex: v.nextVolumeIndex ?? undefined,
+            unitCounts: v.unitCounts ?? undefined,
+            chapterReadCount: v.chapterReadCount ?? undefined,
+            chapterGapPositions: v.chapterGapPositions ?? undefined,
+            chapterGapPositionCount: v.chapterGapPositionCount ?? undefined,
             workCount: v.workCount,
             ownedVolumeCount: v.ownedVolumeCount,
             readVolumeCount: v.readVolumeCount,
@@ -630,7 +638,7 @@ export function registerTools(
       title: "Get books in a series",
       annotations: READ_ONLY_ANNOTATIONS,
       description:
-        "Browse books in a series with its summary, exact string series indices, sorting and 1-based pagination. EPUB availability refers to attached files.",
+        "Browse books in a series with its summary, exact string series indices, sorting and 1-based pagination. Volumes and unclassified books come before chapters and issues; seriesUnit says which a book is (absent when unclassified) and seriesVolumeIndex the volume a chapter or issue belongs to. `unit` keeps one group. In seriesInfo, possibleGaps covers missing volumes and chapterGapPositions missing chapters and issues; each stops at 50 with its total in possibleGapsCount or chapterGapPositionsCount. In a series of only chapters or issues possibleGaps describes those instead, so do not add the two together. EPUB availability refers to attached files.",
       inputSchema: { seriesId: z.number().int().positive(), ...seriesBooksInputShape },
     },
     async ({ seriesId, ...opts }) =>
@@ -642,7 +650,7 @@ export function registerTools(
           bookTotal: res.bookTotal,
           page: res.page,
           size: res.size,
-          seriesInfo: res.seriesInfo,
+          seriesInfo: shapeSeriesInfo(res.seriesInfo),
           books: res.items.map(shapeBookListItem),
         });
       }),
@@ -1144,7 +1152,8 @@ export function registerTools(
         "the richer get_reading_statistic charts. Pick a 'kind':\n" +
         "- Goals & momentum: reading-streak, reading-goal, year-projection, monthly-challenge.\n" +
         "- Reading profile: reading-rhythm (14-day series), reading-dna, diversity-score.\n" +
-        "- Nudges / recommendations: neglected-gems (highly-rated but unread), long-wait " +
+        "- Nudges / recommendations: neglected-gems (highly-rated but unread; " +
+        "its ratings are rounded up to whole stars, get_book has the exact one), long-wait " +
         "(longest-unread), highlight-of-the-day (one of the user's own annotations).\n" +
         "- Overview: library-overview (aggregate totals across all libraries).\n" +
         "(For the 'currently reading' card use list_currently_reading; for the user's " +
