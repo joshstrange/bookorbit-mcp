@@ -74,10 +74,11 @@ import type {
   ReadingSessionsPage,
   RelatedBook,
   SeriesSummary,
-  StatisticsSummary,
+  LibraryOverview,
   UserStatisticsSummary,
   UserStatKind,
 } from "./types.js";
+import { userStatRequest, type UserStatOptions } from "./statistics.js";
 import { UNGUARDED_WIDGET_KINDS } from "./types.js";
 import type { TaxonomySummary } from "./api-schemas.js";
 
@@ -1466,8 +1467,8 @@ export class BookOrbitClient {
   // --- statistics & libraries (live, uncached) -----------------------------
 
   /** Library-wide totals. */
-  async getStatisticsSummary(): Promise<StatisticsSummary> {
-    return this.getJson<StatisticsSummary>(`/statistics/summary`);
+  async getLibraryOverview(): Promise<LibraryOverview> {
+    return this.getJson<LibraryOverview>(`/statistics/library-overview`);
   }
 
   /** The user's personal reading totals. */
@@ -1485,52 +1486,25 @@ export class BookOrbitClient {
     return this.getJson<unknown>(`/metadata/${kind}?${params}`);
   }
 
-  /**
-   * One library-wide statistics chart (distributions, timelines, top-N, gauges).
-   * Optionally scoped to `libraryIds`. Only `books-added-over-time` honors
-   * `granularity`/`range`. Pre-aggregated body is passed through as-is.
-   */
+  /** One library-wide statistic, optionally scoped to `libraryIds`. */
   async getLibraryStatistic(
     kind: LibraryStatKind,
-    opts?: {
-      libraryIds?: number[];
-      granularity?: "monthly" | "yearly";
-      range?: "last-year" | "last-5-years" | "all-time";
-    },
+    libraryIds?: number[],
   ): Promise<unknown> {
-    const params = statsParams(opts?.libraryIds);
-    if (opts?.granularity != null) params.set("granularity", opts.granularity);
-    if (opts?.range != null) params.set("range", opts.range);
-    const qs = params.toString();
+    const qs = statsParams(libraryIds).toString();
     return this.getJson<unknown>(`/statistics/${kind}${qs ? `?${qs}` : ""}`);
   }
 
-  /**
-   * One personal reading-statistics chart, optionally scoped to `libraryIds` and a
-   * trailing `days` window. Per-kind extras (`year`/`week`, `comparePrevious`,
-   * `goalBooks`) are forwarded when provided; the server ignores irrelevant ones.
-   * Pre-aggregated body is passed through as-is.
-   */
+  /** One personal reading statistic; `userStatRequest` refuses an input the kind does not take. */
   async getUserStatistic(
     kind: UserStatKind,
-    opts?: {
-      libraryIds?: number[];
-      days?: number;
-      year?: number;
-      week?: number;
-      comparePrevious?: boolean;
-      goalBooks?: number;
-    },
+    { libraryIds, ...opts }: UserStatOptions & { libraryIds?: number[] } = {},
   ): Promise<unknown> {
-    const params = statsParams(opts?.libraryIds);
-    if (opts?.days != null) params.set("days", String(opts.days));
-    if (opts?.year != null) params.set("year", String(opts.year));
-    if (opts?.week != null) params.set("week", String(opts.week));
-    if (opts?.comparePrevious != null)
-      params.set("comparePrevious", String(opts.comparePrevious));
-    if (opts?.goalBooks != null) params.set("goalBooks", String(opts.goalBooks));
-    const qs = params.toString();
-    return this.getJson<unknown>(`/user-statistics/${kind}${qs ? `?${qs}` : ""}`);
+    const { path, params } = userStatRequest(kind, opts);
+    const query = statsParams(libraryIds);
+    for (const [key, value] of params) query.set(key, value);
+    const qs = query.toString();
+    return this.getJson<unknown>(`/user-statistics/${path}${qs ? `?${qs}` : ""}`);
   }
 
   /**

@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server for finding books, reading EPUB and PDF text, and inspecting your library and reading history in a self-hosted [BookOrbit](https://github.com/bookorbit/bookorbit) instance.
 
-MCP **v0.7.0** targets **BookOrbit v3.12.0**. It exposes **63 tools**: 53 read-only tools and 10 write tools, the beta `request_book` and the [writes](#writes) to your own reading state, collections and annotations ([read-only mode](#read-only-mode) registers none of them). Read-only describes the operation: `query_books`, `get_genre_books`, `get_library_facets` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent. Every write's description starts with `WRITE:`.
+MCP **v0.7.0** targets **BookOrbit v3.13.0**. It exposes **63 tools**: 53 read-only tools and 10 write tools, the beta `request_book` and the [writes](#writes) to your own reading state, collections and annotations ([read-only mode](#read-only-mode) registers none of them). Read-only describes the operation: `query_books`, `get_genre_books`, `get_library_facets` and request-availability checks use safe POST queries. MCP tool annotations mark `search_requestable_books`, `search_author_metadata` and `request_book` as open-world, because BookOrbit queries external metadata providers for them; `request_book` is also non-destructive and non-idempotent. Every write's description starts with `WRITE:`.
 
 ## How it works
 
@@ -76,8 +76,8 @@ Tool errors keep BookOrbit's status, path and message. Known failures add a one-
 | `get_reading_history_summary(year?, quarter?)`                                               | Totals, records, outcomes, formats, sources and goal for a year, quarter or all time.                                  |
 | `get_reading_history_marks(attemptId)`                                                       | A read's highlight and journal preview (at most 3 and 2) with total counts.                                            |
 | `get_library_stats()` / `get_reading_stats()`                                                | Library and personal reading totals.                                                                                   |
-| `get_library_statistic(kind, libraryIds?)`                                                   | A library distribution, timeline, top-N chart, or metadata gauge; up to 100 `libraryIds`.                              |
-| `get_reading_statistic(kind, days?, …)`                                                      | Personal reading charts with per-kind options.                                                                         |
+| `get_library_statistic(kind, libraryIds?, granularity?)`                                     | Formats, storage, genres, series, authors, growth, metadata health and more; up to 100 `libraryIds`.                   |
+| `get_reading_statistic(kind, period?, …)`                                                    | Personal reading by year, day, hour, genre or book, for a year or the last 12 months.                                  |
 | `get_dashboard_widget(kind)`                                                                 | Headline widgets such as streak, goal and projection. Use `list_annotations` for highlights.                           |
 
 See [attempts](docs/api/reading-attempts.md), [reading history](docs/api/reading-history.md) and [grouped progress](docs/api/reading-progress.md) for exact contracts. Reading history pages are translated to BookOrbit's offset/limit, and since BookOrbit v3.10 linked editions count as one work (finishing a second edition is a reread). Since BookOrbit v3.7 the reading-activity routes accept only App-Attested iOS/Android requests, so the removed `get_reading_activity` has no direct replacement; the reading-history tools replace it where possible ([reading activity](docs/api/reading-activity.md)). The dashboard widgets with the same guard are fetched through the unguarded widget batch instead ([dashboard](docs/api/dashboard.md)).
@@ -170,7 +170,7 @@ When series are collapsed, book cards retain `seriesId` and a compact `collapsed
 
 ## Requirements and configuration
 
-Use BookOrbit **v3.12.0** with an account that can access the desired libraries. The server runs locally for one configured user. Older-server compatibility is outside this release's scope. Node.js 20 or later is required; PDF text needs Node 20.19 or later (pdf.js's requirement), and the container uses Node 24.
+Use BookOrbit **v3.13.0** with an account that can access the desired libraries. The server runs locally for one configured user. Older-server compatibility is outside this release's scope. Node.js 20 or later is required; PDF text needs Node 20.19 or later (pdf.js's requirement), and the container uses Node 24.
 
 Set environment variables, or use a gitignored local `.env` (see `.env.example`):
 

@@ -41,10 +41,13 @@ import {
   BOOK_SHELF_TYPES,
   DASHBOARD_WIDGET_KINDS,
   LIBRARY_STAT_KINDS,
+  STOP_MEDIA,
+  STOP_STAGES,
   METADATA_FACET_KINDS,
   USER_STAT_KINDS,
   type TextFormat,
 } from "./types.js";
+import { shapeLibraryStatistic, shapeUserStatistic } from "./statistics.js";
 
 /** Default cap on chapter text returned per call (~6k tokens). */
 const DEFAULT_MAX_CHARS = 24_000;
@@ -953,13 +956,14 @@ export function registerTools(
 
       title: "Get library statistics",
       description:
-        "Get library-wide totals: number of books, authors, series, publishers, genres, " +
-        "languages, total storage, the publication-year range, and books added this year.",
+        "Get library-wide totals: books, books added this year, storage in bytes, authors, " +
+        "series, publishers, and the median metadata score (0-100) with how many books score " +
+        "under 50. For genres, languages or publication years use get_library_statistic.",
       inputSchema: {},
     },
     async () =>
       guard(async () => {
-        return ok(await client.getStatisticsSummary());
+        return ok(await client.getLibraryOverview());
       }),
   );
 
@@ -987,45 +991,44 @@ export function registerTools(
 
       title: "Get a library statistic",
       description:
-        "Get one pre-aggregated, library-wide statistics chart (not the user's personal " +
-        "reading — use get_reading_statistic for that; for headline totals use " +
-        "get_library_stats). Pick a 'kind':\n" +
-        "- Distributions: format-distribution, genre-distribution, language-distribution, " +
-        "publication-decade, page-count-distribution, storage-by-format.\n" +
-        "- Top-N & rankings: top-authors, top-series, largest-books.\n" +
-        "- Timelines: books-added-over-time, publication-year-timeline, format-share-over-time.\n" +
-        "- Relationships: genre-cooccurrence, acquisition-lag-scatter.\n" +
-        "- Metadata health: metadata-completeness, library-metadata-completeness, " +
-        "metadata-score-distribution, metadata-freshness-gauge, library-integrity-gauge.\n" +
-        "Optionally restrict to one or more libraryIds. 'granularity' and 'range' apply only " +
-        "to books-added-over-time.",
+        "Get one pre-aggregated, library-wide statistic (not the user's personal reading, " +
+        "except library-read; use get_reading_statistic for that, and get_library_stats for " +
+        "headline totals). Pick a 'kind':\n" +
+        "- Contents: library-formats (books and bytes per format, per library), " +
+        "library-genres (top 12 and which share books), genre-distribution (top 25), " +
+        "library-languages, library-published (books per publication year), library-length " +
+        "(page counts, and listening time in seconds).\n" +
+        "- Rankings: library-authors (top 25), library-publishers (top 10), " +
+        "library-narrators (top 10, with audiobook totals), library-series (top 50, with " +
+        "missing numbers).\n" +
+        "- Storage and growth: library-storage (bytes per format and the 50 biggest books), " +
+        "library-growth (books added per month or year; byFormat follows the order of " +
+        "formats, then every other format).\n" +
+        "- Metadata health: library-health (missing details, score grades, how long ago " +
+        "metadata was fetched, missing files), metadata-score-distribution.\n" +
+        "- library-read: the user's finished, reading, paused and not-started books, per " +
+        "library.\n" +
+        "In library-series, missing covers the first 24 positions of a series and " +
+        "missingCount is the full count.",
       inputSchema: {
         kind: z.enum(LIBRARY_STAT_KINDS).describe("Which library statistic to fetch."),
         libraryIds: z
           .array(z.number().int())
           .max(MAX_LIBRARY_IDS)
           .optional()
-          .describe(
-            "Restrict the aggregation to these library ids (default: all visible).",
-          ),
+          .describe("Restrict to these library ids (default: all shown in Statistics)."),
         granularity: z
           .enum(["monthly", "yearly"])
           .optional()
-          .describe("Only for books-added-over-time. Default monthly."),
-        range: z
-          .enum(["last-year", "last-5-years", "all-time"])
-          .optional()
-          .describe("Only for books-added-over-time. Default all-time."),
+          .describe("Only for library-growth. Default monthly."),
       },
     },
-    async ({ kind, libraryIds, granularity, range }) =>
+    async ({ kind, libraryIds, granularity }) =>
       guard(async () => {
-        const data = await client.getLibraryStatistic(kind, {
-          libraryIds,
-          granularity,
-          range,
-        });
-        return ok({ kind, data });
+        if (granularity && kind !== "library-growth")
+          throw new Error(`${kind} does not take granularity; only library-growth does`);
+        const data = await client.getLibraryStatistic(kind, libraryIds);
+        return ok({ kind, data: shapeLibraryStatistic(kind, data, granularity) });
       }),
   );
 
@@ -1036,41 +1039,58 @@ export function registerTools(
 
       title: "Get a reading statistic",
       description:
-        "Get one pre-aggregated chart of the signed-in user's personal reading activity " +
-        "(derived from reading sessions + progress; for library-wide analytics use " +
-        "get_library_statistic). Pick a 'kind':\n" +
-        "- Activity over time: daily-reading, reading-heatmap, completion-timeline.\n" +
-        "- When they read: peak-hours (by hour), favorite-days (by weekday), " +
-        "session-timeline (one ISO week), session-archetypes.\n" +
-        "- Pace & finishing: reading-pace, completion-latency, completion-race, " +
-        "reading-survival, progress-funnel, goal-trajectory.\n" +
-        "- Breakdowns: genre-reading-time, author-genre-chord, reading-source-distribution.\n" +
-        "Optionally restrict to libraryIds. 'days' is a trailing look-back window (ignored by " +
-        "session-timeline). Per-kind extras: year/week (session-timeline), comparePrevious " +
-        "(progress-funnel), goalBooks (goal-trajectory).",
+        "Get one pre-aggregated view of the signed-in user's personal reading, in their own " +
+        "time zone (for library-wide analytics use get_library_statistic). Pick a 'kind':\n" +
+        "- reading-year: time read against the period before, books finished, goal, streaks " +
+        "and days read.\n" +
+        "- Activity: reading-calendar (time per day, with totals by device, medium and " +
+        "format), reading-day (one day's sessions; needs day), reading-rhythm (time by " +
+        "weekday and hour, 0 = Sunday), session-length, session-timeline (one ISO week's " +
+        "sessions).\n" +
+        "- Books: nightstand (books in progress now, with time left and stalled ones), " +
+        "finished-books (the latest 100; get_reading_history pages through all), genre-hours " +
+        "(time by genre, author and book).\n" +
+        "- Giving up: where-you-stop (how many books reached 25, 50, 75% and the end, against " +
+        "the period before), stopped-books (the books behind one stage; needs stage).\n" +
+        "'period' is a year or last-12-months. Times are in seconds.",
       inputSchema: {
         kind: z.enum(USER_STAT_KINDS).describe("Which reading statistic to fetch."),
         libraryIds: z
           .array(z.number().int())
           .max(MAX_LIBRARY_IDS)
           .optional()
-          .describe("Restrict to these library ids (default: all visible)."),
-        days: z
-          .number()
-          .int()
-          .min(1)
-          .max(3650)
+          .describe("Restrict to these library ids (default: all shown in Statistics)."),
+        period: z
+          .string()
+          .regex(/^(\d{4}|last-12-months)$/)
           .optional()
           .describe(
-            "Trailing look-back window in days. Per-kind default; ignored by session-timeline.",
+            "A four-digit year or last-12-months. Default the current year. Not for reading-day, nightstand or session-timeline.",
           ),
+        day: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional()
+          .describe("Only for reading-day, which requires it: YYYY-MM-DD."),
+        stage: z
+          .enum(STOP_STAGES)
+          .optional()
+          .describe(
+            "Only for stopped-books, which requires it: the furthest the books got, in percent.",
+          ),
+        medium: z
+          .enum(STOP_MEDIA)
+          .optional()
+          .describe("Only for stopped-books. Default all."),
         year: z
           .number()
           .int()
           .min(1970)
           .max(2100)
           .optional()
-          .describe("Only for session-timeline: ISO week-year. Default current."),
+          .describe(
+            "Only for session-timeline: ISO week-year. Default current. Elsewhere use period.",
+          ),
         week: z
           .number()
           .int()
@@ -1078,32 +1098,12 @@ export function registerTools(
           .max(53)
           .optional()
           .describe("Only for session-timeline: ISO week number. Default current."),
-        comparePrevious: z
-          .boolean()
-          .optional()
-          .describe(
-            "Only for progress-funnel: also compute the previous window. Default false.",
-          ),
-        goalBooks: z
-          .number()
-          .int()
-          .min(1)
-          .max(240)
-          .optional()
-          .describe("Only for goal-trajectory: annual books goal. Default 12."),
       },
     },
-    async ({ kind, libraryIds, days, year, week, comparePrevious, goalBooks }) =>
+    async ({ kind, ...opts }) =>
       guard(async () => {
-        const data = await client.getUserStatistic(kind, {
-          libraryIds,
-          days,
-          year,
-          week,
-          comparePrevious,
-          goalBooks,
-        });
-        return ok({ kind, data });
+        const data = await client.getUserStatistic(kind, opts);
+        return ok({ kind, data: shapeUserStatistic(kind, data) });
       }),
   );
 

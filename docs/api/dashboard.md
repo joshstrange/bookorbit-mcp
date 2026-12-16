@@ -58,6 +58,12 @@ as a tool error. `data: null` with `failed: false` is a legitimate empty result 
 }
 ```
 
+**Since v3.13** the batch answers carry more than the GETs: `finishedBooks` and `projectedBooks` on
+`reading-goal`, `startDate` and `dailyMinutes` on `reading-streak`, `others` on
+`highlight-of-the-day`, `books` on `monthly-challenge`. The MCP passes them through. The batch also
+accepts eight new widgets (`time-to-read`, `pick-for-me`, `your-week`, `your-series`, `your-authors`,
+`where-were-we`, `on-its-way`, `get-started`), which `get_dashboard_widget` does not offer.
+
 Verified against the v3.10.0
 [controller](https://github.com/bookorbit/bookorbit/blob/v3.10.0/server/src/modules/dashboard/dashboard.controller.ts),
 [batch DTO](https://github.com/bookorbit/bookorbit/blob/v3.10.0/server/src/modules/dashboard/dto/dashboard-widget-batch.dto.ts)
