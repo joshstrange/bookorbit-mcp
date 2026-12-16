@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Container image: each tag now covers linux/amd64 and linux/arm64 (requested in issue #6); tags up to `v0.6.2` stay amd64 only. Each platform builds on a native runner and must pass `scripts/image-check.sh` (pdf.js's native canvas loads, and HTTP mode answers `/health` and `tools/list`) before any tag moves. CI runs the same check on pull requests without pushing. The canvas check is an idea from Alxleo's downstream image tests.
+
 ## 0.6.2 — 2026-11-27
 
 - Security: a bearer token could reach tool text. A CR, LF or NUL inside `BOOKORBIT_TOKEN` made Node's `Headers` throw `Headers.set: "Bearer …" is an invalid header value.`, and the tool error printed that message, token included (this predates 0.6.1). `BOOKORBIT_API_KEY` and `BOOKORBIT_TOKEN`, when set (a token that loses to an API key included), must now be visible ASCII after trimming: a value with an inner line break, tab, space, NUL or other control character, or a non-ASCII character, stops startup with an error that names the variable and never shows the value. Such a value never worked, but a token that loses to an API key used to be ignored and is now refused. The access token in an SSO session file or a login/refresh response is held to the same rule (the file is skipped as malformed; a response is an `Invalid BookOrbit response` error naming only the field), and the client refuses to send any other credential that breaks it. A raw fetch message with no cause code is logged and shown without its query string, and a quoted header value, a `Bearer`/`Basic` credential, a `bok_` key, a JWT or a long token-like run is replaced by `[redacted]` in tool errors and stderr.
