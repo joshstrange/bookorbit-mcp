@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 — 2026-12-18
 
 - Uploading books (requested in issue #10): in HTTP mode with the new `MCP_PUBLIC_URL` set, the write tool `create_upload_url(libraryId, filename, folderId?)` returns a one-time URL, and `PUT /upload/<token>` (`curl -T`) adds one EPUB or PDF to the library and returns its `bookId`. The URL expires after 15 minutes. Without `MCP_PUBLIC_URL`, in stdio mode and in read-only mode there is no new tool or route.
 

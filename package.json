@@ -1,6 +1,6 @@
 {
   "name": "bookorbit-mcp",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "MCP server that exposes the text of ebooks managed by BookOrbit to LLMs, without overwhelming them.",
   "type": "module",
   "license": "MIT",
