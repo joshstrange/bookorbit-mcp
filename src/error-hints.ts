@@ -32,6 +32,8 @@ const CODE_HINTS: Record<string, string> = {
     "finishedAt cannot be after today in the user's BookOrbit timezone; pass an earlier date or omit it.",
   READING_DATES_STATUS_CONFLICT:
     "finishedAt goes only with read, skimmed or abandoned, and unread or want_to_read take no dates.",
+  UPLOAD_DESTINATION_CONFLICT:
+    "BookOrbit already has a file at that place in the library, so nothing was added; find the existing book with search_books, or use another filename.",
   SUBMIT_DEFAULT_LIBRARY_UNREACHABLE:
     "The default destination is not reachable for this account; pass targetLibraryId from list_libraries.",
 };
@@ -156,7 +158,7 @@ const NETWORK_HINTS: Record<string, string> = {
 /** A one-line hint for a request that got no response, by its cause code. */
 export function networkHint(error: UpstreamNetworkError): string {
   if (error.timedOut)
-    return "BookOrbit did not answer within 30 s; check that it is running and not overloaded.";
+    return `BookOrbit did not answer within ${error.timeoutMs / 1000} s; check that it is running and not overloaded.`;
   const hint = NETWORK_HINTS[error.detail];
   if (hint) return hint;
   if (TLS_CERTIFICATE_CODES.has(error.detail) || /CERT|SSL|TLS/.test(error.detail))

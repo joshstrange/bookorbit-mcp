@@ -306,6 +306,27 @@ export interface HttpConfig {
   port: number;
   /** Accepted `Host` values for /mcp, lower-cased; undefined means no Host check. */
   allowedHosts?: string[];
+  /** MCP_PUBLIC_URL without a trailing slash; unset means no uploads. */
+  publicUrl?: string;
+}
+
+/** MCP_PUBLIC_URL: the http(s) address where clients reach this server's /upload route. */
+function publicBaseUrl(env: NodeJS.ProcessEnv): string | undefined {
+  const raw = env.MCP_PUBLIC_URL?.trim();
+  if (!raw) return undefined;
+  const url = URL.canParse(raw) ? new URL(raw) : undefined;
+  if (
+    !url ||
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  )
+    throw new Error(
+      "MCP_PUBLIC_URL must be an http or https URL without credentials, a query or a fragment (for example https://bookorbit-mcp.example.com).",
+    );
+  return url.toString().replace(/\/+$/, "");
 }
 
 /** A DNS name or IPv4 address, or a bracketed IPv6 address, with an optional port. */
@@ -313,7 +334,8 @@ const ALLOWED_HOST_PATTERN = /^(?:\[[0-9a-f:.]+\]|[a-z0-9_.-]+)(?::(\d{1,5}))?$/
 
 /**
  * Listener settings for HTTP mode (`MCP_HTTP_HOST`, `MCP_HTTP_PORT`) and the
- * optional `MCP_ALLOWED_HOSTS` list (comma-separated `host[:port]`).
+ * optional `MCP_ALLOWED_HOSTS` list (comma-separated `host[:port]`) and
+ * `MCP_PUBLIC_URL`.
  */
 export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpConfig {
   const host = env.MCP_HTTP_HOST?.trim() || "0.0.0.0";
@@ -336,7 +358,13 @@ export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpConfig
         `MCP_ALLOWED_HOSTS entries must be host or host:port, comma-separated (got "${entry}").`,
       );
   }
-  return { host, port, ...(allowedHosts.length ? { allowedHosts } : {}) };
+  const publicUrl = publicBaseUrl(env);
+  return {
+    host,
+    port,
+    ...(allowedHosts.length ? { allowedHosts } : {}),
+    ...(publicUrl ? { publicUrl } : {}),
+  };
 }
 
 const AUTH_VARIABLE: Record<AuthMode, string> = {

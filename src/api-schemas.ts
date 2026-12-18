@@ -750,3 +750,25 @@ export type ReadingProgressEntry = z.infer<typeof readingProgressEntrySchema>;
 export const readingProgressListSchema = z
   .object({ items: z.array(readingProgressEntrySchema) })
   .passthrough();
+
+/** GET /uploads/capabilities (`UploadCapabilitiesResponse`), the fields used here. */
+export const uploadCapabilitiesSchema = z.object({
+  maxFileSizeBytes: z.number().positive(),
+  canUploadToLibrary: z.boolean(),
+  libraries: z.array(
+    z.object({
+      id: z.number(),
+      name: z.string(),
+      allowedFormats: z.array(z.string()),
+      folders: z.array(z.object({ id: z.number(), name: z.string() })),
+    }),
+  ),
+});
+
+/** POST /libraries/{id}/upload (`UploadResult`). */
+export const uploadResultSchema = z.object({
+  bookId: z.number().int().positive(),
+  filename: z.string(),
+  format: z.string(),
+  sizeBytes: z.number(),
+});

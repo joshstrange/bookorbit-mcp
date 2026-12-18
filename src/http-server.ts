@@ -1,22 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { DRAIN_AFTER_REFUSAL_MS, drainFor, sendJson } from "./http-util.js";
 
 /** Largest accepted POST /mcp body. */
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
-/** How long an oversized upload may keep streaming after its 413. */
-const DRAIN_AFTER_413_MS = 5_000;
 
 class BodyTooLargeError extends Error {}
-
-function sendJson(res: ServerResponse, status: number, body: unknown, extra = {}): void {
-  if (res.headersSent) {
-    res.end();
-    return;
-  }
-  res.writeHead(status, { "content-type": "application/json", ...extra });
-  res.end(JSON.stringify(body));
-}
 
 function rpcError(res: ServerResponse, status: number, code: number, message: string) {
   sendJson(res, status, { jsonrpc: "2.0", error: { code, message }, id: null });
@@ -50,29 +40,18 @@ function readBody(req: IncomingMessage, limit: number): Promise<string> {
   });
 }
 
-/** Resolve when `req` has been fully read, or after `ms`, whichever is first. */
-function drainFor(req: IncomingMessage, ms: number): Promise<void> {
-  if (req.readableEnded) return Promise.resolve();
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    timer.unref();
-    const done = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    req.once("end", done);
-    req.once("error", done);
-    req.once("close", done);
-    req.resume();
-  });
-}
-
 export interface McpHttpOptions {
   /**
    * Accepted `Host` values for /mcp (`host` or `host:port`, lower-case). A
    * name without a port matches any port. Undefined or empty: no Host check.
    */
   allowedHosts?: readonly string[];
+  /** Serves /upload/<token>; without it the route does not exist. */
+  upload?: {
+    handle: (req: IncomingMessage, res: ServerResponse, token: string) => Promise<void>;
+    /** MCP_PUBLIC_URL's host, accepted on /upload beside `allowedHosts`. */
+    publicHost: string;
+  };
 }
 
 /** Split a Host header into a lower-cased name and port; IPv6 keeps its brackets. */
@@ -99,7 +78,8 @@ function hostAllowed(header: string | undefined, allowed: readonly string[]): bo
  * sending `Origin`, which the gateway never does, so any /mcp request with
  * an Origin is refused. With `allowedHosts`, a /mcp request whose Host is
  * not listed is refused too. /health is exempt from both checks, because
- * Docker's healthcheck calls it on 127.0.0.1.
+ * Docker's healthcheck calls it on 127.0.0.1. /upload gets both checks, and
+ * also accepts the public URL's own host.
  */
 export function createMcpHttpHandler(
   build: () => McpServer,
@@ -115,6 +95,21 @@ export function createMcpHttpHandler(
         return;
       }
       sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    const uploadToken = /^\/upload\/([\w-]+)$/.exec(path)?.[1];
+    if (options.upload && uploadToken) {
+      const hosts = allowedHosts && [...allowedHosts, options.upload.publicHost];
+      if (
+        req.headers.origin !== undefined ||
+        (hosts && !hostAllowed(req.headers.host, hosts))
+      ) {
+        req.resume();
+        sendJson(res, 403, { ok: false, error: "Forbidden: Origin or Host refused." });
+        return;
+      }
+      await options.upload.handle(req, res, uploadToken);
       return;
     }
 
@@ -154,7 +149,7 @@ export function createMcpHttpHandler(
         // Answer once the upload has drained (so the client can read the 413),
         // or after a deadline; then close the socket so an endless upload
         // can't hold it open.
-        await drainFor(req, DRAIN_AFTER_413_MS);
+        await drainFor(req, DRAIN_AFTER_REFUSAL_MS);
         res.setHeader("connection", "close");
         res.on("finish", () => req.destroy());
         rpcError(res, 413, -32600, `Request body exceeds ${MAX_BODY_BYTES} bytes.`);

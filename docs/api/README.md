@@ -39,6 +39,7 @@ All examples are synthetic placeholders. Nullable fields stay nullable, series i
 | [Dashboard](dashboard.md)                                       | Widget batch, App Attest routing, resume IDs, shelf envelope                  |
 | [Server info](server-info.md)                                   | `/health`, `/app-info` version and features, `/auth/me` identity              |
 | [Collection writes](collections.md#writes)                      | Create, update, delete, add/remove books; ownership and 409/403/404 handling  |
+| [Book uploads](uploads.md)                                      | Upload capabilities, the library upload, and the MCP's one-time upload URL    |
 | [Reading-state writes](reading-state-writes.md)                 | `bulk-set-status` and `bulk-set-rating`: selection, side effects, permissions |
 | [Annotation writes](annotations.md#writes)                      | EPUB create with a computed reader CFI, marker color, marker-checked delete   |
 

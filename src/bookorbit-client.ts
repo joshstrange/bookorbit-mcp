@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { openAsBlob } from "node:fs";
 import { SessionStore, type StoredSession } from "./session-store.js";
 import { isHeaderSafe, redactNetworkMessage } from "./redact.js";
 import { readMetadataStream } from "./metadata-stream.js";
@@ -227,6 +228,8 @@ export const RESPONSE_LIMITS: Readonly<ResponseLimits> = Object.freeze({
 
 /** Each attempt's timeout. */
 export const REQUEST_TIMEOUT_MS = 30_000;
+/** The timeout for sending one book file to BookOrbit and getting its answer. */
+export const UPLOAD_TIMEOUT_MS = 10 * 60_000;
 /** Delay before the single retry of a read. */
 export const RETRY_DELAY_MS = 300;
 /** Default cooldown after BookOrbit rejects the password login. */
@@ -299,14 +302,15 @@ export class UpstreamNetworkError extends Error {
     readonly method: string,
     readonly path: string,
     error: unknown,
+    readonly timeoutMs = REQUEST_TIMEOUT_MS,
   ) {
     const timedOut = (error as { name?: unknown } | null)?.name === "TimeoutError";
     const detail = timedOut
-      ? `timed out after ${REQUEST_TIMEOUT_MS / 1000} s`
+      ? `timed out after ${timeoutMs / 1000} s`
       : networkCause(error);
     super(
       timedOut
-        ? `No response from BookOrbit for ${method} ${path} within ${REQUEST_TIMEOUT_MS / 1000} s (timed out)`
+        ? `No response from BookOrbit for ${method} ${path} within ${timeoutMs / 1000} s (timed out)`
         : `No response from BookOrbit for ${method} ${path}: ${redactNetworkMessage((error as Error).message)}${detail ? ` (${detail})` : ""}`,
       { cause: error },
     );
@@ -1201,6 +1205,44 @@ export class BookOrbitClient {
     return { httpStatus: res.status };
   }
 
+  /** What the account may upload, and where (GET /uploads/capabilities). */
+  async getUploadCapabilities(): Promise<
+    z.infer<typeof schemas.uploadCapabilitiesSchema>
+  > {
+    return this.getJson(`/uploads/capabilities`, schemas.uploadCapabilitiesSchema);
+  }
+
+  /**
+   * Add the file at `path` to a library (multipart POST /libraries/{id}/upload,
+   * 201). BookOrbit refuses a name that already exists at the destination, but
+   * the same file under another name becomes a second book.
+   */
+  async uploadBook(input: {
+    libraryId: number;
+    folderId?: number;
+    filename: string;
+    path: string;
+  }): Promise<{ httpStatus: number; book: z.infer<typeof schemas.uploadResultSchema> }> {
+    assertRange(input.libraryId, 1, Number.MAX_SAFE_INTEGER, "libraryId");
+    const route = `/libraries/${input.libraryId}/upload`;
+    const form = new FormData();
+    form.set("file", await openAsBlob(input.path), input.filename);
+    const res = await this.sendWriteRequest(
+      `${route}${optionsQuery({ folderId: input.folderId })}`,
+      { method: "POST", body: form },
+      "the book upload",
+      UPLOAD_TIMEOUT_MS,
+    );
+    const parsed = schemas.uploadResultSchema.safeParse(
+      await res.json().catch(() => null),
+    );
+    if (!parsed.success)
+      throw new WriteNotConfirmedError(
+        "BookOrbit accepted the book upload but returned an unexpected response; look for the book with search_books before uploading it again.",
+      );
+    return { httpStatus: res.status, book: parsed.data };
+  }
+
   // --- discovery / browse (live, uncached) ---------------------------------
 
   /** Related books for one book: similar, same-series, or same-author. */
@@ -1769,13 +1811,14 @@ export class BookOrbitClient {
     path: string,
     init: RequestInit = {},
     maxBytes = this.limits.json,
+    timeoutMs = REQUEST_TIMEOUT_MS,
   ): Promise<Response> {
     await this.ensureAuthentication().catch(markAuthFailure);
     const token = this.accessToken;
-    let res = await this.send(path, init, maxBytes);
+    let res = await this.send(path, init, maxBytes, timeoutMs);
     if (res.status === 401 && this.canReauthenticate) {
       await this.authenticate(token).catch(markAuthFailure);
-      res = await this.send(path, init, maxBytes);
+      res = await this.send(path, init, maxBytes, timeoutMs);
     }
     if (!res.ok) {
       const error = await this.extractError(res, path);
@@ -1808,11 +1851,30 @@ export class BookOrbitClient {
    * connection that never opened (`neverSent`) means it was not sent; a 5xx, a
    * timeout or any other network failure leaves the outcome unknown. Never retried.
    */
-  private async sendWrite(
+  private sendWrite(
     path: string,
     method: "POST" | "PATCH" | "DELETE",
     body: unknown,
     what: string,
+  ): Promise<Response> {
+    return this.sendWriteRequest(
+      path,
+      body === undefined
+        ? { method }
+        : {
+            method,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          },
+      what,
+    );
+  }
+
+  private async sendWriteRequest(
+    path: string,
+    init: RequestInit,
+    what: string,
+    timeoutMs = REQUEST_TIMEOUT_MS,
   ): Promise<Response> {
     try {
       await this.ensureAuthentication();
@@ -1829,16 +1891,7 @@ export class BookOrbitClient {
       throw error;
     }
     try {
-      return await this.authFetch(
-        path,
-        body === undefined
-          ? { method }
-          : {
-              method,
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(body),
-            },
-      );
+      return await this.authFetch(path, init, this.limits.json, timeoutMs);
     } catch (error) {
       if (typeof error === "object" && error !== null && authFailures.has(error))
         throw new WriteNotSentError(
@@ -1871,11 +1924,13 @@ export class BookOrbitClient {
     path: string,
     init: RequestInit,
     maxBytes: number,
+    timeoutMs: number,
   ): Promise<Response> {
     const method = (init.method ?? "GET").toUpperCase();
-    if (!isRetryableRequest(method, path)) return this.rawFetch(path, init, maxBytes);
+    if (!isRetryableRequest(method, path))
+      return this.rawFetch(path, init, maxBytes, timeoutMs);
     try {
-      const res = await this.rawFetch(path, init, maxBytes);
+      const res = await this.rawFetch(path, init, maxBytes, timeoutMs);
       if (!RETRY_STATUSES.has(res.status)) return res;
       await res.body?.cancel().catch(() => undefined);
     } catch (error) {
@@ -1884,10 +1939,15 @@ export class BookOrbitClient {
     await new Promise((resolve) =>
       setTimeout(resolve, this.config.retryDelayMs ?? RETRY_DELAY_MS),
     );
-    return this.rawFetch(path, init, maxBytes);
+    return this.rawFetch(path, init, maxBytes, timeoutMs);
   }
 
-  private rawFetch(path: string, init: RequestInit, maxBytes: number): Promise<Response> {
+  private rawFetch(
+    path: string,
+    init: RequestInit,
+    maxBytes: number,
+    timeoutMs: number,
+  ): Promise<Response> {
     const headers = new Headers(init.headers);
     if (this.accessToken) {
       // Headers.set would throw an error that quotes the whole value, token included.
@@ -1905,8 +1965,9 @@ export class BookOrbitClient {
     }
     return this.upstreamFetch(
       path,
-      { ...init, headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+      { ...init, headers, signal: AbortSignal.timeout(timeoutMs) },
       maxBytes,
+      timeoutMs,
     );
   }
 
@@ -1919,6 +1980,7 @@ export class BookOrbitClient {
     path: string,
     init: RequestInit,
     maxBytes = this.limits.json,
+    timeoutMs = REQUEST_TIMEOUT_MS,
   ): Promise<Response> {
     const route = path.split("?")[0];
     let res: Response;
@@ -1937,6 +1999,7 @@ export class BookOrbitClient {
           (init.method ?? "GET").toUpperCase(),
           route,
           error,
+          timeoutMs,
         );
         // One line per failed attempt; never headers, bodies or the query.
         console.error(
