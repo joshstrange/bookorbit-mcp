@@ -109,6 +109,7 @@ export function createUploadHandler(
     const { target } = claim;
     let urlStillValid = true;
     let dir: string | undefined;
+    let answer: { status: number; body: object } | undefined;
     try {
       dir = await mkdtemp(join(tmpdir(), "bookorbit-mcp-upload-"));
       const path = join(dir, "file");
@@ -118,32 +119,41 @@ export function createUploadHandler(
 
       urlStillValid = false;
       const { book } = await client.uploadBook({ ...target, path });
-      sendJson(res, 201, {
-        ok: true,
-        bookId: book.bookId,
-        libraryId: target.libraryId,
-        filename: book.filename,
-        format: book.format,
-        sizeBytes: book.sizeBytes,
-        note: "BookOrbit reads the file's metadata in the background, so the title and authors can take a moment to appear.",
-      });
+      answer = {
+        status: 201,
+        body: {
+          ok: true,
+          bookId: book.bookId,
+          libraryId: target.libraryId,
+          filename: book.filename,
+          format: book.format,
+          sizeBytes: book.sizeBytes,
+          note: "BookOrbit reads the file's metadata in the background, so the title and authors can take a moment to appear.",
+        },
+      };
     } catch (error) {
       if (error instanceof UploadRefusedError) {
-        await refuse(error.status, { error: error.message, urlStillValid });
-        return;
+        answer = {
+          status: error.status,
+          body: { error: error.message, urlStillValid },
+        };
+      } else if (!req.destroyed || req.complete) {
+        if (error instanceof WriteNotSentError) urlStillValid = true;
+        // BookOrbit's own 401 is this server's problem, not the sender's.
+        const status =
+          error instanceof BookOrbitError && error.status >= 400 && error.status !== 401
+            ? error.status
+            : 502;
+        answer = { status, body: { error: errorText(error), urlStillValid } };
       }
-      if (req.destroyed && !req.complete) return; // the sender went away
-      if (error instanceof WriteNotSentError) urlStillValid = true;
-      // BookOrbit's own 401 is this server's problem, not the sender's.
-      const status =
-        error instanceof BookOrbitError && error.status >= 400 && error.status !== 401
-          ? error.status
-          : 502;
-      await refuse(status, { error: errorText(error), urlStillValid });
     } finally {
       if (urlStillValid) claim.release();
       else claim.consume();
       if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
+    // Answer only now, so a sender that retries at once finds the URL free.
+    if (!answer) return; // the sender went away
+    if (answer.status === 201) sendJson(res, 201, answer.body);
+    else await refuse(answer.status, answer.body);
   };
 }
