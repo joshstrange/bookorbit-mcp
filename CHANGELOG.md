@@ -1,6 +1,12 @@
 # Changelog
 
+## 0.9.1 — 2026-12-18
+
+- An upload is answered only after its temporary file is deleted and its URL is released, so retrying at once cannot be told that the URL is in use.
+
 ## 0.9.0 — 2026-12-18
+
+Tagged, but no container image was published; use 0.9.1.
 
 - Uploading books (requested in issue #10): in HTTP mode with the new `MCP_PUBLIC_URL` set, the write tool `create_upload_url(libraryId, filename, folderId?)` returns a one-time URL, and `PUT /upload/<token>` (`curl -T`) adds one EPUB or PDF to the library and returns its `bookId`. The URL expires after 15 minutes. Without `MCP_PUBLIC_URL`, in stdio mode and in read-only mode there is no new tool or route.
 
