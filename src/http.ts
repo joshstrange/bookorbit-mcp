@@ -7,6 +7,8 @@ import { AnnotationNotes, annotationNotesFile } from "./annotation-notes.js";
 import { BookService } from "./book-service.js";
 import { buildServer } from "./build-server.js";
 import { createMcpHttpHandler } from "./http-server.js";
+import { createUploadHandler } from "./upload-http.js";
+import { UploadTickets } from "./upload-tickets.js";
 
 /**
  * HTTP mode: stateless MCP Streamable HTTP on POST /mcp. Configuration comes
@@ -16,7 +18,7 @@ import { createMcpHttpHandler } from "./http-server.js";
 function main(): void {
   const config = loadConfig();
   for (const notice of configNotices(config)) console.error(notice);
-  const { host, port, allowedHosts } = loadHttpConfig();
+  const { host, port, allowedHosts, publicUrl } = loadHttpConfig();
 
   const client = new BookOrbitClient(config.client);
   const cache = new BookCache(config.cacheDir);
@@ -26,6 +28,9 @@ function main(): void {
   // Prune old cache generations in the background; it never blocks a request.
   void service.sweepCache();
   const annotationNotes = new AnnotationNotes(annotationNotesFile(config.cacheDir));
+  // Uploads need an address the sender can reach, and are a write.
+  const uploads =
+    publicUrl && !config.readOnly ? new UploadTickets(publicUrl) : undefined;
 
   const handler = createMcpHttpHandler(
     () =>
@@ -33,9 +38,18 @@ function main(): void {
         readOnly: config.readOnly,
         annotationColor: config.annotationColor,
         annotationNotes,
+        uploads,
       }),
     {
       allowedHosts,
+      ...(uploads
+        ? {
+            upload: {
+              handle: createUploadHandler(client, uploads),
+              publicHost: new URL(uploads.publicUrl).host,
+            },
+          }
+        : {}),
     },
   );
   const server = createServer((req, res) => {

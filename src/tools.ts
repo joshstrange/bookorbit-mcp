@@ -9,6 +9,8 @@ import { registerReadingStateTools } from "./reading-state-tools.js";
 import { registerBrowseTools } from "./browse-tools.js";
 import { registerWriteTools } from "./write-tools.js";
 import { registerAnnotationWriteTools } from "./annotation-write-tools.js";
+import { registerUploadTools } from "./upload-tools.js";
+import type { UploadTickets } from "./upload-tickets.js";
 import { AnnotationNotes } from "./annotation-notes.js";
 import { DEFAULT_AI_ANNOTATION_COLOR } from "./config.js";
 import {
@@ -119,6 +121,8 @@ export interface ToolOptions {
   annotationColor?: string;
   /** The notes create_annotation wrote, for delete_annotation's check; in memory by default. */
   annotationNotes?: AnnotationNotes;
+  /** One-time upload URLs (HTTP mode with MCP_PUBLIC_URL); without it, no upload tool. */
+  uploads?: UploadTickets;
 }
 
 export function registerTools(
@@ -1349,6 +1353,7 @@ export function registerTools(
   registerServerInfoTools(server, client, { writes });
   if (writes) {
     registerWriteTools(server, client);
+    if (options.uploads) registerUploadTools(server, client, options.uploads);
     registerAnnotationWriteTools(
       server,
       client,
