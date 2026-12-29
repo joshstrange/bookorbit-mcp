@@ -350,7 +350,10 @@ test("create_upload_url refuses what BookOrbit would refuse", async () => {
   });
   const filename = "a.pdf";
   for (const [args, message] of [
-    [{ libraryId: 9, filename }, /Library 9 was not found/],
+    [
+      { libraryId: 9, filename },
+      /Library 9 was not found.*editor access.*It can upload to: 3 /,
+    ],
     [{ libraryId: 4, filename }, /does not allow \.pdf/],
     [{ libraryId: 3, filename, folderId: 8 }, /Folder 8 is not in/],
   ] as const) {

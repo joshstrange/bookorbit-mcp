@@ -60,6 +60,9 @@ The MCP changes three things to keep answers small:
   books. `granularity: "yearly"` sums them into `years` instead of `months`; this is the MCP's own
   option and is not sent. `byFormat` follows the order of `formats`, then every other format.
 - **Covers:** `hasCover` and `coverVersion` are dropped.
+- **Decimal volumes (v3.14):** a book numbered between two whole numbers, such as 3.1, sits in place in the
+  upstream ladder with `index: null` and a `seriesIndex` string. Only missing numbers are listed, and those are
+  always whole, so the output does not change.
 
 ### `GET /api/v1/statistics/genre-distribution`
 
@@ -131,6 +134,6 @@ bins are always returned, covering `0–9`, `10–19`, … `90–100`.
 `POST /api/v1/statistics/books/query?lens=<lens>` lists the books behind one number, such as
 `missing:isbn` or `year:1999`, in the usual `BookQuery` page. The MCP does not use it.
 
-Verified against the v3.13.0 [controller](https://github.com/bookorbit/bookorbit/blob/v3.13.0/server/src/modules/statistics/statistics.controller.ts),
-[card types](https://github.com/bookorbit/bookorbit/blob/v3.13.0/packages/types/src/library-statistics.ts) and
-[filter DTO](https://github.com/bookorbit/bookorbit/blob/v3.13.0/server/src/modules/statistics/dto/statistics-filter-query.dto.ts).
+Verified against the v3.14.0 [controller](https://github.com/bookorbit/bookorbit/blob/v3.14.0/server/src/modules/statistics/statistics.controller.ts),
+[card types](https://github.com/bookorbit/bookorbit/blob/v3.14.0/packages/types/src/library-statistics.ts) and
+[filter DTO](https://github.com/bookorbit/bookorbit/blob/v3.14.0/server/src/modules/statistics/dto/statistics-filter-query.dto.ts).

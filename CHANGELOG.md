@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Targets BookOrbit v3.14.0 (was v3.13.0), after a source diff of the controllers, DTOs, shared types and services behind every route the MCP uses. No route it calls was removed. Upgrade BookOrbit first: v3.13.0 has no reading timeline and refuses the new `libraryId` input.
+
+- New tool `get_reading_timeline(day? | cursor?, limit?, order?, libraryId?, search?, bookId?, medium?, device?)`: what you read and listened to day by day, with sittings, progress, milestones, highlights, journal entries and achievements. It returns the latest 7 days by default (at most 31), and `day` returns one day in more detail. Long lists are cut, with the full count beside them.
+- `get_reading_history` and `get_reading_history_summary` take `libraryId`. The summary's `goal` is null with it, because the goal counts every library.
+- `create_upload_url` explains that BookOrbit now needs editor access to the library, and lists the libraries the account can upload to.
+- Changed by BookOrbit: `title` and `series` sorts follow your title order (Library Order by default, so "The Hobbit" sorts under H) and compare digits as numbers; the `fileSize` sort counts all of a book's files, while the `fileSize` filter still reads the primary file.
+
 ## 0.9.1 — 2026-12-18
 
 - An upload is answered only after its temporary file is deleted and its URL is released, so retrying at once cannot be told that the URL is in use.

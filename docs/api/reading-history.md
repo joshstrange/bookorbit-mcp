@@ -4,24 +4,25 @@ The signed-in user's finished reads: completed, skimmed or abandoned reading att
 
 These tools replace the removed `get_reading_activity` where possible: see [reading activity](reading-activity.md) for the App-Attest-guarded routes that have no replacement.
 
-Verified against the v3.12.0 [controller](https://github.com/bookorbit/bookorbit/blob/v3.12.0/server/src/modules/reading-history/reading-history.controller.ts), [query DTO](https://github.com/bookorbit/bookorbit/blob/v3.12.0/server/src/modules/reading-history/dto/reading-history-query.dto.ts) and [shared types](https://github.com/bookorbit/bookorbit/blob/v3.12.0/packages/types/src/reading-history.ts).
+Verified against the v3.14.0 [controller](https://github.com/bookorbit/bookorbit/blob/v3.14.0/server/src/modules/reading-history/reading-history.controller.ts), [query DTO](https://github.com/bookorbit/bookorbit/blob/v3.14.0/server/src/modules/reading-history/dto/reading-history-query.dto.ts) and [shared types](https://github.com/bookorbit/bookorbit/blob/v3.14.0/packages/types/src/reading-history.ts).
 
 **Per-work counting (v3.10).** Linked editions count as one work: `readNumber` and `completedReads` are counted per work, so finishing the audiobook after the ebook is a reread; the summary's `books` counts distinct works and `mostReread` groups by work. The rating owner stays per book.
 
 ## `GET /api/v1/reading-history`
 
-MCP tool: `get_reading_history(page?, pageSize?, year?, quarter?, outcomes?, search?, bookId?, sort?)`.
+MCP tool: `get_reading_history(page?, pageSize?, year?, quarter?, libraryId?, outcomes?, search?, bookId?, sort?)`.
 
-| Query      | Type                                    | Notes                                                                                    |
-| ---------- | --------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `year`     | integer 1000–9999                       | Optional.                                                                                |
-| `quarter`  | integer 1–4                             | Needs `year`, otherwise 400 `A quarter needs a year`; the MCP refuses it before sending. |
-| `outcomes` | `completed` \| `skimmed` \| `abandoned` | Comma-separated. **Default: completed only.**                                            |
-| `search`   | string, ≤200                            | Title or author fragment (case-insensitive).                                             |
-| `bookId`   | integer ≥1                              | One book's reads.                                                                        |
-| `sort`     | `newest` \| `oldest`                    | By finish date; default `newest`.                                                        |
-| `offset`   | integer ≥0                              | Default 0.                                                                               |
-| `limit`    | integer 1–200                           | Default 100.                                                                             |
+| Query       | Type                                    | Notes                                                                                                     |
+| ----------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `year`      | integer 1000–9999                       | Optional.                                                                                                 |
+| `quarter`   | integer 1–4                             | Needs `year`, otherwise 400 `A quarter needs a year`; the MCP refuses it before sending.                  |
+| `libraryId` | integer ≥1                              | One library (v3.14+), even one hidden from Stats. One you cannot see gives an empty answer, not an error. |
+| `outcomes`  | `completed` \| `skimmed` \| `abandoned` | Comma-separated. **Default: completed only.**                                                             |
+| `search`    | string, ≤200                            | Title or author fragment (case-insensitive).                                                              |
+| `bookId`    | integer ≥1                              | One book's reads.                                                                                         |
+| `sort`      | `newest` \| `oldest`                    | By finish date; default `newest`.                                                                         |
+| `offset`    | integer ≥0                              | Default 0.                                                                                                |
+| `limit`     | integer 1–200                           | Default 100.                                                                                              |
 
 **Paging is offset/limit.** The MCP keeps its 1-based `page` and `pageSize` (default 25, maximum 100) and sends `offset = (page - 1) * pageSize`, `limit = pageSize`. The response `{ items, offset, limit, total, months }` is translated back to `page = offset / limit + 1` and `pageSize = limit`; the MCP adds `hasMore`.
 
@@ -89,9 +90,9 @@ Each item (`ReadingHistoryItem`) is returned with `id` renamed to **`attemptId`*
 
 ## `GET /api/v1/reading-history/summary`
 
-MCP tool: `get_reading_history_summary(year?, quarter?)`. Both absent means all time; `quarter` needs `year`. BookOrbit caches the answer for 60 seconds per user. The MCP validates `year`, `quarter`, `reads`, `books`, `rereads` and `outcomes` and passes the rest through:
+MCP tool: `get_reading_history_summary(year?, quarter?, libraryId?)`. Without `year` and `quarter` it covers all time; `quarter` needs `year`. BookOrbit caches the answer for 60 seconds per user. The MCP validates `year`, `quarter`, `reads`, `books`, `rereads` and `outcomes` and passes the rest through:
 
-`years` (`{ year, reads }[]`, newest first), `undatedReads`, `reads`, `books` (distinct works), `rereads`, `pages`, `seconds` (every session in the period, finished or not), `daysRead`, `averageRating`, `ratedReads`, `notCounted` (skimmed plus abandoned; never in the totals), `outcomes` (`{ completed, skimmed, abandoned }`), `months` (`{ month: 1-12, reads, rereads, seconds }[]` for the whole year, `[]` for all time), `records` (`longestBook`, `mostReread`, `longestRead`, `fastest`, each `{ item: { id, bookId, title, coverVersion, removedAt }, value } | null`), `formats`, `sources` and `goal` (`{ target, reached, metOn } | null`).
+`years` (`{ year, reads }[]`, newest first), `undatedReads`, `reads`, `books` (distinct works), `rereads`, `pages`, `seconds` (every session in the period, finished or not), `daysRead`, `averageRating`, `ratedReads`, `notCounted` (skimmed plus abandoned; never in the totals), `outcomes` (`{ completed, skimmed, abandoned }`), `months` (`{ month: 1-12, reads, rereads, seconds }[]` for the whole year, `[]` for all time), `records` (`longestBook`, `mostReread`, `longestRead`, `fastest`, each `{ item: { id, bookId, title, coverVersion, removedAt }, value } | null`), `formats`, `sources` and `goal` (`{ target, reached, metOn } | null`; always null with `libraryId`, because the goal counts every library).
 
 ## `GET /api/v1/reading-history/{attemptId}/marks`
 

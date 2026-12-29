@@ -2,17 +2,17 @@
 
 The MCP tool `create_upload_url(libraryId, filename, folderId?)` and the MCP server's own `PUT /upload/<token>` route add one EPUB or PDF to a library. Both exist only in HTTP mode with `MCP_PUBLIC_URL` set and read-only mode off.
 
-Verified against BookOrbit v3.13.0 source: the [upload controller](https://github.com/bookorbit/bookorbit/blob/v3.13.0/server/src/modules/upload/upload.controller.ts), [service](https://github.com/bookorbit/bookorbit/blob/v3.13.0/server/src/modules/upload/upload.service.ts), [validator](https://github.com/bookorbit/bookorbit/blob/v3.13.0/server/src/modules/upload/upload-validator.service.ts), [session controller](https://github.com/bookorbit/bookorbit/blob/v3.13.0/server/src/modules/upload/upload-session.controller.ts) and [shared types](https://github.com/bookorbit/bookorbit/blob/v3.13.0/packages/types/src/upload.ts). No live server was used; examples are synthetic.
+Verified against BookOrbit v3.14.0 source: the [upload controller](https://github.com/bookorbit/bookorbit/blob/v3.14.0/server/src/modules/upload/upload.controller.ts), [service](https://github.com/bookorbit/bookorbit/blob/v3.14.0/server/src/modules/upload/upload.service.ts), [validator](https://github.com/bookorbit/bookorbit/blob/v3.14.0/server/src/modules/upload/upload-validator.service.ts), [session controller](https://github.com/bookorbit/bookorbit/blob/v3.14.0/server/src/modules/upload/upload-session.controller.ts) and [shared types](https://github.com/bookorbit/bookorbit/blob/v3.14.0/packages/types/src/upload.ts). No live server was used; examples are synthetic.
 
 ## BookOrbit routes used
 
 ### `GET /api/v1/uploads/capabilities`
 
-Called by `create_upload_url` to refuse a bad target before any file is sent. Any signed-in user or API key may call it. The MCP reads `maxFileSizeBytes`, `canUploadToLibrary` (the `library_upload` permission) and `libraries[]` (`id`, `name`, `allowedFormats`, `folders[]` of `{ id, name }`). `libraries` is empty without the permission. An empty `allowedFormats` allows every format.
+Called by `create_upload_url` to refuse a bad target before any file is sent. Any signed-in user or API key may call it. The MCP reads `maxFileSizeBytes`, `canUploadToLibrary` (the `library_upload` permission) and `libraries[]` (`id`, `name`, `allowedFormats`, `folders[]` of `{ id, name }`). Since v3.14, `libraries` lists only those the account can edit: viewer access is not enough. It is empty without the permission. An empty `allowedFormats` allows every format.
 
 ### `POST /api/v1/libraries/{id}/upload`
 
-**Auth:** the `library_upload` permission and access to the library; an API key must be a write key.
+**Auth:** the `library_upload` permission and, since v3.14, editor access to the library; an API key must be a write key.
 **Query:** `folderId` (optional; must belong to the library, default its lowest folder id).
 **Body:** `multipart/form-data` with one file part. The part's filename decides the format.
 **Returns:** 201 `UploadResult`:
@@ -23,13 +23,13 @@ Called by `create_upload_url` to refuse a bad target before any file is sent. An
 
 BookOrbit stores the file by the library's naming pattern, so `filename` can differ from the one sent. It extracts metadata after it answers.
 
-| Status | `errorCode`                                                                                              | Meaning                                               |
-| ------ | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| 400    | `UPLOAD_EMPTY`, `UPLOAD_FORMAT_UNSUPPORTED`, `UPLOAD_FORMAT_NOT_ALLOWED`, `UPLOAD_CONTENT_INVALID`, none | Refused file, or a `folderId` from another library    |
-| 403    | none                                                                                                     | Missing permission, or no access to the library       |
-| 409    | `UPLOAD_DESTINATION_CONFLICT`                                                                            | A file already exists at the destination; not changed |
-| 413    | `UPLOAD_TOO_LARGE`                                                                                       | Over the server's upload limit                        |
-| 507    | `UPLOAD_STORAGE_FULL`                                                                                    | No space; the MCP reports it as unconfirmed           |
+| Status | `errorCode`                                                                                              | Meaning                                                |
+| ------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| 400    | `UPLOAD_EMPTY`, `UPLOAD_FORMAT_UNSUPPORTED`, `UPLOAD_FORMAT_NOT_ALLOWED`, `UPLOAD_CONTENT_INVALID`, none | Refused file, or a `folderId` from another library     |
+| 403    | none                                                                                                     | Missing permission, or no editor access to the library |
+| 409    | `UPLOAD_DESTINATION_CONFLICT`                                                                            | A file already exists at the destination; not changed  |
+| 413    | `UPLOAD_TOO_LARGE`                                                                                       | Over the server's upload limit                         |
+| 507    | `UPLOAD_STORAGE_FULL`                                                                                    | No space; the MCP reports it as unconfirmed            |
 
 BookOrbit does not compare contents on this route: the same file under another name becomes a second book.
 

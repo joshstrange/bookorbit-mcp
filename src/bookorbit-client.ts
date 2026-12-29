@@ -80,7 +80,7 @@ import type {
   UserStatKind,
 } from "./types.js";
 import { userStatRequest, type UserStatOptions } from "./statistics.js";
-import { UNGUARDED_WIDGET_KINDS } from "./types.js";
+import { UNGUARDED_WIDGET_KINDS, type ReadingTimelineDevice } from "./types.js";
 import type { TaxonomySummary } from "./api-schemas.js";
 
 /** How similar/related books are looked up (GET /books/{id}/...). */
@@ -177,7 +177,10 @@ export interface ReadingPeriod {
   year?: number;
   quarter?: number;
 }
-export interface ReadingHistoryOpts extends ReadingPeriod {
+export interface ReadingHistorySummaryOpts extends ReadingPeriod {
+  libraryId?: number;
+}
+export interface ReadingHistoryOpts extends ReadingHistorySummaryOpts {
   page?: number;
   pageSize?: number;
   /** BookOrbit's default is completed reads only. */
@@ -185,6 +188,21 @@ export interface ReadingHistoryOpts extends ReadingPeriod {
   search?: string;
   bookId?: number;
   sort?: "newest" | "oldest";
+}
+/** What every reading timeline request can be narrowed by. */
+export interface ReadingTimelineFilter {
+  libraryId?: number;
+  search?: string;
+  bookId?: number;
+  medium?: "reading" | "listening";
+  device?: ReadingTimelineDevice;
+  order?: "newest" | "oldest";
+}
+export interface ReadingTimelineOpts extends ReadingTimelineFilter {
+  /** A day, not included: the previous answer's nextCursor. */
+  cursor?: string;
+  /** Days with something to show, 1-31. */
+  limit?: number;
 }
 
 export interface ClientConfig {
@@ -1472,6 +1490,7 @@ export class BookOrbitClient {
         quarter: opts.quarter,
         outcomes: outcomes?.length ? outcomes.join(",") : undefined,
         search: opts.search,
+        libraryId: opts.libraryId,
         bookId: opts.bookId,
         sort: opts.sort,
         offset: (page - 1) * pageSize,
@@ -1486,11 +1505,11 @@ export class BookOrbitClient {
     };
   }
 
-  /** Totals, records and goal for a year, a quarter of it, or all time. */
-  async getReadingHistorySummary(opts: ReadingPeriod = {}): Promise<unknown> {
+  /** Totals, records and goal for a year, a quarter of it, or all time, in one library or all. */
+  async getReadingHistorySummary(opts: ReadingHistorySummaryOpts = {}): Promise<unknown> {
     assertPeriod(opts);
     return this.getJson(
-      `/reading-history/summary${optionsQuery({ year: opts.year, quarter: opts.quarter })}`,
+      `/reading-history/summary${optionsQuery({ year: opts.year, quarter: opts.quarter, libraryId: opts.libraryId })}`,
       schemas.readingHistorySummarySchema,
     );
   }
@@ -1503,6 +1522,33 @@ export class BookOrbitClient {
     return this.getJson(
       `/reading-history/${attemptId}/marks`,
       schemas.readingHistoryMarksSchema,
+    );
+  }
+
+  /** Whole days of reading, in the order asked for; days with nothing are left out. */
+  async getReadingTimeline(
+    opts: ReadingTimelineOpts = {},
+  ): Promise<z.infer<typeof schemas.readingTimelinePageSchema>> {
+    const { limit = 7 } = opts;
+    assertRange(limit, 1, 31, "limit");
+    return this.getJson(
+      `/reading-timeline/days${optionsQuery({
+        ...timelineFilterParams(opts),
+        cursor: opts.cursor,
+        limit,
+      })}`,
+      schemas.readingTimelinePageSchema,
+    );
+  }
+
+  /** One day (YYYY-MM-DD) with every sitting; `day` is null when nothing was recorded. */
+  async getReadingTimelineDay(
+    day: string,
+    opts: ReadingTimelineFilter = {},
+  ): Promise<z.infer<typeof schemas.readingTimelineDayResponseSchema>> {
+    return this.getJson(
+      `/reading-timeline/days/${encodeURIComponent(day)}${optionsQuery(timelineFilterParams(opts))}`,
+      schemas.readingTimelineDayResponseSchema,
     );
   }
 
@@ -2341,6 +2387,16 @@ function assertRange(value: number, min: number, max: number, name: string): voi
   if (!Number.isInteger(value) || value < min || value > max)
     throw new Error(`${name} must be an integer from ${min} to ${max}`);
 }
+
+/** The query parameters both reading timeline routes take. */
+const timelineFilterParams = (opts: ReadingTimelineFilter) => ({
+  libraryId: opts.libraryId,
+  search: opts.search,
+  bookId: opts.bookId,
+  medium: opts.medium,
+  device: opts.device,
+  order: opts.order,
+});
 
 /** BookOrbit answers a quarter without a year with a 400; refuse it before sending. */
 function assertPeriod(period: ReadingPeriod): void {

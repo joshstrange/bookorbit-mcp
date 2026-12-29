@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { json, recordingClient, tools } from "./helpers.js";
 import { LIBRARY_STAT_KINDS, USER_STAT_KINDS } from "../src/types.js";
 
-/** The statistics tools on BookOrbit v3.13.0, through the real client. */
+/** The statistics tools since BookOrbit v3.13.0, through the real client. */
 const answering = (body: unknown) => {
   const { client, requests } = recordingClient(() => json(body));
   return { ...tools(client), requests };
