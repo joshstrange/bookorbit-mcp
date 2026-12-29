@@ -718,6 +718,8 @@ test("a PDF extraction past the deadline fails naming the limit and caches nothi
 test("a timed-out PDF build releases its slot, so the queued build runs", async (t) => {
   const hung = new URL("./fixtures/hung-pdf-worker.mjs", import.meta.url);
   const calls: number[] = [];
+  let firstStarted!: () => void;
+  const firstExtractionStarted = new Promise<void>((resolve) => (firstStarted = resolve));
   const { service, state, pdfFetches } = await freshService(
     t,
     undefined,
@@ -725,16 +727,22 @@ test("a timed-out PDF build releases its slot, so the queued build runs", async 
     undefined,
     {
       // The first extraction hangs until its 300 ms deadline; later ones are real.
-      extractPdf: (data, limits) =>
-        calls.push(calls.length) === 1
-          ? extractPdfTextInWorker(data, limits, { timeoutMs: 300, workerUrl: hung })
-          : extractPdfTextInWorker(data, limits, { timeoutMs: limits.extractTimeoutMs }),
+      extractPdf: (data, limits) => {
+        if (calls.push(calls.length) > 1)
+          return extractPdfTextInWorker(data, limits, {
+            timeoutMs: limits.extractTimeoutMs,
+          });
+        firstStarted();
+        return extractPdfTextInWorker(data, limits, { timeoutMs: 300, workerUrl: hung });
+      },
     },
   );
   state.files = [pdfFile(950), pdfFile(951, "ALTERNATIVE")];
+  // Queue the second build only once the first holds the slot. Started together,
+  // the second sometimes reached the PDF queue first and was the one that hung.
   const [hungBuild, queued] = await Promise.allSettled([
     service.getParsedBook(327, 950),
-    service.getParsedBook(327, 951),
+    firstExtractionStarted.then(() => service.getParsedBook(327, 951)),
   ]);
   assert.equal(hungBuild.status, "rejected");
   assert.match(String(hungBuild.reason), /took too long to extract: .*300 ms limit/);
