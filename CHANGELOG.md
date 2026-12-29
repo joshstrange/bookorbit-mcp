@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 — 2026-12-29
 
 Targets BookOrbit v3.14.0 (was v3.13.0), after a source diff of the controllers, DTOs, shared types and services behind every route the MCP uses. No route it calls was removed. Upgrade BookOrbit first: v3.13.0 has no reading timeline and refuses the new `libraryId` input.
 
