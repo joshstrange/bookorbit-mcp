@@ -670,3 +670,16 @@ export interface ReadingAttemptsPage {
   page: number;
   pageSize: number;
 }
+
+/** Where a reading session was recorded (`READING_SESSION_SOURCES` plus `unknown`). */
+export const READING_TIMELINE_DEVICES = [
+  "web",
+  "ios",
+  "watchos",
+  "android",
+  "koreader",
+  "manual",
+  "kobo",
+  "unknown",
+] as const;
+export type ReadingTimelineDevice = (typeof READING_TIMELINE_DEVICES)[number];

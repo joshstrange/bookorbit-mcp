@@ -99,6 +99,7 @@ test("reading history translates MCP pages to offset/limit and forwards its filt
     quarter: 1,
     outcomes: ["completed", "abandoned"],
     search: "synthetic",
+    libraryId: 3,
     bookId: 101,
     sort: "oldest",
   });
@@ -108,7 +109,7 @@ test("reading history translates MCP pages to offset/limit and forwards its filt
     requests.map((r) => r.path),
     [
       "/reading-history?offset=0&limit=25",
-      "/reading-history?year=2026&quarter=1&outcomes=completed%2Cabandoned&search=synthetic&bookId=101&sort=oldest&offset=50&limit=25",
+      "/reading-history?year=2026&quarter=1&outcomes=completed%2Cabandoned&search=synthetic&libraryId=3&bookId=101&sort=oldest&offset=50&limit=25",
     ],
   );
   await assert.rejects(client.getReadingHistory({ quarter: 2 }), /quarter.*year/);
@@ -119,13 +120,13 @@ test("reading history translates MCP pages to offset/limit and forwards its filt
 test("reading history summary and marks use their own routes", async () => {
   const { client, requests } = recordingClient(upstream);
   assert.equal((await client.getReadingHistorySummary()).books, 4);
-  await client.getReadingHistorySummary({ year: 2026, quarter: 4 });
+  await client.getReadingHistorySummary({ year: 2026, quarter: 4, libraryId: 3 });
   assert.equal((await client.getReadingHistoryMarks(9001)).highlightCount, 5);
   assert.deepEqual(
     requests.map((r) => r.path),
     [
       "/reading-history/summary",
-      "/reading-history/summary?year=2026&quarter=4",
+      "/reading-history/summary?year=2026&quarter=4&libraryId=3",
       "/reading-history/9001/marks",
     ],
   );
@@ -196,10 +197,15 @@ test("get_reading_history pages finished reads and names attempt IDs", async () 
 });
 
 test("get_reading_history_summary and marks are bounded reads", async () => {
-  const { client } = recordingClient(upstream);
+  const { client, requests } = recordingClient(upstream);
   const { call, configs } = tools(client);
   const totals = (await call("get_reading_history_summary", { year: 2026 })).data;
   assert.equal(totals.reads, 5);
+  await call("get_reading_history_summary", { libraryId: 3 });
+  assert.equal(requests[1].path, "/reading-history/summary?libraryId=3");
+  await call("get_reading_history", { libraryId: 3 });
+  assert.equal(requests[2].path, "/reading-history?libraryId=3&offset=0&limit=25");
+  await assert.rejects(() => call("get_reading_history", { libraryId: 0 }));
   assert.equal(totals.books, 4);
   assert.deepEqual(totals.outcomes, { completed: 5, skimmed: 0, abandoned: 1 });
   const preview = (await call("get_reading_history_marks", { attemptId: 9001 })).data;

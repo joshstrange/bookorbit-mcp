@@ -679,6 +679,124 @@ export const readingHistoryMarksSchema = z
   })
   .passthrough();
 
+/** GET /reading-timeline/days (v3.14+); milestone kinds, media and devices stay open strings. */
+const timelineMilestoneSchema = z
+  .object({
+    attemptId: id,
+    kind: z.string(),
+    bookId: id.nullable(),
+    title: nullableString,
+    startedOn: nullableString,
+    endedOn: nullableString,
+    days: nullableNumber,
+    rating: nullableNumber,
+    earlierReads: z.number(),
+  })
+  .passthrough();
+const timelineHighlightSchema = z
+  .object({ id, text: z.string(), note: nullableString, createdAt: z.string() })
+  .passthrough();
+const timelineSittingSchema = z
+  .object({
+    bookId: id,
+    medium: z.string(),
+    startedAt: z.string(),
+    endedAt: z.string(),
+    crossesMidnight: z.boolean(),
+    seconds: z.number(),
+    progressFrom: nullableNumber,
+    progressTo: nullableNumber,
+    devices: z.array(z.string()),
+    formats: z.array(z.string()),
+    sessions: z.array(z.unknown()),
+    milestones: z.array(timelineMilestoneSchema),
+    highlightCount: z.number(),
+    highlights: z.array(timelineHighlightSchema),
+    titleDay: z
+      .object({
+        seconds: z.number(),
+        listeningSeconds: z.number(),
+        sittings: z.number(),
+        progressFrom: nullableNumber,
+        progressTo: nullableNumber,
+      })
+      .passthrough()
+      .nullable(),
+  })
+  .passthrough();
+const timelineDaySchema = z
+  .object({
+    day: z.string(),
+    seconds: z.number(),
+    readingSeconds: z.number(),
+    listeningSeconds: z.number(),
+    removedSeconds: z.number(),
+    sittings: z.array(timelineSittingSchema),
+    more: z
+      .object({
+        sittings: z.number(),
+        seconds: z.number(),
+        ended: z.number(),
+        bookIds: z.array(id),
+      })
+      .passthrough()
+      .nullable(),
+    brief: z
+      .object({
+        books: z.number(),
+        seconds: z.number(),
+        sittings: z.array(timelineSittingSchema),
+      })
+      .passthrough()
+      .nullable(),
+    milestones: z.array(timelineMilestoneSchema),
+    achievements: z.array(
+      z
+        .object({ name: z.string(), description: z.string(), awardedAt: z.string() })
+        .passthrough(),
+    ),
+    highlights: z.array(
+      z
+        .object({
+          bookId: id,
+          highlightCount: z.number(),
+          highlights: z.array(timelineHighlightSchema),
+        })
+        .passthrough(),
+    ),
+    journal: z.array(
+      z.object({ id, bookId: id, body: z.string(), createdAt: z.string() }).passthrough(),
+    ),
+  })
+  .passthrough();
+const timelineBookSchema = z
+  .object({
+    id,
+    title: nullableString,
+    authors: z.array(z.string()),
+    libraryId: id,
+    libraryName: z.string(),
+    pageCount: nullableNumber,
+  })
+  .passthrough();
+export const readingTimelinePageSchema = z
+  .object({
+    timezone: z.string(),
+    days: z.array(timelineDaySchema),
+    books: z.array(timelineBookSchema),
+    nextCursor: nullableString,
+  })
+  .passthrough();
+export const readingTimelineDayResponseSchema = z
+  .object({
+    timezone: z.string(),
+    day: timelineDaySchema.nullable(),
+    books: z.array(timelineBookSchema),
+  })
+  .passthrough();
+export type ReadingTimelineDay = z.infer<typeof timelineDaySchema>;
+export type ReadingTimelineBook = z.infer<typeof timelineBookSchema>;
+
 /** GET /genres | /tags (v3.9+): one entry of the index; `totals` passes through. */
 export const taxonomySummarySchema = z
   .object({

@@ -54,7 +54,7 @@ export function registerUploadTools(
         "The PUT's JSON response gives the new bookId, which add_books_to_collection accepts. " +
         `The URL works for one file and expires after ${UPLOAD_TTL_MS / 60_000} minutes; anyone who has it can use it, so do not share it. ` +
         "After a failed PUT, urlStillValid says whether the same URL can be used again. If the response was lost or says the outcome could not be confirmed, look for the book with search_books before uploading it again. " +
-        "Needs BookOrbit's library_upload permission.",
+        "Needs BookOrbit's library_upload permission and editor access to the library.",
       inputSchema: createUploadUrlInputShape,
     },
     async ({ libraryId, filename, folderId }) =>
@@ -68,7 +68,11 @@ export function registerUploadTools(
         const library = capabilities.libraries.find((entry) => entry.id === libraryId);
         if (!library)
           throw new Error(
-            `Library ${libraryId} was not found or this account cannot reach it; list_libraries shows the accessible ones.`,
+            `Library ${libraryId} was not found or this account cannot add books to it: BookOrbit needs editor access to the library, and viewer access is not enough. ${
+              capabilities.libraries.length
+                ? `It can upload to: ${capabilities.libraries.map((entry) => `${entry.id} ${entry.name}`).join(", ")}.`
+                : "It has editor access to no library."
+            }`,
           );
         const allowed = library.allowedFormats
           .map((entry) => entry.trim().toLowerCase())

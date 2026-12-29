@@ -19,8 +19,8 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
   version: string;
 };
 /** Every tool, and those left in read-only mode (all but the write tools). */
-const TOOL_COUNT = 63;
-const READ_TOOL_COUNT = 53;
+const TOOL_COUNT = 64;
+const READ_TOOL_COUNT = 54;
 
 test(`the built dist/server.js initializes over stdio and lists all ${TOOL_COUNT} tools`, async (t) => {
   assert.ok(existsSync(entry), `${entry} is missing; run npm run build first`);

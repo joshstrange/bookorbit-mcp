@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { BookOrbitClient } from "./bookorbit-client.js";
 import type { ReadingHistoryItem, ReadingProgressEntry } from "./api-schemas.js";
+import { registerReadingTimelineTool } from "./reading-timeline-tool.js";
 import { pageInputShape, positiveId } from "./tool-inputs.js";
 import { READ_ONLY_ANNOTATIONS, exactRating, guard, ok } from "./tool-utils.js";
 
@@ -21,6 +22,12 @@ const periodShape = {
     .optional()
     .describe("Quarter 1-4 of `year`; requires year."),
 };
+
+const libraryId = positiveId
+  .optional()
+  .describe(
+    "Only this library (list_libraries). One you cannot see gives an empty answer.",
+  );
 
 /** One finished read, without the cover cache key. */
 function shapeRead(r: ReadingHistoryItem) {
@@ -73,7 +80,7 @@ function shapePosition(p: ReadingProgressEntry) {
   };
 }
 
-/** Reading-state reads added for BookOrbit v3.6+ (reading history, grouped progress). */
+/** Reading-state reads added since BookOrbit v3.6 (history, grouped progress, timeline). */
 export function registerReadingStateTools(
   server: McpServer,
   client: BookOrbitClient,
@@ -84,10 +91,11 @@ export function registerReadingStateTools(
       title: "Get reading history",
       annotations: READ_ONLY_ANNOTATIONS,
       description:
-        "The user's finished reads across the library, newest first, with 1-based pagination (default 25, max 100). Only completed reads unless `outcomes` adds skimmed or abandoned ones. Each read has its attemptId, bookId (null once the book was deleted), dates, outcome, readNumber (which finish of the book), sessions, seconds, sources, rating (half stars) and highlight/journal counts. Since BookOrbit v3.10, linked editions count as one work, so finishing another edition counts as a reread. `months` (first page only) counts the filtered reads per YYYY-MM. Filter by year/quarter, search (title or author) or bookId. Use get_reading_history_summary for totals and records.",
+        "The user's finished reads across the library, newest first, with 1-based pagination (default 25, max 100). Only completed reads unless `outcomes` adds skimmed or abandoned ones. Each read has its attemptId, bookId (null once the book was deleted), dates, outcome, readNumber (which finish of the book), sessions, seconds, sources, rating (half stars) and highlight/journal counts. Since BookOrbit v3.10, linked editions count as one work, so finishing another edition counts as a reread. `months` (first page only) counts the filtered reads per YYYY-MM. Filter by year/quarter, libraryId, search (title or author) or bookId. Use get_reading_history_summary for totals and records.",
       inputSchema: {
         ...pageInputShape,
         ...periodShape,
+        libraryId,
         outcomes: z
           .array(z.enum(["completed", "skimmed", "abandoned"]))
           .min(1)
@@ -122,8 +130,8 @@ export function registerReadingStateTools(
       title: "Get reading history summary",
       annotations: READ_ONLY_ANNOTATIONS,
       description:
-        "Totals of the user's completed reads for a year, one quarter of it, or all time: reads, books (distinct works since BookOrbit v3.10, so linked editions count once), rereads, pages, seconds, days read, average rating, outcome counts (skimmed and abandoned are in notCounted, never in the totals), per-month counts for the year, records (longest book, most reread, longest and fastest read), formats, sources, the year's goal, and the years that have reads.",
-      inputSchema: periodShape,
+        "Totals of the user's completed reads for a year, one quarter of it, or all time: reads, books (distinct works since BookOrbit v3.10, so linked editions count once), rereads, pages, seconds, days read, average rating, outcome counts (skimmed and abandoned are in notCounted, never in the totals), per-month counts for the year, records (longest book, most reread, longest and fastest read), formats, sources, the year's goal (null with libraryId, because the goal counts every library), and the years that have reads.",
+      inputSchema: { ...periodShape, libraryId },
     },
     async (period) =>
       guard(async () => ok(await client.getReadingHistorySummary(period))),
@@ -152,6 +160,8 @@ export function registerReadingStateTools(
         });
       }),
   );
+
+  registerReadingTimelineTool(server, client);
 
   server.registerTool(
     "list_reading_progress",

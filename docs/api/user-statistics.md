@@ -133,6 +133,6 @@ sessions (capped at 3000).
 > drag a session to a new time. It is a write operation and therefore out of scope for this
 > read-only reference.
 
-Verified against the v3.13.0 [controller](https://github.com/bookorbit/bookorbit/blob/v3.13.0/server/src/modules/user-statistics/user-statistics.controller.ts),
-[card types](https://github.com/bookorbit/bookorbit/blob/v3.13.0/packages/types/src/my-reading-statistics.ts) and
-[period DTO](https://github.com/bookorbit/bookorbit/blob/v3.13.0/server/src/modules/user-statistics/dto/reading-stats-query.dto.ts).
+Verified against the v3.14.0 [controller](https://github.com/bookorbit/bookorbit/blob/v3.14.0/server/src/modules/user-statistics/user-statistics.controller.ts),
+[card types](https://github.com/bookorbit/bookorbit/blob/v3.14.0/packages/types/src/my-reading-statistics.ts) and
+[period DTO](https://github.com/bookorbit/bookorbit/blob/v3.14.0/server/src/modules/user-statistics/dto/reading-stats-query.dto.ts).

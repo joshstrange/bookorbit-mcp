@@ -1,4 +1,4 @@
-/** Read-only v3.13.0 API compatibility smoke. Logs statuses, never library data/text. */
+/** Read-only v3.14.0 API compatibility smoke. Logs statuses, never library data/text. */
 import { existsSync } from "node:fs";
 import { BookOrbitClient } from "../src/bookorbit-client.js";
 import { loadConfig } from "../src/config.js";
@@ -28,6 +28,15 @@ const statInputs = {
 for (const kind of USER_STAT_KINDS)
   await check(kind, () =>
     api.getUserStatistic(kind, statInputs[kind as keyof typeof statInputs]),
+  );
+await check("reading-history", () => api.getReadingHistory({ pageSize: 1 }));
+await check("reading-history-summary", () => api.getReadingHistorySummary());
+const timeline = await check("reading-timeline", () =>
+  api.getReadingTimeline({ limit: 1 }),
+);
+if (timeline.days.length)
+  await check("reading-timeline-day", () =>
+    api.getReadingTimelineDay(timeline.days[0].day),
   );
 const books = await check("epub-query", () =>
   api.queryBooks({
