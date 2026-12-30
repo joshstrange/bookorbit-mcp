@@ -13,9 +13,13 @@ import {
 import type { Annotation } from "./types.js";
 import { writeGuard } from "./write-tools.js";
 import {
+  HIGHLIGHT_COLORS,
   createAnnotationInputShape,
   deleteAnnotationInputShape,
+  updateAnnotationStyleInputShape,
   type CreateAnnotationBody,
+  type HighlightColorName,
+  type UpdateAnnotationStyleBody,
 } from "./write-schema.js";
 
 /** The marker check pages through at most this many of a book's marker-colored annotations. */
@@ -54,8 +58,21 @@ async function findMarked(
 }
 
 /**
- * The AI annotation writes: create an EPUB highlight at a quoted passage, and
- * delete one this MCP created (identified by its marker color). Never retried.
+ * The update_annotation_style name of a stored color (BookOrbit may also hold
+ * the bare name), or null for one outside its web palette.
+ */
+function colorName(color: string | null | undefined): HighlightColorName | null {
+  const stored = color?.toUpperCase();
+  const match = Object.entries(HIGHLIGHT_COLORS).find(
+    ([name, hex]) => stored === hex || stored === name.toUpperCase(),
+  );
+  return (match?.[0] as HighlightColorName | undefined) ?? null;
+}
+
+/**
+ * The AI annotation writes: create an EPUB highlight at a quoted passage,
+ * recolor or restyle an existing annotation, and delete one this MCP created
+ * (identified by its marker color). Never retried.
  */
 export function registerAnnotationWriteTools(
   server: McpServer,
@@ -154,6 +171,95 @@ export function registerAnnotationWriteTools(
             : error.status >= 400
               ? "BookOrbit refused it, so no annotation was created."
               : undefined,
+      );
+    },
+  );
+  server.registerTool(
+    "update_annotation_style",
+    {
+      title: "Change an annotation's color or style",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "WRITE: Change the color and/or style of one existing annotation, the user's own included (PATCH /books/{bookId}/annotations/{id}), for example to flag a highlight whose note needs another look. At least one of color and style is required. The note, star, text and position are never changed. Works for any book format. " +
+        `color is one of BookOrbit's ten highlight colors. This MCP's marker color ${marker} cannot be set, and an annotation that has it (createdByMcp) keeps it: only its style can change. ` +
+        "The result has the previous color and style; tell the user, because BookOrbit keeps no history. Devices show the change on their next sync, in their nearest color and style. Never retried automatically. Needs a write-access API key or a password login.",
+      inputSchema: updateAnnotationStyleInputShape,
+    },
+    async ({ bookId, annotationId, color, style }) => {
+      if (color === undefined && style === undefined)
+        return fail("Error: Pass color, style or both; nothing was changed.");
+      let found;
+      try {
+        const page = await client.getAnnotations(bookId, {
+          annotationId,
+          page: 1,
+          pageSize: 1,
+        });
+        found = page.items.find((a) => a.id === annotationId);
+      } catch (error) {
+        return fail(
+          beforeSendText(error, "the annotation update", "looking up the annotation"),
+        );
+      }
+      if (!found)
+        return fail(
+          `Error: Book ${bookId} has no annotation ${annotationId} (wrong book, not found, or in the trash); nothing was changed. get_annotations lists the book's annotations.`,
+        );
+      // The marker is what lets delete_annotation remove an annotation, so this
+      // tool never takes it off one, nor (the palette excludes it) puts it on.
+      if (color !== undefined && hasMarkerColor(found.color, marker))
+        return fail(
+          `Error: Refusing to recolor annotation ${annotationId}: it has this MCP's marker color ${marker}, which identifies the annotations this MCP created. Nothing was changed. Its style can be changed.`,
+        );
+      const hex = color && HIGHLIGHT_COLORS[color];
+      if (hex && hasMarkerColor(hex, marker))
+        return fail(
+          `Error: ${color} is this MCP's marker color, which only create_annotation sets; nothing was changed.`,
+        );
+      const body: UpdateAnnotationStyleBody = {
+        ...(color !== undefined && colorName(found.color) !== color && { color: hex }),
+        ...(style !== undefined && found.style !== style && { style }),
+      };
+      const previousName = colorName(found.color);
+      const previous = {
+        color: found.color,
+        colorName: previousName,
+        style: found.style,
+      };
+      if (Object.keys(body).length === 0)
+        return ok({
+          bookId,
+          annotationId,
+          changed: false,
+          previous,
+          annotation: shapeAnnotation(found, marker),
+          note: "The annotation already looks like this, so nothing was sent.",
+        });
+      return writeGuard(
+        async () => {
+          const result = await client.updateAnnotationStyle(bookId, annotationId, body);
+          return ok({
+            httpStatus: result.httpStatus,
+            bookId,
+            annotationId,
+            changed: true,
+            previous,
+            annotation: shapeAnnotation(result.annotation, marker),
+            note:
+              body.color !== undefined && previousName === null
+                ? `The previous color ${found.color} is not one this tool can set, so it cannot restore it exactly.`
+                : "To undo, call update_annotation_style with the previous colorName and style.",
+          });
+        },
+        (error) =>
+          error instanceof WriteNotConfirmedError
+            ? `Check get_annotations for book ${bookId} before trying again. Before this call the color was ${found.color} and the style ${found.style}.`
+            : undefined,
       );
     },
   );
