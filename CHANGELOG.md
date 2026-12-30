@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 — 2026-12-30
 
 - New write tool `update_annotation_style(bookId, annotationId, color?, style?)` (requested in issue #14): change the color or style of an existing highlight, for example to flag one whose note needs another look. It takes BookOrbit's ten highlight colors, never changes the note or star, and returns the previous color and style. It cannot set the MCP's marker color or recolor an annotation that has it, so `delete_annotation` still deletes only the MCP's own annotations. 65 tools: 54 read-only and 11 writes.
 
