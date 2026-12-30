@@ -255,6 +255,50 @@ export const deleteAnnotationInputShape = {
     ),
 };
 
+/** BookOrbit's ten web highlight colors (`ANNOTATION_HIGHLIGHT_COLORS` in `annotation.ts`). */
+export const HIGHLIGHT_COLORS = {
+  yellow: "#FACC15",
+  green: "#4ADE80",
+  blue: "#38BDF8",
+  pink: "#F472B6",
+  orange: "#FB923C",
+  red: "#F87171",
+  olive: "#84CC16",
+  cyan: "#22D3EE",
+  purple: "#C084FC",
+  gray: "#9CA3AF",
+} as const;
+export type HighlightColorName = keyof typeof HIGHLIGHT_COLORS;
+const HIGHLIGHT_COLOR_NAMES = Object.keys(HIGHLIGHT_COLORS) as [
+  HighlightColorName,
+  ...HighlightColorName[],
+];
+
+export const updateAnnotationStyleInputShape = {
+  bookId: z.number().int().positive().describe("The annotation's book."),
+  annotationId: z
+    .number()
+    .int()
+    .positive()
+    // BookOrbit's annotationId filter refuses more.
+    .max(2_147_483_647)
+    .describe("The annotation id, from get_annotations or list_annotations."),
+  color: z
+    .enum(HIGHLIGHT_COLOR_NAMES)
+    .optional()
+    .describe("The new color, one of BookOrbit's highlight colors. Omit to keep it."),
+  style: z
+    .enum(ANNOTATION_STYLES)
+    .optional()
+    .describe("How the reader draws it. Omit to keep it."),
+};
+
+/** The part of `UpdateAnnotationDto` this MCP sends; never `note` or `starred`. */
+export interface UpdateAnnotationStyleBody {
+  color?: string;
+  style?: (typeof ANNOTATION_STYLES)[number];
+}
+
 /** The `CreateAnnotationDto` body for an EPUB (`cfi` + `text`) annotation. */
 export interface CreateAnnotationBody {
   cfi: string;

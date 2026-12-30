@@ -42,13 +42,13 @@ All examples are synthetic placeholders. Nullable fields stay nullable, series i
 | [Collection writes](collections.md#writes)                      | Create, update, delete, add/remove books; ownership and 409/403/404 handling  |
 | [Book uploads](uploads.md)                                      | Upload capabilities, the library upload, and the MCP's one-time upload URL    |
 | [Reading-state writes](reading-state-writes.md)                 | `bulk-set-status` and `bulk-set-rating`: selection, side effects, permissions |
-| [Annotation writes](annotations.md#writes)                      | EPUB create with a computed reader CFI, marker color, marker-checked delete   |
+| [Annotation writes](annotations.md#writes)                      | EPUB create with a computed CFI, color/style update, marker-checked delete    |
 
 ## Additional reference pages
 
 [Authors](authors.md), [collections](collections.md), [libraries](libraries.md), [metadata facets](metadata.md), [library statistics](statistics.md), [user statistics](user-statistics.md), [reader preferences](reader.md), [comic reader](cbz.md), and [OPDS](opds.md) retain useful endpoint descriptions. Only selected claims were rechecked in this v3.2.0 audit; detailed legacy examples on these pages are illustrative, not a complete verified response schema. Follow their pinned source links where present and verify any new consumed field against the target release before implementing it.
 
-The [project README](../../README.md) lists the **64 MCP tools**. HTTP routes documented here do not imply additional MCP functionality. EPUB and PDF text, local single-user operation, and library inspection plus beta ebook requests define this release's scope. Conversion, local parsing of other formats, OCR, new audiobook/comic content tools, administrative request workflows, podcasts (disabled upstream in v3.2), exports, RAG, administrative writes, and integration mutations are excluded.
+The [project README](../../README.md) lists the **65 MCP tools**. HTTP routes documented here do not imply additional MCP functionality. EPUB and PDF text, local single-user operation, and library inspection plus beta ebook requests define this release's scope. Conversion, local parsing of other formats, OCR, new audiobook/comic content tools, administrative request workflows, podcasts (disabled upstream in v3.2), exports, RAG, administrative writes, and integration mutations are excluded.
 
 ## Source discipline
 

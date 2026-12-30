@@ -210,6 +210,7 @@ function payload(result: Awaited<ReturnType<Client["callTool"]>>) {
 const WRITE_TOOLS = [
   "request_book",
   "create_annotation",
+  "update_annotation_style",
   "delete_annotation",
   "set_read_status",
   "set_rating",
@@ -223,7 +224,7 @@ const WRITE_TOOLS = [
 test("MCP transport advertises the complete tool surface and validates arguments", async (t) => {
   const { client, requests } = await setup(t);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 64);
+  assert.equal(tools.length, 65);
   assert.equal(
     tools.some((tool) => tool.name === "get_reading_activity"),
     false,
@@ -282,6 +283,7 @@ test("tools/list marks external-provider tools open-world and request_book non-i
     "remove_books_from_collection",
     "set_rating",
     "set_read_status",
+    "update_annotation_style",
     "update_collection",
   ]);
   assert.deepEqual(writes("idempotentHint"), [
@@ -291,6 +293,7 @@ test("tools/list marks external-provider tools open-world and request_book non-i
     "remove_books_from_collection",
     "set_rating",
     "set_read_status",
+    "update_annotation_style",
     "update_collection",
   ]);
 });

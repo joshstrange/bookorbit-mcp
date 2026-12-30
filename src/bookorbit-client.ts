@@ -36,6 +36,7 @@ import {
   type CreateCollectionInput,
   type SetRatingInput,
   type SetReadStatusInput,
+  type UpdateAnnotationStyleBody,
   type UpdateCollectionInput,
 } from "./write-schema.js";
 import {
@@ -145,6 +146,7 @@ export interface AnnotationHubOpts extends AnnotationFilters {
   sortBy?: "createdAt" | "book" | "color" | "origin";
 }
 export interface BookAnnotationOpts extends AnnotationFilters {
+  annotationId?: number;
   bookFileId?: number;
   sortBy?: "position" | "createdAt";
 }
@@ -1200,6 +1202,29 @@ export class BookOrbitClient {
     if (!parsed.success)
       throw new BookOrbitError(
         "BookOrbit accepted the annotation but returned an unexpected response; check get_annotations before retrying, so as not to create a duplicate.",
+        res.status,
+        path,
+      );
+    return { httpStatus: res.status, annotation: parsed.data as Annotation };
+  }
+
+  /**
+   * Change an annotation's color and/or style (PATCH …/annotations/{id}, 200).
+   * BookOrbit keeps every field the body omits.
+   */
+  async updateAnnotationStyle(
+    bookId: number,
+    annotationId: number,
+    body: UpdateAnnotationStyleBody,
+  ): Promise<{ httpStatus: number; annotation: Annotation }> {
+    assertRange(bookId, 1, Number.MAX_SAFE_INTEGER, "bookId");
+    assertRange(annotationId, 1, Number.MAX_SAFE_INTEGER, "annotationId");
+    const path = `/books/${bookId}/annotations/${annotationId}`;
+    const res = await this.sendWrite(path, "PATCH", body, "the annotation update");
+    const parsed = schemas.annotationSchema.safeParse(await res.json().catch(() => null));
+    if (!parsed.success)
+      throw new BookOrbitError(
+        "BookOrbit accepted the annotation update but returned an unexpected response; check get_annotations before trying again.",
         res.status,
         path,
       );

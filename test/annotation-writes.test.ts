@@ -725,3 +725,128 @@ test("create_annotation: a reset on the POST is not confirmed, with the cause an
   assert.match(out.text, /Check get_annotations for book 7/);
   assert.equal(writesSent().length, 1);
 });
+
+/** A server holding one annotation of the user's; the PATCH answers with the merged result. */
+async function restyle(
+  t: TestContext,
+  stored: Record<string, unknown>,
+  input: Record<string, unknown>,
+  options: Parameters<typeof harness>[2] = {},
+  reply?: () => Reply,
+) {
+  const current = saved({ color: "#FACC15", note: "Mine.", ...stored });
+  const h = await harness(
+    t,
+    (_method, _path, body) => reply?.() ?? json({ ...current, ...(body as object) }),
+    { marked: () => [current], ...options },
+  );
+  const out = await h.call("update_annotation_style", {
+    bookId: 7,
+    annotationId: 55,
+    ...input,
+  });
+  return { ...h, out };
+}
+
+test("update_annotation_style recolors the user's highlight and returns the previous look", async (t) => {
+  const { out, writesSent, requests } = await restyle(
+    t,
+    {},
+    { color: "red", style: "squiggly" },
+  );
+  assert.notEqual(out.result.isError, true, out.text);
+  const lookup = requests.find((r) => r.path.startsWith("/books/7/annotations?"))!;
+  const params = new URL(`https://x.invalid${lookup.path}`).searchParams;
+  assert.equal(params.get("annotationId"), "55");
+  // The unpaginated list writes positions, so a page is always sent.
+  assert.equal(params.get("page"), "1");
+  assert.deepEqual(writesSent(), [
+    {
+      method: "PATCH",
+      path: "/books/7/annotations/55",
+      body: { color: "#F87171", style: "squiggly" },
+    },
+  ]);
+  assert.deepEqual(out.data.previous, {
+    color: "#FACC15",
+    colorName: "yellow",
+    style: "highlight",
+  });
+  assert.equal(out.data.changed, true);
+  assert.equal(out.data.annotation.color, "#F87171");
+  assert.equal(out.data.annotation.note, "Mine.");
+  assert.equal(out.data.annotation.createdByMcp, false);
+});
+
+test("update_annotation_style sends only what differs, and nothing when nothing does", async (t) => {
+  const one = await restyle(t, {}, { color: "yellow", style: "underline" });
+  assert.deepEqual(one.writesSent()[0].body, { style: "underline" });
+  const none = await restyle(t, {}, { color: "yellow", style: "highlight" });
+  assert.equal(none.out.data.changed, false);
+  assert.equal(none.writesSent().length, 0);
+});
+
+test("update_annotation_style never recolors a marker annotation, but can restyle it", async (t) => {
+  for (const color of [MARKER, MARKER.toLowerCase()]) {
+    const refused = await restyle(t, { color }, { color: "red", style: "underline" });
+    assert.equal(refused.out.result.isError, true);
+    assert.match(refused.out.text, /Refusing to recolor annotation 55/);
+    assert.equal(refused.writesSent().length, 0);
+  }
+  const styled = await restyle(t, { color: MARKER }, { style: "underline" });
+  assert.deepEqual(styled.writesSent()[0].body, { style: "underline" });
+  assert.equal(styled.out.data.annotation.createdByMcp, true);
+});
+
+test("update_annotation_style never puts the marker on an annotation", async (t) => {
+  // config.ts refuses a palette marker; the tool does not rely on that.
+  const { out, writesSent } = await restyle(
+    t,
+    {},
+    { color: "red" },
+    { annotationColor: "#f87171" },
+  );
+  assert.equal(out.result.isError, true);
+  assert.match(out.text, /marker color/);
+  assert.equal(writesSent().length, 0);
+});
+
+test("update_annotation_style refuses an empty change and an annotation not in the book", async (t) => {
+  const empty = await restyle(t, {}, {});
+  assert.match(empty.out.text, /Pass color, style or both/);
+  assert.equal(empty.requests.length, 0);
+  const absent = await restyle(t, {}, { annotationId: 99, color: "red" });
+  assert.equal(absent.out.result.isError, true);
+  assert.match(absent.out.text, /Book 7 has no annotation 99/);
+  assert.equal(absent.writesSent().length, 0);
+});
+
+test("update_annotation_style says when it cannot restore the previous color", async (t) => {
+  const { out } = await restyle(t, { color: "#FF3300" }, { color: "red" });
+  assert.equal(out.data.previous.colorName, null);
+  assert.match(out.data.note, /#FF3300 is not one this tool can set/);
+});
+
+test("update_annotation_style is never retried, and says whether the write was sent", async (t) => {
+  stderrLines(t);
+  for (const reply of [502, 504, "network"] as const) {
+    const { out, writesSent } = await restyle(t, {}, { color: "red" }, {}, () =>
+      reply === "network" ? "network" : json({ message: "gateway" }, reply),
+    );
+    assert.equal(out.result.isError, true, String(reply));
+    assert.match(out.text, /Could not confirm the annotation update/);
+    assert.match(out.text, /get_annotations.*color was #FACC15/);
+    assert.equal(writesSent().length, 1, String(reply));
+  }
+  const unsent = await restyle(
+    t,
+    {},
+    { color: "red" },
+    { reset: (method, route) => method === "GET" && route === "/books/7/annotations" },
+  );
+  assert.match(
+    unsent.out.text,
+    /annotation update was not sent, so nothing changed: looking up the annotation failed/,
+  );
+  assert.equal(unsent.writesSent().length, 0);
+});

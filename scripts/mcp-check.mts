@@ -38,9 +38,10 @@ try {
     "request_book",
     "set_rating",
     "set_read_status",
+    "update_annotation_style",
     "update_collection",
   ];
-  assert.equal(tools.length, 64);
+  assert.equal(tools.length, 65);
   assert.deepEqual(
     tools
       .filter((tool) => tool.annotations?.readOnlyHint !== true)
