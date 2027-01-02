@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The first text read of an EPUB that BookOrbit had not yet checked for read-along audio no longer fails with "changed while its text was being extracted". BookOrbit updates the file's `contentVersion` during that first read, so when that is the only difference the text is extracted once more and checked again. Any other difference, or a second one, still fails. Reported and fixed by peio42 (issue #17, PR #18).
+- Parallel text reads of the same file wait for the first one and then use its cached text, each after its own access check.
+
 ## 0.11.0 — 2026-12-30
 
 - New write tool `update_annotation_style(bookId, annotationId, color?, style?)` (requested in issue #14): change the color or style of an existing highlight, for example to flag one whose note needs another look. It takes BookOrbit's ten highlight colors, never changes the note or star, and returns the previous color and style. It cannot set the MCP's marker color or recolor an annotation that has it, so `delete_annotation` still deletes only the MCP's own annotations. 65 tools: 54 read-only and 11 writes.
