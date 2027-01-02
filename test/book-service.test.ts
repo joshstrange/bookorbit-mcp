@@ -40,6 +40,7 @@ const epub = (id = 901, role = "PRIMARY") => ({
   durationSeconds: null,
   fileHash: "synthetic-hash-1" as string | null,
   contentVersion: "2026-10-01T00:00:00.000Z" as string | null,
+  mediaOverlay: undefined as unknown,
 });
 
 const pdfFile = (id = 950, role = "PRIMARY") => ({
@@ -81,6 +82,7 @@ async function freshService(
     peak: 0,
     delay: 0,
     onFetch: undefined as (() => void) | undefined,
+    afterBookRead: undefined as (() => void) | undefined,
     failPath: undefined as string | undefined,
     body: undefined as string | undefined,
     pdf: syntheticPdf,
@@ -98,16 +100,18 @@ async function freshService(
     async getBook(id: number) {
       state.bookCalls++;
       if (state.denied) throw new Error("403 forbidden");
-      return {
+      const book = {
         id,
         title: "Synthetic PDF Title",
         authors: [
           { id: 1, name: "Synthetic Author" },
           { id: 2, name: "Second Author" },
         ],
-        files: state.files,
+        files: state.files.map((file) => ({ ...file })),
         updatedAt: state.updatedAt,
       };
+      state.afterBookRead?.();
+      return book;
     },
     async getBookFileContent(fileId: number, maxBytes: number) {
       pdfFetches.push({ fileId, maxBytes });
@@ -975,4 +979,18 @@ test("a long chapter title is cut to 500 UTF-16 units without splitting a surrog
   assert.equal(annotationChapterTitle("short"), "short");
   const exact = `${"a".repeat(498)}\u{1F600}`;
   assert.equal(annotationChapterTitle(`${exact}tail`), exact);
+});
+
+test("the first EPUB read survives a detail-side derived version change before extraction", async (t) => {
+  const { service, state, infoFetches } = await freshService(t);
+  state.files = [{ ...epub(), mediaOverlay: { available: false, durationSeconds: null } }];
+  state.afterBookRead = () => {
+    state.files = [{ ...state.files[0], contentVersion: "2026-10-03T00:00:00.000Z" }];
+    state.afterBookRead = undefined;
+  };
+  const page = await service.getBookText(327, 0, 1000);
+  assert.ok(page.text.length > 0);
+  assert.equal(infoFetches.length, 1);
+  assert.deepEqual(await service.getBookText(327, 0, 1000), page);
+  assert.equal(infoFetches.length, 1);
 });
