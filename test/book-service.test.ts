@@ -1301,6 +1301,38 @@ test(
   },
 );
 
+test(
+  "several waiters share one rebuild after the read they waited for fails",
+  { timeout: 5000 },
+  async (t) => {
+    const { service, state, infoFetches, cache } = await freshService(t);
+    state.info = spineOnly(1);
+    const entered = barrier();
+    const fail = barrier();
+    t.after(fail.release);
+    state.onInfo = async () => {
+      if (infoFetches.length !== 1) return;
+      entered.release();
+      await fail.wait;
+      throw new Error("synthetic first build failure");
+    };
+    const publish = t.mock.method(cache, "write");
+
+    const first = service.getParsedBook(327);
+    const rejected = assert.rejects(first, /synthetic first build failure/);
+    await entered.wait;
+    const waiting = Array.from({ length: 4 }, () => service.getParsedBook(327));
+    assert.equal(state.bookCalls, 1, "waiters hold back their detail requests");
+    fail.release();
+    await rejected;
+    const books = await Promise.all(waiting);
+    assert.ok(books.every((book) => book.fileId === 901));
+    assert.deepEqual(infoFetches, [901, 901], "one failed build and one shared rebuild");
+    assert.equal(publish.mock.callCount(), 1);
+    assert.equal(state.bookCalls, 6, "five authorizations and one re-check");
+  },
+);
+
 test("a late version change invalidates published text for a waiting call", async (t) => {
   const { service, state, cache, infoFetches } = await freshService(t);
   state.info = spineOnly(1);

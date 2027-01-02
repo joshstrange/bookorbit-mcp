@@ -237,6 +237,11 @@ export class BookService {
     this.extractPdf = options.extractPdf ?? extractInWorker;
   }
 
+  /**
+   * Resolve the live book, then read its text. Later reads of the same file wait
+   * for the ones in progress before requesting the book, so they normally find
+   * the text cached; each still makes its own access check.
+   */
   private async getContent(bookId: number, fileId?: number): Promise<CachedBook> {
     // Until an implicit selection is resolved, it could alias any file in the
     // book. Wait only for matching reads already in progress, then authorize
@@ -280,7 +285,7 @@ export class BookService {
     }
   }
 
-  /** Resolve the live book before using cached content or an in-flight build. */
+  /** Text of an already authorized file: cached, from an in-flight build, or built now. */
   private async readContent(
     bookId: number,
     book: BookDetail,
