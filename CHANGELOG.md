@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.1 — 2027-01-02
 
 - The first text read of an EPUB that BookOrbit had not yet checked for read-along audio no longer fails with "changed while its text was being extracted". BookOrbit updates the file's `contentVersion` during that first read, so when that is the only difference the text is extracted once more and checked again. Any other difference, or a second one, still fails. Reported and fixed by peio42 (issue #17, PR #18).
 - Parallel text reads of the same file wait for the first one and then use its cached text, each after its own access check.
