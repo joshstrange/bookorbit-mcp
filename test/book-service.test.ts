@@ -40,6 +40,7 @@ const epub = (id = 901, role = "PRIMARY") => ({
   durationSeconds: null,
   fileHash: "synthetic-hash-1" as string | null,
   contentVersion: "2026-10-01T00:00:00.000Z" as string | null,
+  mediaOverlay: undefined as unknown,
 });
 
 const pdfFile = (id = 950, role = "PRIMARY") => ({
@@ -73,6 +74,7 @@ async function freshService(
     files: [epub()],
     updatedAt: "2026-10-02T00:00:00Z",
     namespace: "server-a-user-a",
+    libraryId: 1,
     bookCalls: 0,
     denied: false,
     now: 0,
@@ -80,7 +82,9 @@ async function freshService(
     active: 0,
     peak: 0,
     delay: 0,
+    onInfo: undefined as (() => Promise<void>) | undefined,
     onFetch: undefined as (() => void) | undefined,
+    afterBookRead: undefined as (() => void) | undefined,
     failPath: undefined as string | undefined,
     body: undefined as string | undefined,
     pdf: syntheticPdf,
@@ -98,16 +102,19 @@ async function freshService(
     async getBook(id: number) {
       state.bookCalls++;
       if (state.denied) throw new Error("403 forbidden");
-      return {
+      const book = {
         id,
+        libraryId: state.libraryId,
         title: "Synthetic PDF Title",
         authors: [
           { id: 1, name: "Synthetic Author" },
           { id: 2, name: "Second Author" },
         ],
-        files: state.files,
+        files: state.files.map((file) => ({ ...file })),
         updatedAt: state.updatedAt,
       };
+      state.afterBookRead?.();
+      return book;
     },
     async getBookFileContent(fileId: number, maxBytes: number) {
       pdfFetches.push({ fileId, maxBytes });
@@ -131,6 +138,7 @@ async function freshService(
     async getEpubInfo(bookId: number, fileId?: number) {
       infoRequests.push({ bookId, fileId });
       infoFetches.push(fileId!);
+      await state.onInfo?.();
       return state.info;
     },
     async getEpubFile(bookId: number, path: string, fileId?: number) {
@@ -154,6 +162,7 @@ async function freshService(
   return {
     dir,
     cache,
+    client,
     service: new BookService(client, cache, limits, pdfLimits, options),
     state,
     fileFetches,
@@ -161,6 +170,14 @@ async function freshService(
     infoFetches,
     infoRequests,
   };
+}
+
+function barrier() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { wait, release };
 }
 
 async function diskFiles(dir: string): Promise<string[]> {
@@ -380,32 +397,6 @@ test("cached content is never returned after access is denied", async (t) => {
   await assert.rejects(service.searchInBook(327, "the"), /403/);
 });
 
-test("concurrent requests deduplicate the same identity but authorize each caller", async (t) => {
-  const { service, state, infoFetches } = await freshService(t);
-  state.delay = 10;
-  const books = await Promise.all(
-    Array.from({ length: 5 }, () => service.getParsedBook(327)),
-  );
-  assert.equal(infoFetches.length, 1);
-  assert.equal(state.bookCalls, 6, "five authorizations and one re-check");
-  assert.ok(books.every((book) => book.fileId === 901));
-});
-
-test("concurrent builds of different files do not deduplicate", async (t) => {
-  const { service, state, infoFetches } = await freshService(t);
-  state.files = [epub(), epub(902, "ALTERNATIVE")];
-  state.delay = 10;
-  const books = await Promise.all([
-    service.getParsedBook(327, 901),
-    service.getParsedBook(327, 902),
-  ]);
-  assert.deepEqual(
-    books.map((book) => book.fileId),
-    [901, 902],
-  );
-  assert.deepEqual(infoFetches.sort(), [901, 902]);
-});
-
 test("cold builds fetch no more than four spine files at once", async (t) => {
   const { service, state, fileFetches } = await freshService(t);
   state.info = {
@@ -454,33 +445,50 @@ test("concurrent file builds share the four-fetch limit", async (t) => {
   assert.ok(state.peak <= 4, `peak simultaneous fetches across builds: ${state.peak}`);
 });
 
-test("metadata revisions and namespaces each get their own in-flight build", async (t) => {
+test("a waiting implicit call reselects the primary after it changes", async (t) => {
   const { service, state, infoFetches } = await freshService(t);
-  state.delay = 10;
-  const first = service.getParsedBook(327);
-  while (infoFetches.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
-  state.updatedAt = "2026-10-03T00:00:00Z";
+  const entered = barrier();
+  const resume = barrier();
+  t.after(resume.release);
+  state.files = [epub(), epub(902, "ALTERNATIVE")];
+  state.onInfo = async () => {
+    entered.release();
+    await resume.wait;
+  };
+  const first = service.getParsedBook(327, 901);
+  await entered.wait;
   const revised = service.getParsedBook(327);
-  while (infoFetches.length < 2) await new Promise((resolve) => setTimeout(resolve, 1));
-  state.namespace = "server-b-user-b";
-  await Promise.all([
-    // The first build's book changed under it, so its re-check discards it.
-    assert.rejects(first, /changed while its text was being extracted/),
-    revised,
-    service.getParsedBook(327),
-  ]);
-  assert.equal(infoFetches.length, 3);
+  const rejected = assert.rejects(first, /changed while its text was being extracted/);
+  assert.equal(state.bookCalls, 1);
+  state.files = [epub(901, "ALTERNATIVE"), epub(902)];
+  resume.release();
+  await rejected;
+  assert.equal((await revised).fileId, 902);
+  assert.deepEqual(infoFetches, [901, 902]);
 });
 
-test("an in-flight build does not bypass a second caller's authorization", async (t) => {
+test("a waiting text read rechecks access after the preceding build loses it", async (t) => {
   const { service, state, infoFetches } = await freshService(t);
-  state.delay = 10;
+  const entered = barrier();
+  const resume = barrier();
+  t.after(resume.release);
+  state.onInfo = async () => {
+    entered.release();
+    await resume.wait;
+  };
   const authorized = service.getParsedBook(327);
-  while (infoFetches.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+  await entered.wait;
+  const waiting = service.getParsedBook(327, 901);
+  const rejected = Promise.all([
+    assert.rejects(authorized, /403/),
+    assert.rejects(waiting, /403/),
+  ]);
+  assert.equal(state.bookCalls, 1);
   state.denied = true;
-  await assert.rejects(service.getParsedBook(327), /403/);
-  // The build's own re-check sees the revocation too, so nothing is published.
-  await assert.rejects(authorized, /403/);
+  resume.release();
+  await rejected;
+  assert.equal(state.bookCalls, 3);
+  assert.deepEqual(infoFetches, [901]);
 });
 
 test("keeps book 327 in EPUB endpoint routes and selects file 69 separately", async (t) => {
@@ -976,3 +984,376 @@ test("a long chapter title is cut to 500 UTF-16 units without splitting a surrog
   const exact = `${"a".repeat(498)}\u{1F600}`;
   assert.equal(annotationChapterTitle(`${exact}tail`), exact);
 });
+
+const nextVersion = "2026-10-03T00:00:00.000Z";
+const revisedXhtml = "<html><body><p>Synthetic revised chapter.</p></body></html>";
+const originalXhtml = "<html><body><p>Synthetic original chapter.</p></body></html>";
+
+test("the first EPUB read survives a detail-side derived version change", async (t) => {
+  const { service, state, infoFetches, fileFetches, cache } = await freshService(t);
+  state.info = spineOnly(1);
+  state.files = [{ ...epub(), fileHash: null, mediaOverlay: { available: false } }];
+  state.afterBookRead = () => {
+    state.files[0].contentVersion = nextVersion;
+    state.afterBookRead = undefined;
+  };
+  const publish = t.mock.method(cache, "write");
+  state.onInfo = async () => {
+    assert.equal(state.bookCalls, infoFetches.length, "each build follows one detail");
+    assert.equal(publish.mock.callCount(), 0, "neither build has passed validation yet");
+  };
+
+  const page = await service.getBookText(327, 0, 1000);
+  assert.match(page.text, /Content of part0/);
+  assert.equal(state.bookCalls, 3);
+  assert.equal(infoFetches.length, 2);
+  assert.equal(fileFetches.length, 2);
+  assert.equal(publish.mock.callCount(), 1);
+  assert.deepEqual(await service.getBookText(327, 0, 1000), page);
+  assert.equal(state.bookCalls, 4);
+  assert.equal(infoFetches.length, 2);
+  assert.equal(publish.mock.callCount(), 1);
+});
+
+test("an initialized EPUB follows the normal cold and warm paths", async (t) => {
+  const { service, state, infoFetches, cache } = await freshService(t);
+  state.files = [{ ...epub(), mediaOverlay: { available: false } }];
+  const publish = t.mock.method(cache, "write");
+  const first = await service.getParsedBook(327);
+  assert.equal(state.bookCalls, 2);
+  assert.deepEqual(infoFetches, [901]);
+  assert.deepEqual(await service.getParsedBook(327), first);
+  assert.equal(state.bookCalls, 3);
+  assert.deepEqual(infoFetches, [901]);
+  assert.equal(publish.mock.callCount(), 1);
+});
+
+for (const revision of [
+  "stable",
+  "version changes again",
+  "hash changes again",
+] as const) {
+  test(`re-extracts a changed EPUB whose only initial signal is contentVersion (${revision})`, async (t) => {
+    const { service, state, client, dir, fileFetches, infoFetches, cache } =
+      await freshService(t);
+    state.info = spineOnly(1);
+    state.body = originalXhtml;
+    const publish = t.mock.method(cache, "write");
+    const fetchResource = client.getEpubFile.bind(client);
+    t.mock.method(
+      client,
+      "getEpubFile",
+      async (...args: Parameters<typeof fetchResource>) => {
+        const body = await fetchResource(...args);
+        if (fileFetches.length === 1) {
+          state.files[0].contentVersion = nextVersion;
+          state.body = revisedXhtml;
+        } else if (revision === "version changes again") {
+          state.files[0].contentVersion = "2026-10-04T00:00:00.000Z";
+        } else if (revision === "hash changes again") {
+          state.files[0].fileHash = "synthetic-hash-3";
+        }
+        return body;
+      },
+    );
+
+    if (revision === "stable") {
+      assert.equal(await service.getSectionText(327, 0), "Synthetic revised chapter.");
+      assert.equal(publish.mock.callCount(), 1);
+      assert.deepEqual(publish.mock.calls[0].arguments[1].texts, [
+        "Synthetic revised chapter.",
+      ]);
+      assert.equal(await service.getSectionText(327, 0), "Synthetic revised chapter.");
+      assert.equal(state.bookCalls, 4);
+    } else {
+      await assert.rejects(
+        service.getSectionText(327, 0),
+        /changed while its text was being extracted/,
+      );
+      assert.equal(state.bookCalls, 3);
+      assert.equal(publish.mock.callCount(), 0);
+      assert.deepEqual(await diskFiles(dir), []);
+    }
+    assert.deepEqual(infoFetches, [901, 901]);
+    assert.equal(fileFetches.length, 2);
+  });
+}
+
+for (const change of ["file selection", "hash and version"] as const) {
+  test(`rejects a first validation with changed ${change} without retrying`, async (t) => {
+    const { service, state, infoFetches, cache } = await freshService(t);
+    state.info = spineOnly(1);
+    state.onFetch = () => {
+      state.files =
+        change === "file selection"
+          ? [epub(902)]
+          : [
+              {
+                ...state.files[0],
+                fileHash: "synthetic-hash-2",
+                contentVersion: nextVersion,
+              },
+            ];
+    };
+    const publish = t.mock.method(cache, "write");
+    await assert.rejects(
+      service.getParsedBook(327),
+      /changed while its text was being extracted/,
+    );
+    assert.equal(state.bookCalls, 2);
+    assert.deepEqual(infoFetches, [901]);
+    assert.equal(publish.mock.callCount(), 0);
+  });
+}
+
+for (const attempt of [1, 2]) {
+  test(`does not retry or publish after extraction attempt ${attempt} fails`, async (t) => {
+    const { service, state, infoFetches, dir } = await freshService(t);
+    state.info = spineOnly(1);
+    state.onInfo = async () => {
+      if (infoFetches.length === attempt) state.failPath = "part0.xhtml";
+    };
+    state.afterBookRead = () => {
+      state.files[0].contentVersion = nextVersion;
+      state.afterBookRead = undefined;
+    };
+    await assert.rejects(service.getParsedBook(327), /synthetic failure on part0.xhtml/);
+    assert.equal(state.bookCalls, attempt);
+    assert.equal(infoFetches.length, attempt);
+    assert.deepEqual(await diskFiles(dir), []);
+  });
+}
+
+for (const accessible of [true, false]) {
+  test(`revalidates access after a move to an ${accessible ? "accessible" : "inaccessible"} library`, async (t) => {
+    const { service, state, client, infoFetches, cache } = await freshService(t);
+    state.info = spineOnly(1);
+    state.onFetch = () => {
+      state.libraryId = 2;
+    };
+    const getBook = client.getBook.bind(client);
+    t.mock.method(client, "getBook", async (id: number) => {
+      const book = await getBook(id);
+      if (book.libraryId === 2 && !accessible) throw new Error("404 not found");
+      return book;
+    });
+
+    const publish = t.mock.method(cache, "write");
+    if (accessible) {
+      assert.equal((await service.getParsedBook(327)).fileId, 901);
+      assert.equal(publish.mock.callCount(), 1);
+    } else {
+      await assert.rejects(service.getParsedBook(327), /404 not found/);
+      assert.equal(publish.mock.callCount(), 0);
+    }
+    assert.equal(state.bookCalls, 2);
+    assert.deepEqual(infoFetches, [901]);
+  });
+}
+
+test("PDF version changes retain the strict single-extraction path", async (t) => {
+  const { service, state, pdfFetches, cache } = await freshService(t);
+  state.files = [pdfFile()];
+  state.onPdfFetch = () => {
+    state.files[0].contentVersion = nextVersion;
+  };
+  const publish = t.mock.method(cache, "write");
+  await assert.rejects(
+    service.getParsedBook(327),
+    /changed while its text was being extracted/,
+  );
+  assert.equal(state.bookCalls, 2);
+  assert.equal(pdfFetches.length, 1);
+  assert.equal(publish.mock.callCount(), 0);
+});
+
+for (const readers of [2, 4, 8]) {
+  test(
+    `${readers} parallel text reads wait for a cold EPUB and separately reauthorize together`,
+    { timeout: 5000 },
+    async (t) => {
+      const { service, state, client, infoFetches, cache } = await freshService(t);
+      state.info = spineOnly(1);
+      state.afterBookRead = () => {
+        state.files[0].contentVersion = nextVersion;
+        state.afterBookRead = undefined;
+      };
+      const extracting = barrier();
+      const resumeExtraction = barrier();
+      const followersArrived = barrier();
+      const resumeFollowers = barrier();
+      t.after(resumeExtraction.release);
+      t.after(resumeFollowers.release);
+      state.onInfo = async () => {
+        extracting.release();
+        await resumeExtraction.wait;
+      };
+      const publish = t.mock.method(cache, "write");
+      const getBook = client.getBook.bind(client);
+      t.mock.method(client, "getBook", async (id: number) => {
+        const request = getBook(id);
+        if (state.bookCalls > 3) {
+          assert.equal(publish.mock.callCount(), 1);
+          if (state.bookCalls === readers + 2) followersArrived.release();
+          await resumeFollowers.wait;
+        }
+        return request;
+      });
+
+      const first = service.getParsedBook(327, readers === 2 ? 901 : undefined);
+      await extracting.wait;
+      const followers = Array.from({ length: readers - 1 }, (_, index) =>
+        service.getParsedBook(327, index % 2 === 0 && readers !== 2 ? 901 : undefined),
+      );
+      const all = Promise.all([first, ...followers]);
+      assert.equal(state.bookCalls, 1, "followers wait ahead of their detail GETs");
+      resumeExtraction.release();
+      await followersArrived.wait;
+      resumeFollowers.release();
+      const [expected, ...actual] = await all;
+      for (const result of actual) assert.deepEqual(result, expected);
+      assert.equal(state.bookCalls, readers + 2);
+      assert.deepEqual(infoFetches, [901, 901]);
+      assert.equal(publish.mock.callCount(), 1);
+    },
+  );
+}
+
+test(
+  "an unresolved implicit read only blocks matching files once its selection is known",
+  { timeout: 5000 },
+  async (t) => {
+    const { service, state, client, infoRequests } = await freshService(t);
+    state.info = spineOnly(1);
+    state.files = [epub(), epub(902, "ALTERNATIVE")];
+    const resumeDetail = barrier();
+    const resumeExtraction = barrier();
+    t.after(resumeDetail.release);
+    t.after(resumeExtraction.release);
+    const getBook = client.getBook.bind(client);
+    t.mock.method(client, "getBook", async (id: number) => {
+      const request = getBook(id);
+      if (state.bookCalls === 1) await resumeDetail.wait;
+      return request;
+    });
+    const getEpubInfo = client.getEpubInfo.bind(client);
+    t.mock.method(client, "getEpubInfo", async (bookId: number, fileId?: number) => {
+      if (bookId === 327 && fileId === 901) await resumeExtraction.wait;
+      return getEpubInfo(bookId, fileId);
+    });
+
+    const first = service.getParsedBook(327);
+    const same = service.getParsedBook(327, 901);
+    const distinctFile = service.getParsedBook(327, 902);
+    const pending = Promise.all([first, same, distinctFile]);
+    assert.equal(state.bookCalls, 1);
+
+    const [detail, distinctBook] = await Promise.all([
+      client.getBook(327),
+      service.getParsedBook(328, 901),
+    ]);
+    assert.equal(detail.id, 327, "metadata can progress before the text detail resolves");
+    assert.equal(distinctBook.bookId, 328);
+    resumeDetail.release();
+    assert.equal((await distinctFile).fileId, 902);
+    assert.equal(state.bookCalls, 6, "the matching file is still waiting");
+    assert.deepEqual(infoRequests, [
+      { bookId: 328, fileId: 901 },
+      { bookId: 327, fileId: 902 },
+    ]);
+    resumeExtraction.release();
+    const [leader, matching] = await pending;
+    assert.deepEqual(matching, leader);
+    assert.equal(state.bookCalls, 8);
+  },
+);
+
+test(
+  "an extraction abort releases waiters to check their own access and rebuild",
+  { timeout: 5000 },
+  async (t) => {
+    const { service, state, infoFetches, cache } = await freshService(t);
+    const entered = barrier();
+    const abort = barrier();
+    t.after(abort.release);
+    state.onInfo = async () => {
+      if (infoFetches.length !== 1) return;
+      entered.release();
+      await abort.wait;
+      throw new DOMException("Synthetic extraction aborted", "AbortError");
+    };
+
+    const first = service.getParsedBook(327);
+    const rejected = assert.rejects(first, { name: "AbortError" });
+    await entered.wait;
+    const next = service.getParsedBook(327, 901);
+    assert.equal(state.bookCalls, 1);
+    const publish = t.mock.method(cache, "write");
+    abort.release();
+    await rejected;
+    assert.equal((await next).fileId, 901);
+    assert.equal(state.bookCalls, 3);
+    assert.deepEqual(infoFetches, [901, 901]);
+    assert.equal(publish.mock.callCount(), 1);
+    assert.deepEqual(await service.getParsedBook(327), await next);
+    assert.equal(state.bookCalls, 4);
+    assert.equal(service["textReads"].size, 0);
+  },
+);
+
+test("a late version change invalidates published text for a waiting call", async (t) => {
+  const { service, state, cache, infoFetches } = await freshService(t);
+  state.info = spineOnly(1);
+  state.body = originalXhtml;
+  const entered = barrier();
+  const resume = barrier();
+  t.after(resume.release);
+  state.onInfo = async () => {
+    entered.release();
+    await resume.wait;
+  };
+
+  const write = cache.write.bind(cache);
+  t.mock.method(cache, "write", async (...args: Parameters<typeof write>) => {
+    await write(...args);
+    state.files[0].contentVersion = nextVersion;
+    state.body = revisedXhtml;
+  });
+  const first = service.getSectionText(327, 0);
+  await entered.wait;
+  const next = service.getSectionText(327, 0);
+  assert.equal(state.bookCalls, 1);
+  resume.release();
+  assert.equal(await first, "Synthetic original chapter.");
+  assert.equal(await next, "Synthetic revised chapter.");
+  assert.equal(state.bookCalls, 4);
+  assert.deepEqual(infoFetches, [901, 901]);
+});
+
+test(
+  "separate clients keep independent authorization and text scheduling",
+  { timeout: 5000 },
+  async (t) => {
+    const { service, state, dir } = await freshService(t);
+    const other = await freshService(t, dir);
+    other.state.namespace = "server-a-user-b";
+    other.state.denied = true;
+    const entered = barrier();
+    const resume = barrier();
+    t.after(resume.release);
+    state.onInfo = async () => {
+      entered.release();
+      await resume.wait;
+    };
+
+    const first = service.getParsedBook(327);
+    await entered.wait;
+    await assert.rejects(other.service.getParsedBook(327, 901), /403/);
+    assert.equal(state.bookCalls, 1);
+    other.state.denied = false;
+    assert.equal((await other.service.getParsedBook(327)).fileId, 901);
+    assert.deepEqual(other.infoFetches, [901]);
+    resume.release();
+    assert.equal((await first).fileId, 901);
+  },
+);

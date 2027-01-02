@@ -204,9 +204,16 @@ const extractInWorker: PdfExtractor = (data, limits, holdSlot) =>
     trackExit: holdSlot,
   });
 
+interface TextRead {
+  fileId: number | undefined;
+  selection: Promise<{ book: BookDetail; file: BookFile; format: TextFormat }>;
+  settled: Promise<void>;
+}
+
 /** Orchestrates the client, EPUB structure resolution, extraction, and cache. */
 export class BookService {
   private inflight = new Map<string, Promise<CachedBook>>();
+  private readonly textReads = new Map<number, Set<TextRead>>();
   private activeFetches = 0;
   private waitingFetches: Array<() => void> = [];
 
@@ -230,10 +237,56 @@ export class BookService {
     this.extractPdf = options.extractPdf ?? extractInWorker;
   }
 
-  /** Resolve the live book before using cached content or an in-flight build. */
   private async getContent(bookId: number, fileId?: number): Promise<CachedBook> {
-    const book = await this.client.getBook(bookId);
-    const { file, format } = selectTextFile(book, fileId);
+    // Until an implicit selection is resolved, it could alias any file in the
+    // book. Wait only for matching reads already in progress, then authorize
+    // the waiting calls independently and let them proceed together.
+    const pending: Promise<void>[] = [];
+    for (const read of this.textReads.get(bookId) ?? []) {
+      if (fileId === undefined || fileId === read.fileId) pending.push(read.settled);
+      else if (read.fileId === undefined)
+        pending.push(
+          read.selection.then(
+            ({ file }) => (file.id === fileId ? read.settled : undefined),
+            () => read.settled,
+          ),
+        );
+    }
+    if (pending.length) await Promise.all(pending);
+
+    const reads = this.textReads.get(bookId) ?? new Set<TextRead>();
+    const selection = this.client.getBook(bookId).then((book) => ({
+      book,
+      ...selectTextFile(book, fileId),
+    }));
+    const content = selection.then(({ book, file, format }) =>
+      this.readContent(bookId, book, file, format),
+    );
+    const read = {
+      fileId,
+      selection,
+      settled: content.then(
+        () => undefined,
+        () => undefined,
+      ),
+    };
+    reads.add(read);
+    this.textReads.set(bookId, reads);
+    try {
+      return await content;
+    } finally {
+      reads.delete(read);
+      if (reads.size === 0) this.textReads.delete(bookId);
+    }
+  }
+
+  /** Resolve the live book before using cached content or an in-flight build. */
+  private async readContent(
+    bookId: number,
+    book: BookDetail,
+    file: BookFile,
+    format: TextFormat,
+  ): Promise<CachedBook> {
     const namespace = await this.client.getCacheNamespace();
     const identity: CacheIdentity = {
       namespace,
@@ -254,7 +307,11 @@ export class BookService {
               this.buildPdf(identity, book, file, holdSlot),
             )
           : await this.buildEpub(identity);
-      return this.publish(identity, built);
+      return this.publish(
+        identity,
+        built,
+        format === "epub" ? (file.contentVersion ?? null) : undefined,
+      );
     })().finally(() => this.inflight.delete(key));
     this.inflight.set(key, content);
     return content;
@@ -677,14 +734,31 @@ export class BookService {
    * Re-read the live book before publishing: a file replaced (or access lost)
    * while it was being fetched would otherwise cache mixed or stale content.
    */
-  private async publish(identity: CacheIdentity, book: CachedBook): Promise<CachedBook> {
+  private async publish(
+    identity: CacheIdentity,
+    book: CachedBook,
+    retryFromVersion?: string | null,
+  ): Promise<CachedBook> {
     const { bookId, fileId } = identity;
     const live = await this.client.getBook(bookId);
     const liveFile = live.files.find((file) => file.id === fileId);
-    if (!liveFile || fileFingerprint(live, liveFile) !== identity.fingerprint)
+    if (!liveFile || fileFingerprint(live, liveFile) !== identity.fingerprint) {
+      // The first EPUB detail can initialize media overlays and return the
+      // version from before that write. Build fresh text under the newer version
+      // only if all other fingerprint inputs still match.
+      if (
+        liveFile &&
+        retryFromVersion !== undefined &&
+        fileFingerprint(live, { ...liveFile, contentVersion: retryFromVersion }) ===
+          identity.fingerprint
+      ) {
+        const revised = { ...identity, fingerprint: fileFingerprint(live, liveFile) };
+        return this.publish(revised, await this.buildEpub(revised));
+      }
       throw new Error(
         `Book ${bookId} changed while its text was being extracted; try again.`,
       );
+    }
     await this.cache.write(identity, book);
     void this.sweepCache();
     return book;
