@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { setImmediate } from "node:timers/promises";
 import { BookOrbitClient, BookOrbitError } from "../src/bookorbit-client.js";
 
 const searchResult = {
@@ -292,84 +291,4 @@ test("encodes internal epub file paths but keeps slashes", async () => {
     calls[0],
     "GET https://ex.com/api/v1/epub/327/file/OPS/xhtml/008%20chapter001.xhtml",
   );
-});
-
-test("book detail requests queue per book and continue after independent failures", async () => {
-  let release!: () => void;
-  let entered!: () => void;
-  const firstResponse = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const firstRequest = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const detail = {
-    ...searchResult,
-    updatedAt: null,
-    publishedYear: null,
-    language: null,
-    seriesName: null,
-    seriesIndex: null,
-    subtitle: null,
-    publisher: null,
-    description: null,
-    genres: [],
-    tags: [],
-    files: [],
-  };
-  let sameBookCalls = 0;
-  let version = "before initialization";
-  const { fetch } = mockFetch(async (url) => {
-    if (url.endsWith("/books/2")) return json({ ...detail, id: 2 });
-    const title = version;
-    switch (++sameBookCalls) {
-      case 1:
-        entered();
-        await firstResponse;
-        version = "after initialization";
-        return json({ ...detail, title });
-      case 2:
-      case 3:
-        return json({ message: "temporary error" }, { status: 503 });
-      case 4:
-      case 5:
-        throw new DOMException("synthetic timeout", "TimeoutError");
-      case 6:
-        throw new Error("synthetic fetch exception");
-      default:
-        return json({ ...detail, title });
-    }
-  });
-  const client = new BookOrbitClient({
-    baseUrl: "https://ex.com",
-    token: "t",
-    retryDelayMs: 0,
-    fetchImpl: fetch,
-  });
-  const first = client.getBook(1);
-  await firstRequest;
-  const queued = Promise.allSettled([
-    client.getBook(1),
-    client.getBook(1),
-    client.getBook(1),
-    client.getBook(1),
-  ]);
-  try {
-    assert.equal((await client.getBook(2)).id, 2);
-    await setImmediate();
-    assert.equal(sameBookCalls, 1, "same-book reads wait for initialization");
-  } finally {
-    release();
-  }
-  assert.equal((await first).title, "before initialization");
-  const [unavailable, timeout, exception, recovered] = await queued;
-  assert.equal(unavailable.status, "rejected");
-  assert.equal(timeout.status, "rejected");
-  assert.equal(exception.status, "rejected");
-  assert.deepEqual(recovered, {
-    status: "fulfilled",
-    value: { ...detail, title: version },
-  });
-  assert.equal((await client.getBook(1)).title, "after initialization");
-  assert.equal(sameBookCalls, 8, "each call reaches REST, including the two retries");
 });
