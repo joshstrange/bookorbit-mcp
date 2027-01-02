@@ -569,6 +569,7 @@ export class BookOrbitClient {
   /** SSO: set once BookOrbit rejects the refresh token, so it is never presented again. */
   private sessionFailure: BookOrbitError | undefined;
   private identityInFlight: Promise<string> | null = null;
+  private readonly detailReads = new Map<number, Promise<BookDetail>>();
   private readonly normalizedBaseUrl: string;
   /** Short-lived selection metadata only, never request/ownership state. */
   private requestChoices = new Map<
@@ -625,7 +626,18 @@ export class BookOrbitClient {
   }
 
   async getBook(id: number): Promise<BookDetail> {
-    return this.getJson<BookDetail>(`/books/${id}`, schemas.bookDetailSchema);
+    // A detail GET can initialize EPUB metadata. Let that write finish before
+    // the next read of this book, including reads from metadata and annotation tools.
+    // Every caller still makes its own authenticated request.
+    const read = () => this.getJson<BookDetail>(`/books/${id}`, schemas.bookDetailSchema);
+    const previous = this.detailReads.get(id);
+    const result = previous ? previous.then(read, read) : read();
+    this.detailReads.set(id, result);
+    try {
+      return await result;
+    } finally {
+      if (this.detailReads.get(id) === result) this.detailReads.delete(id);
+    }
   }
 
   async getEpubInfo(bookId: number, fileId?: number): Promise<EpubInfo> {

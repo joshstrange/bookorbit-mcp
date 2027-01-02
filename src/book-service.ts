@@ -207,6 +207,7 @@ const extractInWorker: PdfExtractor = (data, limits, holdSlot) =>
 /** Orchestrates the client, EPUB structure resolution, extraction, and cache. */
 export class BookService {
   private inflight = new Map<string, Promise<CachedBook>>();
+  private readonly epubConfirmations = new Map<string, Promise<BookDetail>>();
   private activeFetches = 0;
   private waitingFetches: Array<() => void> = [];
 
@@ -230,22 +231,60 @@ export class BookService {
     this.extractPdf = options.extractPdf ?? extractInWorker;
   }
 
+  /** Share confirmation only after each caller has authorized the same identity. */
+  private confirmEpub(key: string, bookId: number): Promise<BookDetail> {
+    const existing = this.epubConfirmations.get(key);
+    if (existing) return existing;
+    const pending = this.client.getBook(bookId).finally(() => {
+      if (this.epubConfirmations.get(key) === pending) this.epubConfirmations.delete(key);
+    });
+    this.epubConfirmations.set(key, pending);
+    return pending;
+  }
+
   /** Resolve the live book before using cached content or an in-flight build. */
   private async getContent(bookId: number, fileId?: number): Promise<CachedBook> {
     const book = await this.client.getBook(bookId);
     const { file, format } = selectTextFile(book, fileId);
     const namespace = await this.client.getCacheNamespace();
-    const identity: CacheIdentity = {
+    let identity: CacheIdentity = {
       namespace,
       bookId,
       fileId: file.id,
       fingerprint: fileFingerprint(book, file),
       parserVersion: format === "pdf" ? PDF_PARSER_VERSION : PARSER_VERSION,
     };
-    const key = JSON.stringify(identity);
-    const existing = this.inflight.get(key);
+    const keyFor = (identity: CacheIdentity) =>
+      JSON.stringify([book.libraryId, identity]);
+    const existing = this.inflight.get(keyFor(identity));
     if (existing) return existing;
+
+    if (format === "epub" && file.mediaOverlay != null && file.contentVersion != null) {
+      const cached = await this.cache.read(identity);
+      if (cached) return cached;
+
+      // The detail GET can initialize media-overlay metadata and return the file
+      // version from before that write. Confirm the selected file before reading
+      // any EPUB bytes or registering a build under the confirmed version.
+      const current = await this.confirmEpub(keyFor(identity), bookId);
+      const selected = selectTextFile(current, fileId).file;
+      if (
+        current.id !== book.id ||
+        current.libraryId !== book.libraryId ||
+        fileFingerprint(current, { ...selected, contentVersion: file.contentVersion }) !==
+          identity.fingerprint
+      )
+        throw new Error(
+          `Book ${bookId} changed while its text was being extracted; try again.`,
+        );
+      identity = { ...identity, fingerprint: fileFingerprint(current, selected) };
+    }
+
+    const key = keyFor(identity);
+    const confirmed = this.inflight.get(key);
+    if (confirmed) return confirmed;
     const content = (async () => {
+      // A build may have published while the confirmation request was in progress.
       const cached = await this.cache.read(identity);
       if (cached) return cached;
       const built =
@@ -254,8 +293,10 @@ export class BookService {
               this.buildPdf(identity, book, file, holdSlot),
             )
           : await this.buildEpub(identity);
-      return this.publish(identity, built);
-    })().finally(() => this.inflight.delete(key));
+      return this.publish(identity, book.libraryId, built);
+    })().finally(() => {
+      if (this.inflight.get(key) === content) this.inflight.delete(key);
+    });
     this.inflight.set(key, content);
     return content;
   }
@@ -677,11 +718,20 @@ export class BookService {
    * Re-read the live book before publishing: a file replaced (or access lost)
    * while it was being fetched would otherwise cache mixed or stale content.
    */
-  private async publish(identity: CacheIdentity, book: CachedBook): Promise<CachedBook> {
+  private async publish(
+    identity: CacheIdentity,
+    libraryId: number,
+    book: CachedBook,
+  ): Promise<CachedBook> {
     const { bookId, fileId } = identity;
     const live = await this.client.getBook(bookId);
     const liveFile = live.files.find((file) => file.id === fileId);
-    if (!liveFile || fileFingerprint(live, liveFile) !== identity.fingerprint)
+    if (
+      live.id !== bookId ||
+      live.libraryId !== libraryId ||
+      !liveFile ||
+      fileFingerprint(live, liveFile) !== identity.fingerprint
+    )
       throw new Error(
         `Book ${bookId} changed while its text was being extracted; try again.`,
       );
